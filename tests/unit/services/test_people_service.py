@@ -9,13 +9,17 @@ import structlog
 
 from evra.config import LlmSettings
 from evra.llm.provider import ChatResult, LlmProvider, LlmUnavailable
-from evra.services.people import open_items
+from evra.notes.brief import brief_messages, brief_settings
+from evra.notes.context import estimate_tokens
+from evra.notes.extract import ALL_KINDS
+from evra.notes.title import NOTE_CHARS
+from evra.services.people import _record_kinds, brief_sources, open_records_text
 from evra.services.slot import JobSlot
 from evra.store.db import connect
-from evra.store.items import ItemStore, Promise
+from evra.store.items import ItemStore, StoredItem
 from evra.store.meetings import MeetingStore
 from evra.store.notes import NoteStore
-from evra.store.people import Person, PersonStore
+from evra.store.people import PersonStore
 from tests.unit.notes.fakes import FakeProvider
 from tests.unit.services.people_harness import (
     GOOD,
@@ -107,10 +111,7 @@ def test_a_written_brief_is_saved_and_announced(tmp_path: Path) -> None:
     assert "[m:2] Budget check · 2026-11-17" in system and "[m:3]" not in system
     assert "hiring" not in system.lower()
     assert "1:1 with Priya," in user
-    assert (
-        "4. Open promises still on the owner's list: "
-        "You: Send the vendor quote (due by Friday); Priya: Tell marketing\n"
-    ) in user
+    assert "Open promises still on the owner's list" not in user  # the notes' records carry them
     # a meeting renamed later shows its new name
     conn = connect(f.paths.db_path)
     MeetingStore(conn).rename_meeting(f.older, "Contractor budget")
@@ -237,28 +238,66 @@ def test_the_brief_reads_the_three_newest_notes(tmp_path: Path) -> None:
     ]
 
 
-def test_open_items_name_who_owes_them() -> None:
-    priya, sam = Person("p1", "Priya Shah"), Person("p2", "Sam")
+def test_open_promises_from_older_1_1s_never_grow_the_brief(tmp_path: Path) -> None:
+    """A13 v3 reads a person's promises only as the open records of the three notes it reads, so
+    forty 1:1s full of open tasks give the prompt their three newest give, within the notes' room
+    (each note's points and records at most NOTE_CHARS apiece), and never fail `too_long`."""
+    f = Folder(tmp_path)
+    conn = connect(f.paths.db_path)
+    lee = PersonStore(conn).find_or_create("Lee")
+    task = "Check the vendor's terms and send them on to finance before the review. "
 
-    def promise(
-        text: str, them: bool, due: str | None = None, to: Person | None = priya
-    ) -> Promise:
-        owner = "Them" if them else "You"
-        return Promise("i", text, due, owner, "m", "t", 1, to, None, None)
+    def one_on_one(n: int) -> None:
+        mid = f.meeting(conn, lee, f"Planning {n}", LATEST - n * 7 * 86_400_000)
+        tasks = [
+            (
+                "action_item",
+                f"Task {k} of 1:1 {n}: {task * 2}",
+                (0,),
+                "You" if k % 2 else "Them",
+                None,
+            )
+            for k in range(30)
+        ]
+        f.note(conn, mid, [f"Planning point {n}."], items=tasks)
 
-    promises = [
-        promise("Send the quote", False, "by Friday"),
-        promise("Them: tell marketing", True),  # led by its owner already: said once
-        promise("Priya Shah: book the room", True),
-        promise("Book the offsite by Monday", False, "by Monday"),  # its due date said once
-        promise("Review the loop", True, to=sam),
-        promise("Share the deck", False, to=None),
+    for n in range(3):
+        one_on_one(n)
+    newest, _ = brief_messages("Lee", brief_sources(conn, lee))
+    for n in range(3, 40):
+        one_on_one(n)
+    sources = brief_sources(conn, lee)
+    messages, version = brief_messages("Lee", sources)
+    conn.close()
+    assert version == "a13-v3"
+    assert [m.content for m in messages] == [m.content for m in newest]
+    assert [(s.alias, s.title) for s in sources] == [
+        ("m:1", "Planning 0"),
+        ("m:2", "Planning 1"),
+        ("m:3", "Planning 2"),
     ]
-    assert open_items(promises, priya) == [
-        "You: Send the quote (due by Friday)",
-        "Priya Shah: tell marketing",
-        "Priya Shah: book the room",
-        "You: Book the offsite by Monday",
+    assert all(len(s.note_text) <= 2 * NOTE_CHARS + 1 for s in sources)  # points, then records
+    system = messages[0].content
+    assert "Task 0 of 1:1 0:" in system and "Task 29 of 1:1 0:" not in system  # records cut whole
+    assert "1:1 3:" not in system  # nothing from the 1:1s it doesn't read
+    settings = brief_settings(LlmSettings())
+    room = min(settings.context_budget, settings.num_ctx - settings.max_output_tokens)
+    assert estimate_tokens(messages[0].content + messages[1].content) < room
+
+
+def test_a_note_from_a_removed_template_lists_its_records_in_the_kinds_own_order() -> None:
+    """A note keeps its template's id; a template removed since gives no section order, so its
+    records are read in the kinds' own order (tasks, decisions, questions)."""
+    assert _record_kinds("a-template-since-removed") == list(ALL_KINDS)
+    items = [
+        StoredItem("q", "open_question", "Can the limit go to 500?", None, None, ("u",), "open"),
+        StoredItem("d", "decision", "Hire two contractors.", None, None, ("u",), "open"),
+        StoredItem("t", "action_item", "Send the quote", "You", "Friday", ("u",), "open"),
+    ]
+    assert open_records_text(items, "a-template-since-removed").splitlines() == [
+        "- You: Send the quote (due Friday)",
+        "- Decision: Hire two contractors.",
+        "- Open question: Can the limit go to 500?",
     ]
 
 

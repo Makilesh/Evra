@@ -1,9 +1,11 @@
 """The prep brief (A13, Plan C): before the next 1:1 with someone, a few points from the notes of
-their recent 1:1s: what is still open between them, what they said they would come back to and
-what changed since the meeting before. One call. It is not about one meeting, so it has no A0:
-its system message holds the notes as <notes> blocks, m:1 the newest, and A13 is the user
-message. Every point must cite the notes it comes from (m:<n>) and is checked against them as a
-note's point is against its lines, with the person's name known (RC3). Nothing here logs a
+their recent 1:1s: the open promises worth raising, one to a point, what changed since the
+meeting before, and what they said they would come back to. One call. It is not about one
+meeting, so it has no A0: its system message holds the notes as <notes> blocks, m:1 the newest,
+and A13 is the user message. The promises it raises are the notes' own open records ("You: …",
+"Them: …"), so the prompt is bounded by the notes it reads, however many promises are open with
+the person. Every point must cite the notes it comes from (m:<n>) and is checked against them as
+a note's point is against its lines, with the person's name known (RC3). Nothing here logs a
 name, a note or a point."""
 
 from __future__ import annotations
@@ -30,7 +32,6 @@ from evra.notes.validate import CheckedBullet, Grounder
 log = structlog.get_logger(__name__)
 
 BRIEF_MEETINGS = 3  # the notes a brief reads: the person's newest 1:1s that have one
-NONE_OPEN = "none"
 BriefState = Literal["written", "unchecked"]
 
 
@@ -79,16 +80,13 @@ def _notes(sources: Sequence[BriefSource]) -> str:
     return "\n\n".join(blocks)
 
 
-def brief_messages(
-    person: str, sources: Sequence[BriefSource], open_items: Sequence[str]
-) -> tuple[list[ChatMessage], str]:
-    """The brief's system and user messages, and its prompt version. The name, the notes and the
-    open promises are data: they go through `as_data`."""
+def brief_messages(person: str, sources: Sequence[BriefSource]) -> tuple[list[ChatMessage], str]:
+    """The brief's system and user messages, and its prompt version. The name and the notes are
+    data: they go through `as_data`."""
     prompt = load_prompt("a13_brief")
     system, user = prompt.render(
         person=_one_line(person),
         notes=_notes(sources),
-        open_items="; ".join(_one_line(item) for item in open_items) or NONE_OPEN,
         schema=json.dumps(PrepBrief.model_json_schema(), separators=(",", ":")),
     )
     return [ChatMessage("system", system), ChatMessage("user", user)], prompt.version
@@ -100,16 +98,14 @@ def write_brief(
     model: str,
     person: str,
     sources: Sequence[BriefSource],
-    open_items: Sequence[str],
     settings: LlmSettings,
 ) -> BriefResult:
-    """The brief for the next 1:1 with `person`, from `sources` (newest first) and the owner's
-    `open_items` with them ("You: …", "{person}: …"). One call (a cut-off reply raises
-    NoteCutOff, invalid JSON gets one A9 repair); a prompt too long for `settings` raises
-    NoteTooLong. "unchecked" when no point passes the check."""
+    """The brief for the next 1:1 with `person`, from `sources` (newest first). One call (a
+    cut-off reply raises NoteCutOff, invalid JSON gets one A9 repair); a prompt too long for
+    `settings` raises NoteTooLong. "unchecked" when no point passes the check."""
     if not sources:
         raise ValueError("a brief needs the note of at least one 1:1")
-    messages, version = brief_messages(person, sources, open_items)
+    messages, version = brief_messages(person, sources)
     room = settings.num_ctx - settings.max_output_tokens
     limit = min(settings.context_budget, room)
     needed = estimate_tokens(messages[0].content + messages[1].content)

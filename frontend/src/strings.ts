@@ -227,7 +227,7 @@ export function askFailureText(reason: AskFailureReason | undefined): string {
 export function briefFailureText(reason: BriefFailureReason | undefined): string {
   switch (reason) {
     case "too_long":
-      return "Your notes and open promises with them are too long for the model's settings. Tick the promises that are done, then write again.";
+      return "The notes of your 1:1s with them are too long for a brief with the model's settings.";
     case "cut_off":
       return "The model ran out of room while writing the brief.";
     case "invalid":
