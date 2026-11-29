@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-import time
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any, Literal, Protocol
@@ -294,7 +293,13 @@ class MeetingService:
 
     def _note_job(self, meeting_id: str, first: str) -> None:
         llm = self._settings.llm  # the note and its title use the same model
-        self._wait_for_slot(llm)
+        # A question or a brief started before this job ends first, for at most asking's longest
+        # wait (BUILD.md §8.3); none starts meanwhile, as both refuse while a note is written.
+        if self._slot is not None and self._slot.wait_free(llm.ask_timeout_s) == "closing":
+            log.info("note_not_written", reason="closing")  # as at Stop while the app closes
+            self._finish(meeting_id)
+            self._back_to_idle({})
+            return
         try:
             conn = connect(self._paths.db_path)
             try:
@@ -312,22 +317,6 @@ class MeetingService:
         if event[0] == "note.ready":
             self._emit("promises.changed", {})  # its action items were saved with it
             self._name(meeting_id, llm)
-
-    def _wait_for_slot(self, llm: LlmSettings) -> None:
-        """A question or a brief started before this job may still be running: wait for it to
-        end before the note's first model call, so the two never share Ollama (or, once M4 runs
-        diarization, the GPU; BUILD.md §8.3). None starts meanwhile, since asking and the brief
-        refuse with "note" while the state is "processing". A slot held past asking's longest
-        wait is waited for no longer."""
-        if self._slot is None or not self._slot.busy():
-            return
-        started = time.monotonic()
-        free = self._slot.wait_free(llm.ask_timeout_s)
-        seconds = round(time.monotonic() - started, 1)
-        if free:
-            log.info("note_waited", seconds=seconds)
-        else:
-            log.warning("note_wait_gave_up", seconds=seconds)
 
     def _name(self, meeting_id: str, llm: LlmSettings) -> None:
         """Name the meeting from its new note (A8). It runs once the note is shown and Record

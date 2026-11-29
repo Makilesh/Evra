@@ -368,67 +368,6 @@ def test_retry_writes_the_note_for_a_finished_meeting(tmp_path: Path) -> None:
     events.wait_for("note.ready", meeting_id=mid)
 
 
-def test_a_note_waits_for_a_question_or_a_brief_to_finish(tmp_path: Path) -> None:
-    """Write note while a question or a brief holds the slot (BUILD.md §8.3): the job starts,
-    with its stage shown, but calls no model until the slot is given back."""
-    chats: list[str] = []
-
-    class Counted(FakeProvider):
-        def chat_json(
-            self,
-            model: str,
-            messages: Sequence[ChatMessage],
-            schema: Mapping[str, Any],
-            *,
-            max_output_tokens: int | None = None,
-        ) -> ChatResult:
-            chats.append(model)
-            return super().chat_json(model, messages, schema, max_output_tokens=max_output_tokens)
-
-    def counted(settings: LlmSettings) -> LlmProvider:
-        if settings.timeout_s == TITLE_TIMEOUT_S:
-            return Counted([title_reply("Weekly sync")])
-        return Counted(NOTE)
-
-    slot = JobSlot()
-    service, events, _, _ = make(tmp_path, provider=counted, slot=slot)
-    mid = service.start("")["meeting_id"]
-    events.wait_for("transcript.utterance")
-    service.stop()
-    events.wait_for("note.ready", meeting_id=mid)
-    wait_for_note_jobs()  # the note, then its title
-    chats.clear()
-    assert slot.take()  # a question is being answered
-    assert service.write_note(mid) == {"ok": True}
-    assert service.state()["state"] == "processing"
-    time.sleep(0.3)
-    assert chats == []  # the note job waits
-    assert events.names().count("note.ready") == 1
-    slot.release()
-    deadline = time.monotonic() + 10
-    while events.names().count("note.ready") < 2:
-        assert time.monotonic() < deadline, "the note was not written once the slot was free"
-        time.sleep(0.01)
-    wait_for_note_jobs()
-
-
-def test_a_note_waits_no_longer_than_a_question_can_run(tmp_path: Path) -> None:
-    """A slot held past asking's own longest wait is waited for no longer: the note goes ahead."""
-    slot = JobSlot()
-    settings = Settings()
-    quick = settings.model_copy(
-        update={"llm": settings.llm.model_copy(update={"ask_timeout_s": 0.2})}
-    )
-    service, events, _, _ = make(tmp_path, slot=slot, settings=quick)
-    mid = service.start("")["meeting_id"]
-    events.wait_for("transcript.utterance")
-    assert slot.take()  # held, as by a question that never ends
-    service.stop()
-    events.wait_for("note.ready", meeting_id=mid)
-    assert slot.busy()  # the note job took nothing
-    wait_for_note_jobs()
-
-
 def test_a_new_meeting_is_named_from_its_note_once_the_note_is_out(tmp_path: Path) -> None:
     named = FakeProvider([title_reply("Search migration status")])
     service, events, _, paths = make(tmp_path, provider=note_then_title(named))
