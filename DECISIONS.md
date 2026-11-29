@@ -726,3 +726,37 @@ One entry per decision. Format: context · evidence · decision · consequences.
 - **Context:** L1–L7 were built on stacked, pushed branches (`small-fixes`, `ask-meetings`, `notes-complete`, `promises`), and `ui-polish` had one commit outside them. The owner chose not to merge into `main` yet, and to continue from a branch.
 - **Decision:** `develop` holds all of it: `promises` with `ui-polish` merged (`89ac7c5`), all checks passing. New milestone branches start from `develop`; D22 is otherwise unchanged (one branch per milestone, pushed after each feature, no force-push). `main` gets a merge only when the owner says so, and PR #10 (`small-fixes`) stays open until then.
 - **Consequences:** `main` stays at `a86c9c8`, so the repo's front page shows the app before L1–L7. Run and build from `develop`.
+
+## A note job waits for a question or a brief (2026-11-29)
+- **Context:** "Asking and the brief wait for a note job" left the reverse open: Write note or Retry while a question or a brief ran started the note job beside that call, both calling Ollama and, once M4 runs diarization, sharing the GPU (BUILD.md §8.3).
+- **Decision:** the note job waits for the slot asking and the brief share (`JobSlot.wait_free`) before its first model call, with its first stage shown at once. It takes nothing: no question or brief can take the slot while it waits, since both refuse with `note` while the state is `processing`. It waits at most `llm.ask_timeout_s` (180 s by default, the longest a question or a brief waits for Ollama), then goes ahead (`note_wait_gave_up`); closing the app ends the wait. The slot moves to `services/slot.py`, since the meeting service can't import asking's module, which imports the meeting service.
+- **Evidence:** tests. With the slot taken, Write note's job is `processing` and calls no model; once the slot is given back, the note is written. A slot held past the wait lets the note go ahead.
+- **Consequences:** Write note or Retry during a question shows "Writing note…" while it waits, a few seconds at most (a question takes 2 to 15 s). The note job after Stop waits the same way, for a question started before Record.
+
+## Prep brief A13 v3: a point for each promise worth raising (2026-11-29)
+- **Context:** A13 v1 put the owner's open promises in one long point (the hour's 14 tasks), though the page lists every one beside the brief. Its rule 4 listed every open promise with the person, so the prompt grew with each 1:1 and failed `too_long` at roughly 850 of them ("Prep brief (A13)"). v2 was measured and not kept (RC18).
+- **Decision:** A13 v3 changes the user message's rules 1 and 4; the system message is v1's.
+  - **Rule 1:** three to six points, in order. First up to three open promises worth raising (due soonest, or still open from the meeting before), one to a point, led as the notes lead them (`You: …`, `{person}: …`) with their due dates, at least one each way when both have one open. Then one point on what changed between the meeting before and the latest, citing both. Then what they said they would come back to and the questions still open. No two points say the same thing.
+  - **Rule 4 has no list.** The notes' `You:` and `Them:` lines are the open promises, and the owner sees every one beside the brief, so a point names one. The promises the brief can raise are the open records of the three notes it reads, so the prompt is bounded by them. Promises from older 1:1s, which no point could cite, no longer go in.
+- **Evidence:** gemma4:12b loaded, with the app's own `write_brief`, `OllamaProvider` and the data folder's settings, on the copy of the two synthetic 1:1s (21 open promises: 16 You, 5 Them). One warm-up v1 call was not counted, then v1 and v3 alternated, three runs each. As in RC18, v3 was to be kept only if it passed five tests over three runs, with one adjustment allowed.
+
+  | test (over three runs) | v1 | v3 as first written | v3, adjusted (kept) |
+  | --- | --- | --- | --- |
+  | (a) a point on what the other person owes | yes | yes | yes |
+  | (b) a point on what changed since the meeting before | yes | no: it restated the earlier meeting, twice | yes |
+  | (c) points dropped, no more than v1's | 0 | 0 | 0 |
+  | (d) no point names more than one promise | no: 14 in one point | yes | yes |
+  | (e) median seconds, at most 1.2 × v1's (7.14) | 7.14 (8.43, 6.93, 7.14) | 6.48 (6.92, 6.48, 6.40) | 7.51 (8.06, 7.42, 7.51) |
+
+  - **v3 as first written** raised one promise, the other person's laptop budget, and none of the owner's 16. Its other points were the earlier meeting's migration news (twice) and three open questions. The one adjustment named both leads and "at least one of each", said which promises are worth raising, asked for the change citing both meetings, and said no two points repeat. Each adjusted run followed an uncounted v1 call (8.41 to 8.42 s).
+  - **v3, adjusted,** wrote the same six points in each run (temperature 0):
+    - the other person's laptop budget (due this week);
+    - the owner's IT permissions and expense reminder (both due today);
+    - what changed: "The focus shifted from the search migration and designer budget to the Atlas project status and infrastructure.";
+    - two open questions.
+  - **With one 1:1 only** (the newest), v3 kept 4 points and dropped none in 5.35 s: the same three promises and an open question, with no point on what changed. v1 kept 4 points and dropped 1 (`name_not_cited`) in 10.59 s. It put two or three tasks in each point, and wrote "Pending items from previous discussions" when there was none.
+- **Consequences:**
+  - The brief no longer fails `too_long` for promises: three notes, each its points and its records at most 4,000 characters apiece. The `too_long` text no longer asks to tick promises: "The notes of your 1:1s with them are too long for a brief with the model's settings."
+  - A promise from a 1:1 older than the three read is not raised; none could be cited before either. The page lists it.
+  - Three identical runs at temperature 0 show the brief is stable, not that it suits every 1:1. v3 was judged on one synthetic person, and which promises are worth raising is the model's choice (here the ones due soonest; BACKLOG).
+  - A stored brief keeps the version it was written with (`a13-v1`); a new one says `a13-v3`.

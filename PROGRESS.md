@@ -2,6 +2,21 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-11-29 — Follow-ups: the window's loose ends and a brief one promise to a point (branch `follow-ups`, from `develop`)
+
+- **Planned:** `docs/superpowers/plans/2026-11-29-follow-ups.md` (`2839090`): the window and app fixes Plan C's final review left, its three missing tests, and A13 v3, measured before it replaced v1. Run natively, then one review of the whole branch.
+- **Undo on a steady clock** (`068612a`): a promise ticked done or set aside leaves 5 s after the tick, even if the PC's clock steps back or forward meanwhile (`performance.now()`).
+- **The person page** (`3ce7b1a`):
+  - A brief that lands while the page is being read again is the one it shows, because the page reads itself again when a brief lands.
+  - A page that couldn't be read says so.
+  - Adds tests for the unread promises on the People and person pages, and for the focus back on Write again.
+- **Time tabs** (`d247ac3`): a time tab in the note, an answer or My notes leaves the focus on the Transcript tab, not on the page body.
+- **The note job waits** (`fc611ad`): Write note or Retry while a question or a brief runs waits for it before calling the model (`JobSlot.wait_free`, at most `ask_timeout_s`).
+- **A13 v3** (`9984433`):
+  - The brief raises up to three promises, one to a point and led by who owes them, then what changed and what is still open.
+  - Its prompt holds no promise list, so it is bounded by the three notes it reads.
+  - Measured on the two synthetic 1:1s (DECISIONS "Prep brief A13 v3"): five tests passed after one adjustment, with a median of 7.51 s against v1's 7.14 s; with one 1:1, 5.35 s.
+
 ## 2026-11-29 — Everything on one branch (branch `develop`)
 
 - **`develop`:** all the work not yet on `main` in one branch: `small-fixes`, `ui-polish`, `ask-meetings`, `notes-complete` and `promises`. It is `promises` with `ui-polish` merged (`89ac7c5`); all nine checks pass. `main` waits for the owner (DECISIONS "Work continues on `develop`; `main` waits").
