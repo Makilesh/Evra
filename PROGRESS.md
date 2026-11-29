@@ -16,6 +16,18 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
   - The brief raises up to three promises, one to a point and led by who owes them, then what changed and what is still open.
   - Its prompt holds no promise list, so it is bounded by the three notes it reads.
   - Measured on the two synthetic 1:1s (DECISIONS "Prep brief A13 v3"): five tests passed after one adjustment, with a median of 7.51 s against v1's 7.14 s; with one 1:1, 5.35 s.
+- **Reviewed:** a fresh reviewer on the most capable model read the whole branch. Its verdict was ready with fixes: one Important finding and six Minor ones, all fixed in one wave (`960767c`, `529c963`, `65b9727`, `412dac6`, `2687a91`):
+  - **The Undo timer** could run a fraction of a millisecond before a hold's end, because a `performance.now()` end has a fraction and a timer's delay doesn't. The row then stayed with Undo until the next read. The delay is now rounded up, and the end is taken as reached when the timer runs.
+  - **Closing the app:** a note job still waiting when the app closes writes nothing, as Stop writes no note then.
+  - **The slot:** asking and the brief look again for a note job once they have taken the slot.
+  - **Also:** the tests the review asked for, BUILD and DECISIONS wording, and the older entries pointing forward to these. `meetings.py` is back under 500 lines.
+- **Re-reviewed:** all seven findings are fixed, and the re-review found two new Minor ones. Both are fixed (`b47b6f6` and this entry). A promise whose Undo time ran out before the page redrew, ticked a moment after another, is now let go at once. The plan names the log events as built.
+- **Seen in the window** (synthetic data in `.data/task4-window`; Ollama on for the brief only):
+  - A note's time tab, pressed with Enter, left the focus on the Transcript tab.
+  - A promise ticked showed Undo and came back with it. Ticked again, it left after 5.0 s, and was put back open from its meeting's note.
+  - Write again on Morgan Hale's page wrote six points in 13.4 s, counting the model's load, with none dropped. They were Morgan's laptop budget, the owner's IT permissions and expense reminder (both due today), what changed, and two open questions: one promise to a point. The focus came back to Write again; WebView2 had dropped it to the page while the button was disabled.
+  - The log had `brief_started` with the meetings' count, and `brief_written` with counts and seconds only.
+- **Checks:** all nine pass: 872 pytest and 248 Vitest tests.
 
 ## 2026-11-29 — Everything on one branch (branch `develop`)
 

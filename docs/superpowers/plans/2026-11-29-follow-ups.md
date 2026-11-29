@@ -89,7 +89,7 @@ BACKLOG "A note job while a question or a brief runs".
   - MeetingService: with the slot taken, `write_note` returns ok and the state is `processing`, but the fake provider gets no chat. After `slot.release()` the note is written (`note.ready`).
   - The same after Stop, if the harness's fake recording allows it cheaply. Otherwise one test covers both, since `_note_job` is the one place both reach.
 - [ ] Run them: they fail, because there is no `wait_free` and no wait.
-- [ ] `_note_job` first calls `self._slot.wait_free(self._settings.llm.ask_timeout_s)` (180 s by default, a question's or a brief's longest wait), when there is a slot. Log `note_waited` with `seconds` when it waited, and `note_wait_gave_up` when it timed out, then go ahead. No question or brief can take the slot meanwhile: both refuse with `note` while the state is `processing`.
+- [ ] `_note_job` first calls `self._slot.wait_free(self._settings.llm.ask_timeout_s)` (180 s by default, a question's or a brief's longest wait), when there is a slot. Log the wait with its seconds, then go ahead. (As built after the review: `JobSlot.wait_free` returns why the wait ended and logs `job_slot_waited` or `job_slot_wait_gave_up`, and on `closing` the job writes nothing.) No question or brief can take the slot meanwhile: both refuse with `note` while the state is `processing`.
 - [ ] Run the Python tests, then the full check, then commit: `fix(notes): a note job waits for a question or a brief to finish`.
 
 ### Task 5: The brief raises promises one to a point, from the notes it reads (measured)
