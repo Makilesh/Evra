@@ -16,8 +16,9 @@ from evra.llm.provider import ChatMessage, ChatResult, LlmProvider
 from evra.notes.extract import CheckedItem, ItemKind
 from evra.notes.validate import CheckedBullet, CheckedNote, CheckedSection
 from evra.paths import AppPaths
-from evra.services.ask import AskService, JobSlot
+from evra.services.ask import AskService
 from evra.services.people import PeopleService
+from evra.services.slot import JobSlot
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate

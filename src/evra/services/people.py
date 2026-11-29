@@ -28,8 +28,8 @@ from evra.notes.job import failure_reason
 from evra.notes.templates import load_template
 from evra.notes.title import NOTE_CHARS, as_lines, note_text
 from evra.paths import AppPaths
-from evra.services.ask import JobSlot
 from evra.services.meetings import Emit
+from evra.services.slot import JobSlot
 from evra.services.views import meeting_summary, note_view
 from evra.store.briefs import BriefStore, StoredBrief
 from evra.store.db import connect

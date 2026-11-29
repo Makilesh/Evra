@@ -9,8 +9,8 @@ import structlog
 
 from evra.config import LlmSettings
 from evra.llm.provider import ChatResult, LlmProvider, LlmUnavailable
-from evra.services.ask import JobSlot
 from evra.services.people import open_items
+from evra.services.slot import JobSlot
 from evra.store.db import connect
 from evra.store.items import ItemStore, Promise
 from evra.store.meetings import MeetingStore

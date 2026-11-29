@@ -16,7 +16,8 @@ from evra.llm.provider import (
 )
 from evra.notes.context import build_context
 from evra.notes.user_notes import meeting_context
-from evra.services.ask import PREPARE_EVERY_S, JobSlot
+from evra.services.ask import PREPARE_EVERY_S
+from evra.services.slot import JobSlot
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore
 from evra.store.notepad import LineIn, NotepadStore
