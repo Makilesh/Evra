@@ -232,6 +232,34 @@ it("keeps a promise done for its 5 seconds when the clock steps forward", async 
   expect(screen.queryByText("Send the proposal")).toBeNull();
 });
 
+it("lets a promise done go even when its timer fires a fraction of a millisecond early", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const base = promisesApi();
+  let answer: () => void = () => {};
+  const api: EvraApi = {
+    ...base,
+    set_item_status: vi.fn(
+      (id: string, status: ItemStatus) =>
+        new Promise<{ ok: boolean }>((resolve) => (answer = () => resolve(base.set_item_status(id, status)))),
+    ),
+  };
+  setApiForTests(api);
+  render(<App />);
+  await openPromises();
+  await tick("Send the proposal"); // shown at once; its save waits
+  // The page's clock reads a fraction of a millisecond on, so the hold's timer, set again once the
+  // save is answered, gets a delay with a fraction, which a timer drops: it would run that
+  // fraction before the hold ends.
+  act(() => vi.advanceTimersByTime(0.4));
+  const timers = vi.spyOn(window, "setTimeout");
+  await act(async () => answer()); // the save, then the read it asks for
+  const delay = timers.mock.calls.map(([, ms]) => ms ?? 0).findLast((ms) => ms > 4_000)!;
+  timers.mockRestore();
+  act(() => vi.advanceTimersByTime(Math.floor(delay))); // up to where such a timer runs
+  await later(1_000);
+  expect(screen.queryByText("Send the proposal")).toBeNull(); // the hold let go all the same
+});
+
 it("opens the meeting at the line", async () => {
   const shown = vi.spyOn(Element.prototype, "scrollIntoView");
   setApiForTests(promisesApi());
