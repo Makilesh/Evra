@@ -260,6 +260,24 @@ it("lets a promise done go even when its timer fires a fraction of a millisecond
   expect(screen.queryByText("Send the proposal")).toBeNull(); // the hold let go all the same
 });
 
+it("lets two promises done go when the second's end has passed by the time the page redraws", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const api = promisesApi();
+  setApiForTests(api);
+  render(<App />);
+  await openPromises();
+  await tick("Send the proposal");
+  act(() => vi.advanceTimersByTime(1.6)); // the second tick a moment later: its hold ends later
+  await tick("Share the deck");
+  await changed(api, { you: [], them: [MARKETING] });
+  // The first hold's timer lets that one go; the page redraws once time has run past the second's
+  // end too, so that hold must not be taken as having no time left to wait for.
+  await later(5_100);
+  await later(100); // where a timer set on that redraw runs
+  expect(screen.queryByText("Send the proposal")).toBeNull();
+  expect(screen.queryByText("Share the deck")).toBeNull();
+});
+
 it("opens the meeting at the line", async () => {
   const shown = vi.spyOn(Element.prototype, "scrollIntoView");
   setApiForTests(promisesApi());

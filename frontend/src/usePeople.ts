@@ -220,21 +220,25 @@ export function usePeople(onLinked: (meetingId: string, person: Person | null) =
     return () => offs.forEach((off) => off());
   }, [refreshPromises]);
 
-  // When the Undo time of a row done or set aside ends, Python's list decides for it.
+  // When the Undo time of a row done or set aside ends, Python's list decides for it. A row whose
+  // time ran out before the page redrew (ticked a moment after another) is decided for at once.
   useEffect(() => {
     const now = performance.now();
     const ends = Object.values(promised.held)
-      .filter((h) => h.status !== "open" && h.undoEnds > now)
+      .filter((h) => h.status !== "open")
       .map((h) => h.undoEnds);
     if (ends.length === 0) return;
     // A timer's delay is whole milliseconds, and it may run a fraction of one before `end`: wait
     // the delay rounded up, and take `end` as reached when it runs, or the row would stay with no
     // timer left to let it go.
     const end = Math.min(...ends);
-    const timer = window.setTimeout(() => {
-      const at = Math.max(performance.now(), end);
-      setPromised((s) => settled(s, at));
-    }, Math.ceil(end - now));
+    const timer = window.setTimeout(
+      () => {
+        const at = Math.max(performance.now(), end);
+        setPromised((s) => settled(s, at));
+      },
+      Math.max(0, Math.ceil(end - now)),
+    );
     return () => window.clearTimeout(timer);
   }, [promised.held]);
 
