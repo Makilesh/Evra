@@ -1,6 +1,7 @@
 // Python's side of the People pages, for tests through <App/>: two people, their 1:1s, the
 // promises across them with saved statuses, a person's page and renaming and forgetting them.
 import { vi } from "vitest";
+import { emit } from "@/bridge";
 import type {
   Brief,
   EvraApi,
@@ -83,8 +84,19 @@ export const BRIEF: Brief = {
   ],
 };
 
+/** The briefs Python has stored, by person; each `peopleApi()` starts with none. */
+let stored = new Map<string, Brief>();
+
+/** Python saved a brief for the person, then says so (`brief.updated`), as `PeopleService` does: a
+ *  read of their page from then on has it. */
+export function landBrief(personId: string, brief: Brief): void {
+  stored.set(personId, brief);
+  emit("brief.updated", { person_id: personId, state: "written", brief });
+}
+
 /** The bridge, with what it was asked kept in its own state. */
 export function peopleApi(overrides: Partial<EvraApi> = {}): EvraApi {
+  stored = new Map();
   let people: Person[] = [PRIYA, SAM];
   const met: Record<string, number> = { p1: WEEKLY.started_at, p2: HIRING.started_at };
   const saved = new Map<string, ItemStatus>();
@@ -96,7 +108,9 @@ export function peopleApi(overrides: Partial<EvraApi> = {}): EvraApi {
   const page = (id: string): PersonPage | null => {
     const person = people.find((p) => p.id === id);
     if (!person) return null;
-    if (id === SAM.id) return { person, last: null, brief: null, meetings: [{ ...HIRING, with_name: person.name }] };
+    if (id === SAM.id) {
+      return { person, last: null, brief: stored.get(id) ?? null, meetings: [{ ...HIRING, with_name: person.name }] };
+    }
     return {
       person,
       last: {
@@ -112,7 +126,7 @@ export function peopleApi(overrides: Partial<EvraApi> = {}): EvraApi {
           },
         ],
       },
-      brief: null,
+      brief: stored.get(id) ?? null,
       meetings: [WEEKLY, BUDGET].map((m) => ({ ...m, with_name: person.name })),
     };
   };

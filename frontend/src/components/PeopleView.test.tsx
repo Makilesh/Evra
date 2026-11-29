@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import App from "@/App";
 import { setApiForTests } from "@/bridge";
 import { dayLabel } from "@/format";
@@ -48,4 +48,16 @@ it("says how to name someone when there is no one yet", async () => {
   render(<App />);
   await openPeople();
   expect(screen.getByText("No people yet. Say who a 1:1 was with from its page.")).toBeInTheDocument();
+});
+
+it("says when the promises couldn't be read, with no counts beside the names", async () => {
+  const api = peopleApi();
+  vi.mocked(api.list_promises).mockRejectedValue(new Error("database is locked"));
+  setApiForTests(api);
+  render(<App />);
+  await openPeople();
+  expect(
+    await screen.findByText("Evra couldn't read your promises. Open the page again to try once more."),
+  ).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /^Priya/ })).not.toHaveTextContent("promised");
 });

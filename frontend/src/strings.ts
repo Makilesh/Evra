@@ -81,6 +81,7 @@ export const strings = {
   undo: "Undo",
   noPromises: "No open promises. Action items from your 1:1s show up here until you tick them done.",
   promisesUnread: "Evra couldn't read your promises. Open the page again to try once more.",
+  personPageUnread: "Evra couldn't read this page. Open it again to try once more.",
   people: "People",
   noPeople: "No people yet. Say who a 1:1 was with from its page.",
   lastMet: (day: string) => `Last 1:1 ${day}`,

@@ -2,9 +2,9 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "@/App";
-import { emit, setApiForTests, type EvraApi } from "@/bridge";
+import { emit, setApiForTests, type EvraApi, type PersonPage } from "@/bridge";
 import { dayLabel } from "@/format";
-import { BRIEF, BUDGET, WEEKLY, peopleApi } from "@/test/fakePeople";
+import { BRIEF, BUDGET, WEEKLY, landBrief, peopleApi } from "@/test/fakePeople";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -73,7 +73,7 @@ it("writes a brief", async () => {
   expect(api.write_brief).toHaveBeenCalledWith("p1");
   expect(within(catchUp).getByRole("status")).toHaveTextContent("Writing the brief…");
   expect(within(catchUp).getByRole("button", { name: "Write a brief" })).toBeDisabled();
-  act(() => emit("brief.updated", { person_id: "p1", state: "written", brief: BRIEF }));
+  act(() => landBrief("p1", BRIEF));
   expect(within(catchUp).queryByRole("status")).toBeNull();
   // when it was written, above its points (RC10): a brief is a snapshot
   const written = within(catchUp).getByText(`Written ${dayLabel(BRIEF.created_at, Date.now())}`);
@@ -96,6 +96,69 @@ it("writes a brief", async () => {
   await userEvent.click(within(catchUp).getByRole("button", { name: `Budget check · ${budgetDay}` }));
   expect(await screen.findByRole("heading", { level: 1, name: "Budget check" })).toBeInTheDocument();
   expect(screen.getByRole("tab", { name: "Note" })).toHaveFocus();
+});
+
+it("gives the focus back to Write again once the brief is in", async () => {
+  await openPriya();
+  const catchUp = region("Catch me up");
+  const write = within(catchUp).getByRole("button", { name: "Write a brief" });
+  await userEvent.click(write);
+  // WebView2 drops the focus to the page body as the button is disabled; jsdom keeps it there, so
+  // move it off and back to the body (a removed element's focus falls to the body).
+  const away = document.body.appendChild(Object.assign(document.createElement("div"), { tabIndex: -1 }));
+  act(() => {
+    away.focus();
+    away.remove();
+  });
+  expect(write).not.toHaveFocus();
+  act(() => landBrief("p1", BRIEF));
+  expect(within(catchUp).getByRole("button", { name: "Write again" })).toHaveFocus();
+  // once the owner has moved on, a brief that lands leaves the focus where it is
+  await userEvent.click(within(catchUp).getByRole("button", { name: "Write again" }));
+  const heading = screen.getByRole("heading", { level: 1, name: "Priya" });
+  act(() => heading.focus());
+  act(() => landBrief("p1", BRIEF));
+  expect(heading).toHaveFocus();
+});
+
+it("keeps a brief that lands while the page is read again", async () => {
+  const api = await openPriya();
+  const before = await api.person_page("p1"); // the page as Python had it before the brief
+  let answer: (page: PersonPage | null) => void = () => {};
+  vi.mocked(api.person_page).mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+  act(() => emit("meeting.renamed", { meeting_id: "m1", title: "Weekly 1:1" })); // a read of the page starts
+  await waitFor(() => expect(api.person_page).toHaveBeenCalledTimes(3)); // and waits for its answer
+  act(() => landBrief("p1", BRIEF)); // the brief is saved and lands while it runs
+  await act(async () => answer(before)); // that read answers last, from before the brief
+  const catchUp = region("Catch me up");
+  expect(within(catchUp).getByText("You still owe Priya the proposal, due Thursday.")).toBeInTheDocument();
+  expect(within(catchUp).getByRole("button", { name: "Write again" })).toBeEnabled();
+});
+
+it("says when the page couldn't be read, until it is read again", async () => {
+  const api = peopleApi();
+  vi.mocked(api.person_page).mockRejectedValueOnce(new Error("database is locked"));
+  setApiForTests(api);
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "People" }));
+  await userEvent.click(await screen.findByRole("button", { name: /^Priya/ }));
+  const sentence = "Evra couldn't read this page. Open it again to try once more.";
+  expect(await screen.findByText(sentence)).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1, name: "Priya" })).toBeInTheDocument(); // named from the list
+  await userEvent.click(screen.getByRole("button", { name: "People" }));
+  await userEvent.click(await screen.findByRole("button", { name: /^Priya/ }));
+  await screen.findByRole("region", { name: "From your last 1:1" });
+  expect(screen.queryByText(sentence)).toBeNull();
+});
+
+it("says when the promises couldn't be read", async () => {
+  const api = peopleApi();
+  vi.mocked(api.list_promises).mockRejectedValue(new Error("database is locked"));
+  await openPriya(api);
+  expect(region("Open promises")).toHaveTextContent(
+    "Evra couldn't read your promises. Open the page again to try once more.",
+  );
+  expect(screen.queryByRole("checkbox")).toBeNull();
 });
 
 it("says why there is no brief to show", async () => {
@@ -134,7 +197,7 @@ it("says why there is no brief to show", async () => {
   expect(within(catchUp).getByRole("alert")).toHaveTextContent("Ollama isn't running");
   // a new brief that can't be checked, over an earlier one: the earlier one stays, and it says so (RC10)
   await userEvent.click(within(catchUp).getByRole("button", { name: "Write again" }));
-  act(() => emit("brief.updated", { person_id: "p1", state: "written", brief: BRIEF }));
+  act(() => landBrief("p1", BRIEF));
   await userEvent.click(within(catchUp).getByRole("button", { name: "Write again" }));
   act(() => emit("brief.updated", { person_id: "p1", state: "unchecked" }));
   expect(catchUp).toHaveTextContent(
