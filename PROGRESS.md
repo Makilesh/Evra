@@ -2,6 +2,12 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-11-29 — Everything on one branch (branch `develop`)
+
+- **`develop`:** all the work not yet on `main` in one branch: `small-fixes`, `ui-polish`, `ask-meetings`, `notes-complete` and `promises`. It is `promises` with `ui-polish` merged (`89ac7c5`); all nine checks pass. `main` waits for the owner (DECISIONS "Work continues on `develop`; `main` waits").
+- **One green on the new pages:** `ui-polish`'s second commit (the rail, the ink and both speakers as shades of the pad's green) now reaches the pages built after it. Its only conflict was DESIGN.md, merged by hand: the stack's text with the green names (DECISIONS "D19 refined").
+- **Seen in the window** (synthetic data, Ollama off): a note, its transcript, an answer on the Ask tab, the Promises page, Morgan Hale's page and Settings, all in the greens, with the dark theme's preview in Settings. Text contrast on the merged tokens: at least 4.99:1 in light and 6.44:1 in dark (muted on band is the lowest).
+
 ## 2026-11-28 — Promises, people and the prep brief (branch `promises`)
 
 - **Planned:** plan C (`docs/superpowers/plans/2026-11-26-promises.md`, written ahead of its branch in `d8d9d5c`), on its own branch from `notes-complete`: who each 1:1 was with, every open promise across the 1:1s on one page, and a page per person with a prep brief (A13).

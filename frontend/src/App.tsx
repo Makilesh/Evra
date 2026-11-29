@@ -17,7 +17,7 @@ interface Opened {
   utteranceId: string | null;
 }
 
-// The main window: the chipboard rail on the left; on the pad, the open meeting, the Promises
+// The main window: the green rail on the left; on the pad, the open meeting, the Promises
 // page, the People page (or a person's page, with a person chosen) or Settings.
 export default function App() {
   const {

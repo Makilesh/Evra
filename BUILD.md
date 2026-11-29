@@ -91,7 +91,7 @@ Change none of these without a `DECISIONS.md` entry.
 | D16 | Note delivery | Transcript shown immediately; note appears once, complete with speaker names, after visible stage progress (no draft-then-replace) | 2026-09-24 |
 | D17 | Embeddings | Qwen3-Embedding-0.6B through **Ollama** (`qwen3-embedding:0.6b`, `/api/embed`), used for the meaning check (§7.5), note alignment (§7.2) and long-call asking (§7.9) in Phase 1, and search (Phase 2) (changed 2026-11-26 from the torch worker, DECISIONS) | 2026-09-24 |
 | D18 | Modes | **1:1** (default, main use case, fastest path), **Meeting** (full pipeline) in Phase 1; **Solo** (voice conversation with Evra as a thinking partner) as the first Phase 3 deliverable | 2026-09-24 |
-| D19 | Visual style | "Steno pad" (replaced "Quiet paper", see DECISIONS): green pad, chipboard rail, deep green rule; Sofia Sans Extra Condensed + Libre Franklin; the note as point · timed rule · quoted line; light/dark; Ctrl+K palette | 2026-11-10 |
+| D19 | Visual style | "Steno pad" (replaced "Quiet paper", see DECISIONS), all one green since 2026-11-26 (DECISIONS "D19 refined"): pale green pad, deeper green rail, deep green rule, green-black ink; Sofia Sans Extra Condensed + Libre Franklin; the note as point · timed rule · quoted line; light/dark; Ctrl+K palette | 2026-11-10 |
 | D20 | Repository | Public GitHub repo; no private data, secrets or weights committed; gitleaks; Windows CI from the start (§9.3–9.4) | 2026-09-24 |
 | D21 | Code licence | Evra's own code under **FSL-1.1-ALv2** (`LICENSE.md`): source-available, no competing commercial use, each release becomes Apache-2.0 after two years | 2026-09-24 |
 | D22 | Git workflow | After each completed feature/update: `tools/check.py` + gitleaks pass → Conventional Commit → push to `origin` on the working branch. No force-push, no history rewrite, no push to `main` unless asked | 2026-09-24 |
@@ -585,7 +585,7 @@ CREATE INDEX brief_person ON brief(person_id, created_at);
 
 ### 8.5 Visual style — "Steno pad" (D19, replaced 2026-11-10)
 
-- **World:** a reporter's steno pad. A pale green pad `#E7EFDB` with darker green bands for state, a tan chipboard rail `#D3C8B3` on the left, a deep green rule `#2E6B4B` for structure, navy ink `#1B2433`; red only for recording. Light by default; the night version is chosen in Settings, or follows Windows with Match Windows (DECISIONS 2026-11-10).
+- **World:** a reporter's steno pad, all in one green. A pale green pad `#E7EFDB` with darker green bands for state, a deeper green rail `#CDDCBD` on the left, a deep green rule `#2E6B4B` for structure, green-black ink `#16231A`; red only for recording. Light by default; the night version is chosen in Settings, or follows Windows with Match Windows (DECISIONS 2026-11-10).
 - **Signature:** the note is a sheet: each point, a timed centre rule with its time tabs, and the transcript lines it came from on the same row. The transcript uses the same rule, with a detent wherever the speaker changes.
 - **Type:** Sofia Sans Extra Condensed (capitals) for titles, section heads, speakers and time tabs; Libre Franklin for all text at one reading size. Both SIL OFL, Latin only, bundled locally (no web font fetches).
 - **Colour as area:** state fills whole regions (the record block turns red while recording; a hovered point or cited line fills band green), never thin outlines.

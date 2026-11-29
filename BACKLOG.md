@@ -125,6 +125,7 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 - Record button: show `Ctrl Alt R` once the global hotkey exists (M6); `Ctrl K` grows into the palette (M6).
 - Frontend end-to-end checks (BUILD.md §9.2): the fake bridge used to look at the redesign (`window.pywebview` injected before load, synthetic fixture) can become a Playwright suite in `frontend/e2e/`.
 - Jumping from a time tab to the transcript leaves keyboard focus on the page body (it did before the redesign too), so the next Tab leaves the page; move focus to the highlighted line, or to the Transcript tab as opening a meeting from a promise does (`focusTab`, 2026-11-27).
+- **The design sidecar after one green (2026-11-29):** `.impeccable/design.json` (names, OKLCH values, tonal ramps, the overview, the theme thumbnails' specimen) and the direction contract `.impeccable/surfaces/frontend-src-app-tsx.md` still describe the tan chipboard rail and navy ink. Re-record both with Impeccable's documenter from the shipped window before the next design round.
 
 ## Settings, later (2026-11-10)
 

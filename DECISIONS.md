@@ -715,3 +715,14 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - The short form may carry its full stop ("Oct. 14"), which goes with it (RC19b).
   - A name that is also a month's short form, written right before a number ("Jun 12 people"), is read as the month. The same rule applies to the line it cites, so it still matches a line that says the same.
   - A13 is unchanged: with both points kept, what the brief still does is list the owner's promises in one long point (BACKLOG "A brief that picks the promises worth raising").
+
+## D19 refined — one green for the whole window (2026-11-26)
+- **Context:** the Steno pad had three hues beside the pad's green: a tan chipboard rail, navy ink, and navy and umber speaker names.
+- **Evidence:** `bd71512` on `ui-polish`; on the merged tokens, 15 text pairs (ink, muted, both speakers and rail ink on their fills) keep at least 4.99:1 contrast in light and 6.44:1 in dark.
+- **Decision:** the rail, the ink and both speaker colours become shades of the pad's green: Rail Green `#CDDCBD`, Green-Black Ink `#16231A`, Deep Speaker Green `#1D5A3A` for the owner and Olive Speaker Green `#56611A` for the other side. At night the rail sits a step lighter than the pad. Red stays only for recording (DESIGN.md "The One Green Rule").
+- **Consequences:** the token names (`chip`, `ink`, `you`, `them`) stay, so every page takes the greens unchanged, the Ask tab, Promises and People included. `.impeccable/design.json` and the direction contract still describe the tan rail (BACKLOG "Steno pad follow-ups").
+
+## Work continues on `develop`; `main` waits (2026-11-29)
+- **Context:** L1–L7 were built on stacked, pushed branches (`small-fixes`, `ask-meetings`, `notes-complete`, `promises`), and `ui-polish` had one commit outside them. The owner chose not to merge into `main` yet, and to continue from a branch.
+- **Decision:** `develop` holds all of it: `promises` with `ui-polish` merged (`89ac7c5`), all checks passing. New milestone branches start from `develop`; D22 is otherwise unchanged (one branch per milestone, pushed after each feature, no force-push). `main` gets a merge only when the owner says so, and PR #10 (`small-fixes`) stays open until then.
+- **Consequences:** `main` stays at `a86c9c8`, so the repo's front page shows the app before L1–L7. Run and build from `develop`.
