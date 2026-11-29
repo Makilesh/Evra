@@ -678,10 +678,10 @@ One entry per decision. Format: context · evidence · decision · consequences.
     | (e) median seconds, at most 1.2 × v1's (10.85) | 9.04 (8.31, 9.06, 9.04) | 10.28 (10.28, 10.28, 10.06) | 8.55 (8.55, 8.55, 8.51) |
 
     - v1 wrote both missing points in every run, and the check dropped them: each said "Oct 14" where the notes say "October 14", and the name check reads "Oct" as a name the notes don't hold (`name_not_cited`). The window kept the same three points and dropped two as `name_not_cited`, so these were very likely its two. The check is unchanged.
-    - v2 named the other person's promises and what changed, but kept the owner's 14 open tasks from the hour in one point. Adjusted, it named at most three promises a point, but spent all six points on promises and said nothing of what changed. So v1 stays (BACKLOG "A brief that picks the promises worth raising").
+    - v2 named the other person's promises and what changed, but kept the owner's 14 open tasks from the hour in one point. Adjusted, it named at most three promises a point, but spent all six points on promises and said nothing of what changed. So v1 stays (BACKLOG "A brief that picks the promises worth raising"; settled 2026-11-29 by "Prep brief A13 v3").
     - With the name check fixed ("A month's short form is the month"), v1's three fresh briefs each kept 5 points and dropped none (median 8.38 s, back to back). So (a), (b) and (c) now pass, and (d) still fails, with the owner's 14 tasks in one point. v1 stays.
 - **Consequences:**
-  - The notes are bounded: at most three notes of 4,000 + 4,000 characters, about 9,000 tokens. Rule 4's open promises are not: every open promise with the person goes in, and the brief fails `too_long` at roughly 850 of them (BACKLOG "A brief that picks the promises worth raising"). The text says so: "Your notes and open promises with them are too long for the model's settings. Tick the promises that are done, then write again."
+  - The notes are bounded: at most three notes of 4,000 + 4,000 characters, about 9,000 tokens. Rule 4's open promises are not: every open promise with the person goes in, and the brief fails `too_long` at roughly 850 of them (BACKLOG "A brief that picks the promises worth raising"). The text says so: "Your notes and open promises with them are too long for the model's settings. Tick the promises that are done, then write again." Settled 2026-11-29: A13 v3 has no promise list ("Prep brief A13 v3"), and the text no longer asks to tick promises.
   - A brief's points cite meetings by id in a JSON list, with no foreign key, so deleting a meeting (not built yet) must also delete or rewrite the briefs that cite it (BACKLOG). Until then the page drops a missing meeting's link, and the point's text stays.
   - A paraphrase whose words fall short of its notes is dropped, since there is no meaning check.
   - What the brief chooses to say is the model's: in the window it grouped the owner's tasks and left the other person's out. A change to A13 should be judged on more calls first.
@@ -693,7 +693,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
 - **Consequences:**
   - A question or a brief waits up to a note's length: about two minutes after an hour's call.
   - The title call (A8) runs after the job has returned to idle, so a question or a brief can start while the title is written: two short calls to Ollama at once. This stays so (RC15): the note is shown when the title call starts, so "once the note is written" would be false during it, and the title is one short call, made after the speakers step has let go of the GPU.
-  - The reverse is not covered: Write note or Retry while a question or a brief runs starts the note job beside that call (BACKLOG).
+  - The reverse is not covered: Write note or Retry while a question or a brief runs starts the note job beside that call (BACKLOG). Covered 2026-11-29: "A note job waits for a question or a brief".
 
 ## A month's short form is the month (RC19, 2026-11-28)
 - **Context:** the name check (BUILD.md §7.5) reads every capitalised word that isn't a stopword as a name that what a point cites must hold. So "Oct" in "the Oct 14 launch" had to be cited as "Oct", and a cited "October 14" didn't count. While A13 v2 was measured ("Prep brief (A13)"), every v1 brief lost two points this way: its point on what the other person owes and its point on what changed both said "Oct 14", where the notes say "October 14". The same rule drops a note point or an answer that shortens a month its lines spell out, and a point that spells out a month the owner typed short in My notes ("launch Oct 14").
@@ -714,7 +714,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
 - **Consequences:**
   - The short form may carry its full stop ("Oct. 14"), which goes with it (RC19b).
   - A name that is also a month's short form, written right before a number ("Jun 12 people"), is read as the month. The same rule applies to the line it cites, so it still matches a line that says the same.
-  - A13 is unchanged: with both points kept, what the brief still does is list the owner's promises in one long point (BACKLOG "A brief that picks the promises worth raising").
+  - A13 is unchanged: with both points kept, what the brief still does is list the owner's promises in one long point (BACKLOG "A brief that picks the promises worth raising"; settled 2026-11-29 by "Prep brief A13 v3").
 
 ## D19 refined — one green for the whole window (2026-11-26)
 - **Context:** the Steno pad had three hues beside the pad's green: a tan chipboard rail, navy ink, and navy and umber speaker names.
@@ -729,9 +729,17 @@ One entry per decision. Format: context · evidence · decision · consequences.
 
 ## A note job waits for a question or a brief (2026-11-29)
 - **Context:** "Asking and the brief wait for a note job" left the reverse open: Write note or Retry while a question or a brief ran started the note job beside that call, both calling Ollama and, once M4 runs diarization, sharing the GPU (BUILD.md §8.3).
-- **Decision:** the note job waits for the slot asking and the brief share (`JobSlot.wait_free`) before its first model call, with its first stage shown at once. It takes nothing: no question or brief can take the slot while it waits, since both refuse with `note` while the state is `processing`. It waits at most `llm.ask_timeout_s` (180 s by default, the longest a question or a brief waits for Ollama), then goes ahead (`note_wait_gave_up`); closing the app ends the wait. The slot moves to `services/slot.py`, since the meeting service can't import asking's module, which imports the meeting service.
-- **Evidence:** tests. With the slot taken, Write note's job is `processing` and calls no model; once the slot is given back, the note is written. A slot held past the wait lets the note go ahead.
-- **Consequences:** Write note or Retry during a question shows "Writing note…" while it waits, a few seconds at most (a question takes 2 to 15 s). The note job after Stop waits the same way, for a question started before Record.
+- **Decision:**
+  - The note job waits for the slot asking and the brief share (`JobSlot.wait_free`) before its first model call, with its first stage shown at once. It takes nothing. It waits at most `llm.ask_timeout_s` (180 s by default, the longest a question or a brief waits for Ollama), then goes ahead. The wait is logged with its seconds and why it ended (`job_slot_waited`, or `job_slot_wait_gave_up`).
+  - Once the app is closing, a waiting job writes nothing (`note_not_written`, reason `closing`): it finishes the meeting as Stop does while the app closes, so the next start offers Write note.
+  - No question or brief starts while the job waits. Both refuse with `note` while the state is `processing`, and both look again for a recording or a note job once they have taken the slot, giving it back if one began between their checks and the take. So the two never run side by side, whatever the order.
+  - The slot moves to `services/slot.py`, since the meeting service can't import asking's module, which imports the meeting service.
+- **Evidence:** tests.
+  - With the slot taken, Write note's job is `processing` and calls no model; once the slot is given back, the note is written.
+  - After Stop, a slot held past the wait (0.6 s in the test) lets the note go ahead, with no model call before then.
+  - A job still waiting when the slot closes calls no model and returns to idle.
+  - A note job that begins between asking's (or the brief's) checks and its take makes it refuse with `note` and give the slot back.
+- **Consequences:** Write note or Retry during a question shows the note's first stage while it waits, a few seconds at most (a question takes 2 to 15 s). The note job after Stop waits the same way, for a question started before Record.
 
 ## Prep brief A13 v3: a point for each promise worth raising (2026-11-29)
 - **Context:** A13 v1 put the owner's open promises in one long point (the hour's 14 tasks), though the page lists every one beside the brief. Its rule 4 listed every open promise with the person, so the prompt grew with each 1:1 and failed `too_long` at roughly 850 of them ("Prep brief (A13)"). v2 was measured and not kept (RC18).
