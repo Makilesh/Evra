@@ -13,7 +13,7 @@ from evra.notes.brief import brief_messages, brief_settings
 from evra.notes.context import estimate_tokens
 from evra.notes.extract import ALL_KINDS
 from evra.notes.title import NOTE_CHARS
-from evra.services.people import _record_kinds, brief_sources, open_records_text
+from evra.services.people import _record_kinds, brief_sources, open_records_text, owed
 from evra.services.slot import JobSlot
 from evra.store.db import connect
 from evra.store.items import ItemStore, StoredItem
@@ -377,3 +377,25 @@ def test_names_and_brief_text_never_reach_the_log(tmp_path: Path) -> None:
     dumped = json.dumps(logs).lower()
     for content in ("priya", "quote", "marketing", "contractors", "weekly"):
         assert content not in dumped
+
+
+def test_a_note_job_begun_between_the_checks_and_the_take_goes_first(tmp_path: Path) -> None:
+    """As asking: a note job that begins between the checks and the take is caught by a second
+    look, so the brief is refused as "note" and the slot given back."""
+    f = Folder(tmp_path)
+    provider = FakeProvider([GOOD])
+    writing = iter([False, True])  # no note job at the first look; one at the second
+    slot = JobSlot()
+    service = f.service(provider, note_busy=lambda: next(writing), slot=slot)
+    assert service.write_brief(f.priya.id) == {"ok": False, "reason": "note"}
+    assert not slot.busy() and provider.calls == []
+
+
+def test_a_task_is_led_once_by_who_owes_it_and_says_its_due_date_once() -> None:
+    """A note's open task as the brief reads it (A13 v3's only source of promises)."""
+    assert owed("Send the quote", "You", "by Friday") == "You: Send the quote (due by Friday)"
+    assert owed("Them: tell marketing", "Them", None) == "Them: tell marketing"
+    assert owed("you : book the room by Monday", "You", "by Monday") == (
+        "You: book the room by Monday"
+    )
+    assert owed("Share the deck", None, "soon") == "Share the deck (due soon)"  # no one took it

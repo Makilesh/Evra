@@ -262,6 +262,10 @@ class PeopleService:
             return {"ok": False, "reason": "note"}
         if not self._slot.take():
             return {"ok": False, "reason": "busy"}
+        late = "recording" if self._recording_busy() else "note" if self._note_busy() else None
+        if late is not None:  # one began between those checks and the take: it goes first
+            self._slot.release()
+            return {"ok": False, "reason": late}
         try:
             job = self._job(person_id)
             if isinstance(job, str):  # nothing to write from: the slot is free again

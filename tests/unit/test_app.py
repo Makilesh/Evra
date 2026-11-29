@@ -223,3 +223,10 @@ def test_asking_and_a_brief_wait_for_a_note_job(
     monkeypatch.setattr(app.service, "state", lambda: {"state": "processing"})
     assert app.api.write_brief("nobody") == {"ok": False, "reason": "note"}
     assert app.api.ask_meeting("m", "When?") == {"ok": False, "reason": "note"}
+
+
+def test_one_slot_for_asking_the_brief_and_the_note_job(tmp_path: Path) -> None:
+    """app.py hands one slot to all three, so a note job waits for the question or the brief that
+    holds it (DECISIONS "A note job waits for a question or a brief")."""
+    app = build_app(AppPaths.under(tmp_path), debug=False)
+    assert app.service._slot is app.asker._slot is app.people._slot

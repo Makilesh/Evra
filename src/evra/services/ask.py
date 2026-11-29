@@ -98,6 +98,10 @@ class AskService:
             return {"ok": False, "reason": "note"}
         if not self._slot.take():
             return {"ok": False, "reason": "busy"}
+        late = "recording" if self._recording_busy() else "note" if self._note_busy() else None
+        if late is not None:  # one began between those checks and the take: it goes first
+            self._release()
+            return {"ok": False, "reason": late}
         stored: StoredQuestion | None = None
         try:
             conn = connect(self._paths.db_path)
