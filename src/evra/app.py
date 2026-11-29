@@ -16,9 +16,10 @@ from evra.config import Settings, Theme, debug_enabled, load_settings
 from evra.constants import APP_NAME
 from evra.logging_setup import LOG_FILE_NAME, configure_logging
 from evra.paths import AppPaths, resolve_paths
-from evra.services.ask import AskService, JobSlot
+from evra.services.ask import AskService
 from evra.services.meetings import MeetingService
 from evra.services.people import PeopleService
+from evra.services.slot import JobSlot
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate
@@ -64,8 +65,10 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
     finally:
         conn.close()
     bus = EventBus()
-    service = MeetingService(paths=paths, settings=settings, emit=bus.emit, kit=RecordingKit(paths))
-    slot = JobSlot()  # one question or brief at a time (BUILD.md §8.3)
+    slot = JobSlot()  # one question or brief at a time (BUILD.md §8.3); a note job waits for it
+    service = MeetingService(
+        paths=paths, settings=settings, emit=bus.emit, kit=RecordingKit(paths), slot=slot
+    )
 
     def recording_busy() -> bool:
         """A recording loads, runs or stops: no question or brief calls the model meanwhile."""

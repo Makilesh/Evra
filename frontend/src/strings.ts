@@ -81,6 +81,7 @@ export const strings = {
   undo: "Undo",
   noPromises: "No open promises. Action items from your 1:1s show up here until you tick them done.",
   promisesUnread: "Evra couldn't read your promises. Open the page again to try once more.",
+  personPageUnread: "Evra couldn't read this page. Open it again to try once more.",
   people: "People",
   noPeople: "No people yet. Say who a 1:1 was with from its page.",
   lastMet: (day: string) => `Last 1:1 ${day}`,
@@ -226,7 +227,7 @@ export function askFailureText(reason: AskFailureReason | undefined): string {
 export function briefFailureText(reason: BriefFailureReason | undefined): string {
   switch (reason) {
     case "too_long":
-      return "Your notes and open promises with them are too long for the model's settings. Tick the promises that are done, then write again.";
+      return "The notes of your 1:1s with them are too long for a brief with the model's settings.";
     case "cut_off":
       return "The model ran out of room while writing the brief.";
     case "invalid":

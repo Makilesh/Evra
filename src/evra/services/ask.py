@@ -41,6 +41,7 @@ from evra.notes.semantic import Embedder
 from evra.notes.user_notes import meeting_context
 from evra.paths import AppPaths
 from evra.services.meetings import Emit
+from evra.services.slot import JobSlot
 from evra.services.views import question_view
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore, Utterance
@@ -59,37 +60,6 @@ PREFILL_SCHEMA: dict[str, Any] = {
     "properties": {"ready": {"type": "boolean"}},
     "required": ["ready"],
 }
-
-
-class JobSlot:
-    """One question or brief at a time (BUILD.md §8.3). A job takes the slot before its thread
-    starts and gives it back once its result is stored; while the slot is taken, or once the app
-    is closing, the next job is refused as "busy"."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._taken = False
-        self._closing = False
-
-    def take(self) -> bool:
-        with self._lock:
-            if self._taken or self._closing:
-                return False
-            self._taken = True
-            return True
-
-    def release(self) -> None:
-        with self._lock:
-            self._taken = False
-
-    def busy(self) -> bool:
-        with self._lock:
-            return self._taken or self._closing
-
-    def close(self) -> None:
-        """The app is closing: no job starts from now on."""
-        with self._lock:
-            self._closing = True
 
 
 class AskService:
@@ -128,6 +98,10 @@ class AskService:
             return {"ok": False, "reason": "note"}
         if not self._slot.take():
             return {"ok": False, "reason": "busy"}
+        late = "recording" if self._recording_busy() else "note" if self._note_busy() else None
+        if late is not None:  # one began between those checks and the take: it goes first
+            self._release()
+            return {"ok": False, "reason": late}
         stored: StoredQuestion | None = None
         try:
             conn = connect(self._paths.db_path)

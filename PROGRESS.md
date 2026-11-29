@@ -2,6 +2,33 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-11-29 — Follow-ups: the window's loose ends and a brief one promise to a point (branch `follow-ups`, from `develop`)
+
+- **Planned:** `docs/superpowers/plans/2026-11-29-follow-ups.md` (`2839090`): the window and app fixes Plan C's final review left, its three missing tests, and A13 v3, measured before it replaced v1. Run natively, then one review of the whole branch.
+- **Undo on a steady clock** (`068612a`): a promise ticked done or set aside leaves 5 s after the tick, even if the PC's clock steps back or forward meanwhile (`performance.now()`).
+- **The person page** (`3ce7b1a`):
+  - A brief that lands while the page is being read again is the one it shows, because the page reads itself again when a brief lands.
+  - A page that couldn't be read says so.
+  - Adds tests for the unread promises on the People and person pages, and for the focus back on Write again.
+- **Time tabs** (`d247ac3`): a time tab in the note, an answer or My notes leaves the focus on the Transcript tab, not on the page body.
+- **The note job waits** (`fc611ad`): Write note or Retry while a question or a brief runs waits for it before calling the model (`JobSlot.wait_free`, at most `ask_timeout_s`).
+- **A13 v3** (`9984433`):
+  - The brief raises up to three promises, one to a point and led by who owes them, then what changed and what is still open.
+  - Its prompt holds no promise list, so it is bounded by the three notes it reads.
+  - Measured on the two synthetic 1:1s (DECISIONS "Prep brief A13 v3"): five tests passed after one adjustment, with a median of 7.51 s against v1's 7.14 s; with one 1:1, 5.35 s.
+- **Reviewed:** a fresh reviewer on the most capable model read the whole branch. Its verdict was ready with fixes: one Important finding and six Minor ones, all fixed in one wave (`960767c`, `529c963`, `65b9727`, `412dac6`, `2687a91`):
+  - **The Undo timer** could run a fraction of a millisecond before a hold's end, because a `performance.now()` end has a fraction and a timer's delay doesn't. The row then stayed with Undo until the next read. The delay is now rounded up, and the end is taken as reached when the timer runs.
+  - **Closing the app:** a note job still waiting when the app closes writes nothing, as Stop writes no note then.
+  - **The slot:** asking and the brief look again for a note job once they have taken the slot.
+  - **Also:** the tests the review asked for, BUILD and DECISIONS wording, and the older entries pointing forward to these. `meetings.py` is back under 500 lines.
+- **Re-reviewed:** all seven findings are fixed, and the re-review found two new Minor ones. Both are fixed (`b47b6f6` and this entry). A promise whose Undo time ran out before the page redrew, ticked a moment after another, is now let go at once. The plan names the log events as built.
+- **Seen in the window** (synthetic data in `.data/task4-window`; Ollama on for the brief only):
+  - A note's time tab, pressed with Enter, left the focus on the Transcript tab.
+  - A promise ticked showed Undo and came back with it. Ticked again, it left after 5.0 s, and was put back open from its meeting's note.
+  - Write again on Morgan Hale's page wrote six points in 13.4 s, counting the model's load, with none dropped. They were Morgan's laptop budget, the owner's IT permissions and expense reminder (both due today), what changed, and two open questions: one promise to a point. The focus came back to Write again; WebView2 had dropped it to the page while the button was disabled.
+  - The log had `brief_started` with the meetings' count, and `brief_written` with counts and seconds only.
+- **Checks:** all nine pass: 872 pytest and 248 Vitest tests.
+
 ## 2026-11-29 — Everything on one branch (branch `develop`)
 
 - **`develop`:** all the work not yet on `main` in one branch: `small-fixes`, `ui-polish`, `ask-meetings`, `notes-complete` and `promises`. It is `promises` with `ui-polish` merged (`89ac7c5`); all nine checks pass. `main` waits for the owner (DECISIONS "Work continues on `develop`; `main` waits").

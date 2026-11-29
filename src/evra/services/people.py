@@ -1,7 +1,8 @@
 """The People pages (Plan C Task 3): everyone the owner has named, with their last 1:1; a
 person's page; and their prep brief (A13), written on a daemon thread and announced with
 `brief.updated`. A brief takes the slot asking takes (`JobSlot`): one question or brief at a
-time. A person's open promises are the window's own list (RC7), so their page leaves them out.
+time. A person's open promises are the window's own list (RC7), so their page leaves them out,
+and the brief reads them only as the open records of the notes it reads (A13 v3).
 
 Names, notes, promises and briefs go only to the owner's window and the prompt; logs get codes
 and counts.
@@ -12,7 +13,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -28,12 +29,12 @@ from evra.notes.job import failure_reason
 from evra.notes.templates import load_template
 from evra.notes.title import NOTE_CHARS, as_lines, note_text
 from evra.paths import AppPaths
-from evra.services.ask import JobSlot
 from evra.services.meetings import Emit
+from evra.services.slot import JobSlot
 from evra.services.views import meeting_summary, note_view
 from evra.store.briefs import BriefStore, StoredBrief
 from evra.store.db import connect
-from evra.store.items import ItemStore, Promise, StoredItem
+from evra.store.items import ItemStore, StoredItem
 from evra.store.meetings import MeetingStore
 from evra.store.notes import NoteStore
 from evra.store.people import OWNER_NAME, Person, PersonStore
@@ -53,7 +54,6 @@ _RECORD_LEADS: dict[ItemKind, str] = {"decision": "Decision", "open_question": "
 class _Job:
     person: Person
     sources: tuple[BriefSource, ...]
-    open_items: tuple[str, ...]
 
 
 def _person(conn: sqlite3.Connection, person_id: str) -> Person | None:
@@ -150,13 +150,13 @@ def person_view(conn: sqlite3.Connection, person_id: str) -> dict[str, Any] | No
     }
 
 
-def owed(text: str, owner: str | None, due: str | None, *, names: Iterable[str] = ()) -> str:
-    """A task as one line: led once by who owes it ("You: …", "Them: …" or a name), in place of
-    a "You:", "Them:" or `names` lead the text already has, then its due date when the text
-    doesn't already say it. A task no one took on has no lead."""
+def owed(text: str, owner: str | None, due: str | None) -> str:
+    """A task as one line: led once by who owes it ("You: …" or "Them: …"), in place of a "You:"
+    or "Them:" lead the text already has, then its due date when the text doesn't already say
+    it. A task no one took on has no lead."""
     line = text
     if owner:
-        labels = sorted({OWNER_NAME, THEM, owner, *names}, key=len, reverse=True)
+        labels = sorted({OWNER_NAME, THEM, owner}, key=len, reverse=True)
         lead = re.compile(rf"^(?:{'|'.join(re.escape(n) for n in labels)})\s*:\s*", re.IGNORECASE)
         line = f"{owner}: {lead.sub('', text)}"
     if due and due.casefold() not in text.casefold():
@@ -219,22 +219,6 @@ def brief_sources(
     return sources
 
 
-def open_items(promises: Sequence[Promise], person: Person) -> list[str]:
-    """The person's open promises both ways, each as `owed` leads it: by "You" or their name (in
-    place of a "Them:" or name the text already starts with), with its due date."""
-    names = (person.name, *person.name.split())
-    return [
-        owed(
-            promise.text,
-            OWNER_NAME if promise.owner == "You" else person.name,
-            promise.due,
-            names=names,
-        )
-        for promise in promises
-        if promise.person is not None and promise.person.id == person.id
-    ]
-
-
 class PeopleService:
     def __init__(
         self,
@@ -278,6 +262,10 @@ class PeopleService:
             return {"ok": False, "reason": "note"}
         if not self._slot.take():
             return {"ok": False, "reason": "busy"}
+        late = "recording" if self._recording_busy() else "note" if self._note_busy() else None
+        if late is not None:  # one began between those checks and the take: it goes first
+            self._slot.release()
+            return {"ok": False, "reason": late}
         try:
             job = self._job(person_id)
             if isinstance(job, str):  # nothing to write from: the slot is free again
@@ -290,14 +278,13 @@ class PeopleService:
             log.warning("brief_not_started", error=type(exc).__name__)
             self._slot.release()
             return {"ok": False, "reason": "busy"}
-        log.info("brief_started", meetings=len(job.sources), open_items=len(job.open_items))
+        log.info("brief_started", meetings=len(job.sources))
         return {"ok": True}
 
     # --- internals -------------------------------------------------------------------------
 
     def _job(self, person_id: str) -> _Job | _NothingToWrite:
-        """Who the brief is for, the notes it is read from and their open promises both ways;
-        or why there is none to write."""
+        """Who the brief is for and the notes it is read from, or why there is none to write."""
         conn = connect(self._paths.db_path)
         try:
             person = _person(conn, person_id)
@@ -306,8 +293,7 @@ class PeopleService:
             sources = brief_sources(conn, person)
             if not sources:  # no note from a 1:1 with them yet: nothing to call the model on
                 return "no_notes"
-            promises = ItemStore(conn).open_promises()
-            return _Job(person, tuple(sources), tuple(open_items(promises, person)))
+            return _Job(person, tuple(sources))
         finally:
             conn.close()
 
@@ -336,7 +322,6 @@ class PeopleService:
             model=llm.model,
             person=job.person.name,
             sources=job.sources,
-            open_items=job.open_items,
             settings=settings,
         )
         if result.state == "unchecked":  # no point passed the check: none to show, none kept

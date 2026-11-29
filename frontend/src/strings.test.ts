@@ -110,8 +110,9 @@ describe("people and briefs", () => {
   it("explains a failed brief in brief words, sharing the Ollama texts with the note", () => {
     expect(briefFailureText("cut_off")).toBe("The model ran out of room while writing the brief.");
     expect(briefFailureText("invalid")).toBe("The model didn't return a valid brief.");
+    // ticking promises can't shorten it: a brief reads three notes, each with a room of its own
     expect(briefFailureText("too_long")).toBe(
-      "Your notes and open promises with them are too long for the model's settings. Tick the promises that are done, then write again.",
+      "The notes of your 1:1s with them are too long for a brief with the model's settings.",
     );
     expect(briefFailureText("timeout")).toBe("The model took too long to write the brief.");
     expect(briefFailureText("ollama_down")).toBe(noteFailureText("ollama_down"));
@@ -119,7 +120,7 @@ describe("people and briefs", () => {
     expect(briefFailureText("model_missing")).toBe(askFailureText("model_missing"));
     const reasons: BriefFailureReason[] = ["too_long", "nothing_supported", "no_transcript", "llm_error", "unknown"];
     for (const reason of [...reasons, undefined]) {
-      expect(briefFailureText(reason)).toMatch(reason === "too_long" ? /promises/ : /brief/);
+      expect(briefFailureText(reason)).toMatch(/brief/);
     }
   });
 });

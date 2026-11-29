@@ -30,6 +30,7 @@ from evra.notes.templates import load_template
 from evra.notes.title import name_meeting, placeholder_title, title_settings
 from evra.notes.writer import NoteError, NoTranscript
 from evra.paths import AppPaths
+from evra.services.slot import JobSlot
 from evra.services.views import utterance_view
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore, Utterance
@@ -84,12 +85,14 @@ class MeetingService:
         mic_lister: Callable[[], MicList] = list_mics,
         device_refresher: Callable[[], None] = refresh_devices,
         idle_check_s: float = 60.0,
+        slot: JobSlot | None = None,
     ) -> None:
         self._paths = paths
         self._settings = settings
         self._emit = emit
         self._kit = kit
         self._provider_factory = provider_factory
+        self._slot = slot  # asking's and the brief's: a note job waits for it to be free
         self._level_interval = level_interval_s
         self._list_mics = mic_lister
         self._refresh_devices = device_refresher
@@ -290,6 +293,13 @@ class MeetingService:
 
     def _note_job(self, meeting_id: str, first: str) -> None:
         llm = self._settings.llm  # the note and its title use the same model
+        # A question or a brief started before this job ends first, for at most asking's longest
+        # wait (BUILD.md §8.3); none starts meanwhile, as both refuse while a note is written.
+        if self._slot is not None and self._slot.wait_free(llm.ask_timeout_s) == "closing":
+            log.info("note_not_written", reason="closing")  # as at Stop while the app closes
+            self._finish(meeting_id)
+            self._back_to_idle({})
+            return
         try:
             conn = connect(self._paths.db_path)
             try:

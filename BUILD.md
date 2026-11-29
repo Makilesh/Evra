@@ -393,14 +393,14 @@ Citation validity ≥ 97%; action items precision ≥ 0.85 and recall ≥ 0.75 o
 
 ### 7.11 A prep brief for the next 1:1 (`notes/brief.py`, A13; DECISIONS 2026-11-28, "Prep brief (A13)")
 
-- **What the owner gets:** on a person's page (§8.4), **Catch me up**: Write a brief turns the notes of their recent 1:1s into two to six points (what is still open between them, what they said they would come back to, and what changed since the meeting before), each linked to the meetings it cites, under "Written {day}". Write again replaces it.
-- **What it reads:** the notes of the person's three newest 1:1s that have one, `m:1` the newest. Each is the note's points as lines (as A8 reads a note: whole points, at most 4,000 characters), then its records still open, with 4,000 characters of their own: `Decision: …`, a task led once by its owner label (`You: …`, `Them: …`) with ` (due …)` when its text doesn't say it, and `Open question: …`; a task done or set aside is left out. The person's open promises both ways, as `You: …` or `{name}: …` with their due dates, go into the task, joined with "; ", or `none`.
-- **Prompt:** A13 (Appendix A). A brief is not about one meeting, so it has no A0: its system message holds the notes as `<notes>` blocks headed `[m:k] {title} · {date}`, made inert like the name and the open promises, and A13's task is the user message → `PrepBrief` (Appendix B). The note's model, `num_ctx` and `keep_alive`, temperature 0, asking's reply room (1,024 tokens, the note's when `llm.think` is on) and wait (`min(llm.timeout_s, llm.ask_timeout_s)`), one A9 repair. A prompt over the budget (`min(context_budget, num_ctx − the reply)`), or one Ollama cut, fails `too_long`.
+- **What the owner gets:** on a person's page (§8.4), **Catch me up**: Write a brief turns the notes of their recent 1:1s into three to six points, each linked to the meetings it cites, under "Written {day}": first up to three open promises worth raising, one to a point and led by who owes it (`You: …` or `{name}: …`), at least one each way when both have one open; then what changed between the meeting before and the latest; then what they said they would come back to, and the questions still open (A13 v3, DECISIONS 2026-11-29). Every open promise is listed beside it (§7.10), so the brief names only the ones worth raising. Write again replaces it.
+- **What it reads:** the notes of the person's three newest 1:1s that have one, `m:1` the newest. Each is the note's points as lines (as A8 reads a note: whole points, at most 4,000 characters), then its records still open, with 4,000 characters of their own: `Decision: …`, a task led once by its owner label (`You: …`, `Them: …`) with ` (due …)` when its text doesn't say it, and `Open question: …`; a task done or set aside is left out. These records are the promises the brief can raise: no list of open promises goes in, so the prompt is bounded by the three notes (about 10,000 tokens at most, with the prompt's own text), however many promises are open with the person.
+- **Prompt:** A13 (Appendix A). A brief is not about one meeting, so it has no A0: its system message holds the notes as `<notes>` blocks headed `[m:k] {title} · {date}`, made inert like the name, and A13's task is the user message → `PrepBrief` (Appendix B). The note's model, `num_ctx` and `keep_alive`, temperature 0, asking's reply room (1,024 tokens, the note's when `llm.think` is on) and wait (`min(llm.timeout_s, llm.ask_timeout_s)`), one A9 repair. A prompt over the budget (`min(context_budget, num_ctx − the reply)`), or one Ollama cut, fails `too_long`.
 - **Checked like a note:** each point must cite the notes it comes from (`m:<n>`, in its citation list or in brackets in its text) and pass the word check, then its numbers and names, against those notes (§7.5), with the person's name known and no nearby-line rule (its sources are meetings, not lines). There is no meaning check.
 - **States:** `written` (stored: one brief per person, the newest), `unchecked` (no point passed the check) or `failed` with a reason code (§9.1; `unknown` when the person was forgotten meanwhile). A brief that is not stored leaves the earlier one in place, under its date.
 - **Bridge:** `person_page(person_id)` → `{person, last, brief, meetings}`, or null for no such person: who they are; `last`, from their newest 1:1 with a note, its "For next time" points and open questions as that note shows them (`{meeting_id, title, started_at, next_time, open_questions}`, or null); their brief (`{created_at, points: [{text, meetings: [{id, title, started_at}]}]}`, a meeting deleted since left out, or null); and their 1:1s, newest first. Their open promises are `list_promises`' (§7.10). `write_brief(person_id)` returns at once, `{"ok": true}` or refused, with no model call, as `invalid`, `recording`, `note`, `busy`, `unknown` (no such person) or `no_notes` (no note from a 1:1 with them yet), checked in that order. The brief arrives as `brief.updated`: `{person_id, state, reason?, brief?}`, with `brief` as `person_page` gives it when `written`.
 - **One question or brief at a time** (§8.3); refused while a recording is loading, running or stopping, or while a note is written, as asking is (§7.9): "You can write a brief once the recording ends." or "You can write a brief once the note is written." A refusal shows until the page opens again or its cause ends.
-- **Speed** (the real window, 2026-11-28, gemma4:12b; the two synthetic 1:1s with notes written by the model, 21 open promises): 14.3 s with the model's load, and 8.8 s for Write again with it loaded; each kept 3 points and dropped 2 (`name_not_cited`). Both drops were "Oct 14" where the notes say "October 14", which §7.5 now reads as the month: on a copy of the same data, three briefs with the model loaded each kept 5 points and dropped none, in 8.4 s.
+- **Speed** (the real window, 2026-11-28, gemma4:12b; the two synthetic 1:1s with notes written by the model, 21 open promises): 14.3 s with the model's load, and 8.8 s for Write again with it loaded; each kept 3 points and dropped 2 (`name_not_cited`). Both drops were "Oct 14" where the notes say "October 14", which §7.5 now reads as the month: on a copy of the same data, three briefs with the model loaded each kept 5 points and dropped none, in 8.4 s. A13 v3 (2026-11-29, the same copy, the model loaded): 6 points kept and none dropped in 7.4 to 8.1 s (median 7.51 s; v1 7.14 s in the same session); for a person with one 1:1, 4 points in 5.35 s.
 - **Logs** get the state, counts and seconds, never a name, a note, a promise or a point.
 
 ## 8. Modes, storage, jobs and UI
@@ -546,7 +546,7 @@ CREATE TABLE brief (id TEXT PRIMARY KEY, person_id TEXT NOT NULL REFERENCES pers
 CREATE INDEX brief_person ON brief(person_id, created_at);
 ```
 
-- `points_json` = `[{"text": ..., "meetings": [the meeting ids it cites, in its order]}]`; `meetings_json` = the meetings it was written from, newest first; `prompt_version` is `a13-v1` (`+a9-v1` after a repair). A person keeps one brief, the newest; forgetting them deletes it through `ON DELETE CASCADE` (foreign keys are on for every connection).
+- `points_json` = `[{"text": ..., "meetings": [the meeting ids it cites, in its order]}]`; `meetings_json` = the meetings it was written from, newest first; `prompt_version` is `a13-v3` (`+a9-v1` after a repair; a brief written before 2026-11-29 says `a13-v1`). A person keeps one brief, the newest; forgetting them deletes it through `ON DELETE CASCADE` (foreign keys are on for every connection).
 
 - Later phases add tables by migration: `document`, `chunk`, `chunk_fts`, `chunk_vec` (Phase 2); `expert_event` (Phase 3); `bot_session` (Phase 4).
 - **Deleting a meeting** removes every dependent row, its audio files and its keyring key, in one transaction plus a file sweep. A test proves it. A brief is not one of its rows (a brief's meetings are a JSON list), so deleting a meeting must also delete or rewrite the briefs that cite it (BACKLOG).
@@ -558,7 +558,7 @@ CREATE INDEX brief_person ON brief(person_id, created_at);
 - 3 retries with backoff, then `dead` → **Needs attention** list with Retry. On restart, `running` jobs older than 10 minutes return to `queued`.
 - **GPU rule:** one GPU job at a time (12 GB VRAM). The torch worker frees GPU memory (`torch.cuda.empty_cache()`, or stops) before the LLM step; Ollama calls use a short `keep_alive`. Diarization and the LLM never hold VRAM at the same time.
 - **Embeddings sit beside the LLM in Ollama (D17):** gemma4:12b at its 32k context and `qwen3-embedding:0.6b` at 1,536 take about 9.2 GiB together, so both stay loaded. One note or answer job at a time; inside a job the chat calls run back to back and the embedding batches after them, so Ollama never swaps models mid-way. The one batch before the chats is the note job's linking of the typed notes (§7.2), on the embedder whose cache the check then reuses. A GPU that can't hold both swaps models at those points (BACKLOG).
-- **Questions and briefs** (§7.9, §7.11): one at a time, through the one slot (`JobSlot`) that asking and the brief share; while it is taken, the other is refused (`busy`). Neither starts while a recording is loading, running or stopping (`recording`: a model call would work against the recording's budget, §9.5), nor while a note job runs (`note`: the LLM must not run beside the job's own calls, or beside diarization once M4 runs it). A note job started while a question or a brief runs is not held back yet (BACKLOG).
+- **Questions and briefs** (§7.9, §7.11): one at a time, through the one slot (`JobSlot`) that asking and the brief share; while it is taken, the other is refused (`busy`). Neither starts while a recording is loading, running or stopping (`recording`: a model call would work against the recording's budget, §9.5), nor while a note job runs (`note`: the LLM must not run beside the job's own calls, or beside diarization once M4 runs it). A note job started while a question or a brief runs waits for it before its first model call, with its first stage shown, for at most asking's longest wait (`llm.ask_timeout_s`); once the app is closing it writes nothing, as Stop writes no note then. It takes nothing, and none starts while it waits: asking and the brief look again for a recording or a note job once they have taken the slot, so one that began between their checks and the take goes first (`JobSlot.wait_free`, DECISIONS 2026-11-29).
 - **Note model at Stop:** pressing Stop asks Ollama to load the note model, at the context size notes use, while the transcript drains. Speech recognition runs on the CPU, so nothing else needs the GPU then. Once M4's torch worker runs after Stop, this load moves to after the worker frees the GPU (DECISIONS 2026-11-11).
 
 ### 8.4 Screens (React)
@@ -969,7 +969,7 @@ The MeetingAnswer schema:
 
 ### A13 — Prep brief → `PrepBrief`
 
-`a13-v1`. A brief reads several meetings, so it has no A0: its system message is its own and holds the notes, and the user message is the task (§7.11).
+`a13-v3` (DECISIONS 2026-11-29; `a13-v1` before). A brief reads several meetings, so it has no A0: its system message is its own and holds the notes, and the user message is the task (§7.11).
 
 System:
 
@@ -985,17 +985,21 @@ User:
 Prepare the owner for their next 1:1 with {person}, from the notes of their recent 1:1s above.
 
 Rules:
-1. Write two to six points: what is still open between them, what they said they would come back to, and what changed since the meeting before. Put what needs action first.
+1. Write three to six points, in this order:
+   - up to three open promises worth raising (due soonest, or still open from the meeting before), one promise to a point, led as the notes lead them: "You: …" for the owner's and "{person}: …" for {person}'s, with when it is due if the notes say. Raise at least one of each when both have one open;
+   - one point on what changed between the meeting before and the latest one, citing both, when there is a meeting before;
+   - what they said they would come back to, and the questions still open.
+   No two points say the same thing.
 2. Every point cites the notes it comes from as m:<n>, using the numbers in the notes above. Leave out anything you cannot cite.
 3. Use only these notes; never invent names, numbers, dates or owners.
-4. Open promises still on the owner's list: {open_items}
+4. In the notes, a line led by "You:" is a promise the owner still owes, and one led by "Them:" a promise {person} still owes. The owner sees every open promise listed beside the brief, so a point names one promise, never a list of them.
 5. Return only JSON matching the PrepBrief schema.
 
 The PrepBrief schema:
 {schema}
 ```
 
-`{notes}` holds one block per meeting, newest first: `<notes>`, then `[m:1] {title} · {YYYY-MM-DD}`, the note's points and its open records (§7.11), then `</notes>`, all of it made inert. `{person}` is the person's name, made inert. `{open_items}` lists their open promises both ways, as `You: …` or `{name}: …` with `(due …)`, joined with "; ", or `none`.
+`{notes}` holds one block per meeting, newest first: `<notes>`, then `[m:1] {title} · {YYYY-MM-DD}`, the note's points and its open records (§7.11), then `</notes>`, all of it made inert. `{person}` is the person's name, made inert. There is no list of open promises: the notes' `You: …` and `Them: …` lines are the promises rule 4 points to.
 
 ---
 

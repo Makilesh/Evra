@@ -21,6 +21,8 @@ interface PersonViewProps {
   person: Person;
   /** The page as Python read it; null while it is read. */
   page: PersonPage | null;
+  /** Nothing read yet, and the last read failed. */
+  pageUnread: boolean;
   /** The window's one list of promises (RC7); null until Python has listed them. */
   promises: ShownPromises | null;
   promisesUnread: boolean;
@@ -57,6 +59,7 @@ export function PersonView(props: PersonViewProps) {
       <div className="measure-pad px-[var(--gutter)] pt-[30px] pb-12">
         <NameTitle ref={heading} name={name} onRename={props.onRename} />
         <div className="sheet measure -mx-2.5 mt-4">
+          {props.pageUnread && <Muted>{strings.personPageUnread}</Muted>}
           {/* always there, so a promise leaving with the focus hands it on (PromiseSections) */}
           <section aria-labelledby={promised || unread ? `${ids}-promises` : undefined}>
             {(promised || unread) && <Head id={`${ids}-promises`}>{strings.openPromises}</Head>}

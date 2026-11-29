@@ -70,6 +70,7 @@ it("hands each change of the pad on, and the typed time opens the transcript the
   expect(props.onNotes).toHaveBeenLastCalledWith([{ ...typed, text: "Proposal by Thursday!" }]);
   await userEvent.click(screen.getByRole("button", { name: "Jump to 01:52 in the transcript" }));
   expect(screen.getByRole("tab", { name: "Transcript" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Transcript" })).toHaveFocus(); // the keyboard stays in the meeting
   // the line being said when it was typed (01:50)
   expect(screen.getByText("I'll send the proposal by Thursday.").closest("li")).toHaveAttribute("data-highlighted", "true");
 });
@@ -92,6 +93,7 @@ it("jumps from a citation to its highlighted transcript line", async () => {
   view();
   await userEvent.click(screen.getByRole("button", { name: "Jump to 01:05 in the transcript" }));
   expect(screen.getByRole("tab", { name: "Transcript" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Transcript" })).toHaveFocus();
   expect(screen.getByText("Marketing wants October 14.").closest("li")).toHaveAttribute("data-highlighted", "true");
 });
 
@@ -294,5 +296,6 @@ it("asks on the Ask tab, keeps Copy for the note, and jumps from an answer to it
   expect(props.onAsk).toHaveBeenCalledWith("What did we decide?");
   await userEvent.click(screen.getByRole("button", { name: "Jump to 01:05 in the transcript" }));
   expect(screen.getByRole("tab", { name: "Transcript" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Transcript" })).toHaveFocus();
   expect(screen.getByText("Marketing wants October 14.").closest("li")).toHaveAttribute("data-highlighted", "true");
 });

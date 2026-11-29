@@ -30,6 +30,7 @@ export default function App() {
     openPromises,
     refreshPromises,
     personPage,
+    personPageUnread,
     openPersonPage,
     clearBriefRefusal,
     briefs,
@@ -181,6 +182,7 @@ export default function App() {
             key={person.id}
             person={person}
             page={personPage?.person.id === person.id ? personPage : null}
+            pageUnread={personPageUnread}
             promises={promises}
             promisesUnread={promisesUnread}
             brief={briefs[person.id]}

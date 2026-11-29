@@ -19,6 +19,7 @@ from evra.modelstore import ModelError
 from evra.notes.title import TITLE_TIMEOUT_S, has_placeholder_title
 from evra.paths import AppPaths
 from evra.services.meetings import MeetingService
+from evra.services.slot import JobSlot
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore, Utterance
 from evra.store.migrate import migrate
@@ -198,6 +199,8 @@ def make(
     tmp_path: Path,
     provider: Callable[[LlmSettings], LlmProvider] | None = None,
     idle_check_s: float = 60.0,
+    slot: JobSlot | None = None,
+    settings: Settings | None = None,
     **kit: Any,
 ) -> tuple[MeetingService, Events, FakeKit, AppPaths]:
     paths = AppPaths.under(tmp_path)
@@ -208,12 +211,13 @@ def make(
     events, fake_kit = Events(), FakeKit(paths, **kit)
     service = MeetingService(
         paths=paths,
-        settings=Settings(),
+        settings=settings or Settings(),
         emit=events,
         kit=fake_kit,
         provider_factory=provider or (lambda settings: FakeProvider(NOTE)),
         level_interval_s=0.02,
         idle_check_s=idle_check_s,
+        slot=slot,
     )
     return service, events, fake_kit, paths
 

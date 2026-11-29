@@ -198,6 +198,86 @@ it("undo brings a promise back", async () => {
   expect(within(row("Send the proposal")).getByRole("button", { name: "Not a promise" })).toBeInTheDocument();
 });
 
+it("lets a promise done go 5 seconds after the tick when the clock steps back", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const api = promisesApi();
+  setApiForTests(api);
+  render(<App />);
+  await openPromises();
+  await tick("Send the proposal");
+  await changed(api, { you: [DECK], them: [MARKETING] });
+  await later(1_000);
+  act(() => vi.setSystemTime(Date.now() - 60_000)); // Windows sets the clock back a minute
+  await later(3_000);
+  expect(within(row("Send the proposal")).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  await later(1_100);
+  expect(screen.queryByText("Send the proposal")).toBeNull(); // it leaves on time all the same
+});
+
+it("keeps a promise done for its 5 seconds when the clock steps forward", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const api = promisesApi();
+  setApiForTests(api);
+  render(<App />);
+  await openPromises();
+  await tick("Send the proposal");
+  await changed(api, { you: [DECK], them: [MARKETING] });
+  await later(1_000);
+  act(() => vi.setSystemTime(Date.now() + 60_000)); // the clock jumps a minute ahead
+  await changed(api, { you: [DECK], them: [MARKETING] }); // and the list is read again
+  expect(within(row("Send the proposal")).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  await later(3_000);
+  expect(within(row("Send the proposal")).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  await later(1_100);
+  expect(screen.queryByText("Send the proposal")).toBeNull();
+});
+
+it("lets a promise done go even when its timer fires a fraction of a millisecond early", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const base = promisesApi();
+  let answer: () => void = () => {};
+  const api: EvraApi = {
+    ...base,
+    set_item_status: vi.fn(
+      (id: string, status: ItemStatus) =>
+        new Promise<{ ok: boolean }>((resolve) => (answer = () => resolve(base.set_item_status(id, status)))),
+    ),
+  };
+  setApiForTests(api);
+  render(<App />);
+  await openPromises();
+  await tick("Send the proposal"); // shown at once; its save waits
+  // The page's clock reads a fraction of a millisecond on, so the hold's timer, set again once the
+  // save is answered, gets a delay with a fraction, which a timer drops: it would run that
+  // fraction before the hold ends.
+  act(() => vi.advanceTimersByTime(0.4));
+  const timers = vi.spyOn(window, "setTimeout");
+  await act(async () => answer()); // the save, then the read it asks for
+  const delay = timers.mock.calls.map(([, ms]) => ms ?? 0).findLast((ms) => ms > 4_000)!;
+  timers.mockRestore();
+  act(() => vi.advanceTimersByTime(Math.floor(delay))); // up to where such a timer runs
+  await later(1_000);
+  expect(screen.queryByText("Send the proposal")).toBeNull(); // the hold let go all the same
+});
+
+it("lets two promises done go when the second's end has passed by the time the page redraws", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const api = promisesApi();
+  setApiForTests(api);
+  render(<App />);
+  await openPromises();
+  await tick("Send the proposal");
+  act(() => vi.advanceTimersByTime(1.6)); // the second tick a moment later: its hold ends later
+  await tick("Share the deck");
+  await changed(api, { you: [], them: [MARKETING] });
+  // The first hold's timer lets that one go; the page redraws once time has run past the second's
+  // end too, so that hold must not be taken as having no time left to wait for.
+  await later(5_100);
+  await later(100); // where a timer set on that redraw runs
+  expect(screen.queryByText("Send the proposal")).toBeNull();
+  expect(screen.queryByText("Share the deck")).toBeNull();
+});
+
 it("opens the meeting at the line", async () => {
   const shown = vi.spyOn(Element.prototype, "scrollIntoView");
   setApiForTests(promisesApi());

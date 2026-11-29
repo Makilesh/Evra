@@ -16,7 +16,8 @@ from evra.llm.provider import (
 )
 from evra.notes.context import build_context
 from evra.notes.user_notes import meeting_context
-from evra.services.ask import PREPARE_EVERY_S, JobSlot
+from evra.services.ask import PREPARE_EVERY_S
+from evra.services.slot import JobSlot
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore
 from evra.store.notepad import LineIn, NotepadStore
@@ -393,3 +394,16 @@ def test_answers_are_checked_by_meaning_with_the_embedding_model(tmp_path: Path)
     question = h.wait_event()["question"]
     assert (question["state"], [p["text"] for p in question["points"]]) == ("answered", [point])
     assert provider.embedded_with == ["qwen3-embedding:0.6b"]
+
+
+def test_a_note_job_begun_between_the_checks_and_the_take_goes_first(tmp_path: Path) -> None:
+    """The checks run before the slot is taken, so a note job that begins in between is caught by
+    a second look once it is: the question is refused as "note" and the slot given back, so it
+    never runs beside the note."""
+    h = Harness(tmp_path)
+    provider = FakeProvider([NOT_FOUND])
+    writing = iter([False, True])  # no note job at the first look; one at the second
+    slot = JobSlot()
+    service = h.service(provider, note_busy=lambda: next(writing), slot=slot)
+    assert service.ask(h.meeting_id, "q?") == {"ok": False, "reason": "note"}
+    assert not slot.busy() and provider.calls == [] and h.stored() == []

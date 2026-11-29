@@ -55,7 +55,6 @@ def test_brief_cites_meetings() -> None:
         model="fake:1b",
         person="Priya",
         sources=SOURCES,
-        open_items=["You: Send the designer proposal (due by Thursday)", "Priya: Tell marketing"],
         settings=SETTINGS,
     )
     assert result.state == "written"
@@ -64,7 +63,7 @@ def test_brief_cites_meetings() -> None:
         CheckedBullet("Twelve thousand dollars are left for contractors.", ("m:2",)),
     )
     assert result.sources == tuple(SOURCES)
-    assert (result.model, result.prompt_version) == ("fake:1b", "a13-v1")  # no A0: not one meeting
+    assert (result.model, result.prompt_version) == ("fake:1b", "a13-v3")  # no A0: not one meeting
     [call] = provider.calls
     system, user = call
     assert (system.role, user.role) == ("system", "user")
@@ -79,9 +78,11 @@ def test_brief_cites_meetings() -> None:
     assert user.content.startswith(
         "Prepare the owner for their next 1:1 with Priya, from the notes of their recent 1:1s"
     )
+    # the promises it raises are the notes' own records: rule 4 points there, with no list
+    assert "Open promises still on the owner's list" not in user.content
     assert (
-        "4. Open promises still on the owner's list: "
-        "You: Send the designer proposal (due by Thursday); Priya: Tell marketing\n"
+        '4. In the notes, a line led by "You:" is a promise the owner still owes, and one led by'
+        ' "Them:" a promise Priya still owes.'
     ) in user.content
     assert json.dumps(PrepBrief.model_json_schema(), separators=(",", ":")) in user.content
 
@@ -96,11 +97,9 @@ def test_a_point_may_name_the_person() -> None:
         model="fake:1b",
         person="Priya Shah",
         sources=notes,
-        open_items=[],
         settings=SETTINGS,
     )
     assert [p.text for p in result.points] == ["Priya will ask about the API limits."]
-    assert "4. Open promises still on the owner's list: none\n" in provider.calls[0][1].content
 
 
 def test_a_point_that_shortens_a_month_its_notes_spell_out_is_kept() -> None:
@@ -130,7 +129,6 @@ def test_a_point_that_shortens_a_month_its_notes_spell_out_is_kept() -> None:
         model="fake:1b",
         person="Morgan Hale",
         sources=notes,
-        open_items=[],
         settings=SETTINGS,
     )
     assert (result.state, result.points) == ("written", (CheckedBullet(text, ("m:1", "m:2")),))
@@ -139,7 +137,7 @@ def test_a_point_that_shortens_a_month_its_notes_spell_out_is_kept() -> None:
 def test_a_brief_with_no_point_kept_is_unchecked() -> None:
     provider = FakeProvider([reply(("Marcus approved a 9,000 dollar budget.", ["m:1", "u:3"]))])
     result = write_brief(
-        provider, model="fake:1b", person="Priya", sources=SOURCES, open_items=[], settings=SETTINGS
+        provider, model="fake:1b", person="Priya", sources=SOURCES, settings=SETTINGS
     )
     assert (result.state, result.points) == ("unchecked", ())
 
@@ -147,9 +145,9 @@ def test_a_brief_with_no_point_kept_is_unchecked() -> None:
 def test_a_repaired_brief_says_so_in_its_version() -> None:
     provider = FakeProvider(["not json", reply(("The launch moves to October 14.", ["m:1"]))])
     result = write_brief(
-        provider, model="fake:1b", person="Priya", sources=SOURCES, open_items=[], settings=SETTINGS
+        provider, model="fake:1b", person="Priya", sources=SOURCES, settings=SETTINGS
     )
-    assert (result.state, result.prompt_version) == ("written", "a13-v1+a9-v1")
+    assert (result.state, result.prompt_version) == ("written", "a13-v3+a9-v1")
 
 
 def test_a_prompt_ollama_cut_is_too_long() -> None:
@@ -161,7 +159,6 @@ def test_a_prompt_ollama_cut_is_too_long() -> None:
             model="fake:1b",
             person="Priya",
             sources=SOURCES,
-            open_items=[],
             settings=SETTINGS,
         )
 
@@ -174,7 +171,6 @@ def test_the_brief_logs_counts_never_names_or_text() -> None:
             model="fake:1b",
             person="Priya",
             sources=SOURCES,
-            open_items=["Priya: Tell marketing"],
             settings=SETTINGS,
         )
     assert [e["event"] for e in logs] == ["brief_written"]

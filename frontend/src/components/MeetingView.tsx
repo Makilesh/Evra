@@ -82,6 +82,14 @@ export function MeetingView({
   // While live, the owner takes notes; a finished meeting opens on what was written from them,
   // or, from a promise, on the line it came from.
   const [tab, setTab] = useState<Tab>(openAt ? "transcript" : isLive ? "notes" : "note");
+  // A time tab opens the transcript, and the tab pressed goes with the page it was on: the focus
+  // moves to the Transcript tab, as it does from a promise (focusTab), so the keyboard stays here.
+  const toTranscript = useRef(false);
+  useEffect(() => {
+    if (!toTranscript.current || tab !== "transcript") return;
+    toTranscript.current = false;
+    tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+  }, [tab]);
   // The tab was reached with the arrow keys: the focus stays on the tab strip.
   const [byKeys, setByKeys] = useState(false);
   const [highlight, setHighlight] = useState<string | null>(openAt);
@@ -118,12 +126,14 @@ export function MeetingView({
 
   function cite(utteranceId: string) {
     setHighlight(utteranceId);
+    toTranscript.current = true;
     setTab("transcript");
   }
 
   // A typed time opens the transcript on the line being said then.
   function jump(ms: number) {
     setHighlight(lineAt(utterances, ms)?.id ?? null);
+    toTranscript.current = true;
     setTab("transcript");
   }
 

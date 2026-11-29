@@ -48,7 +48,8 @@ interface Held {
   status: ItemStatus;
   /** The read of Python's list that decides for it once shown; none while a save runs. */
   read: number;
-  /** When the Undo time of one done or set aside ends (epoch ms). */
+  /** When the Undo time of one done or set aside ends, on the page's steady clock
+   *  (`performance.now()`), so a step of the PC's clock neither ends it early nor leaves it running. */
   undoEnds: number;
 }
 
@@ -206,7 +207,7 @@ export function usePeople(onLinked: (meetingId: string, person: Person | null) =
       setPromised((s) => (read > s.read ? { ...s, failed: true } : s));
       return;
     }
-    const now = Date.now();
+    const now = performance.now();
     setPromised((s) => (read > s.read ? settled({ ...s, listed, read, failed: false }, now) : s));
   }, []);
 
@@ -219,14 +220,25 @@ export function usePeople(onLinked: (meetingId: string, person: Person | null) =
     return () => offs.forEach((off) => off());
   }, [refreshPromises]);
 
-  // When the Undo time of a row done or set aside ends, Python's list decides for it.
+  // When the Undo time of a row done or set aside ends, Python's list decides for it. A row whose
+  // time ran out before the page redrew (ticked a moment after another) is decided for at once.
   useEffect(() => {
-    const now = Date.now();
+    const now = performance.now();
     const ends = Object.values(promised.held)
-      .filter((h) => h.status !== "open" && h.undoEnds > now)
+      .filter((h) => h.status !== "open")
       .map((h) => h.undoEnds);
     if (ends.length === 0) return;
-    const timer = window.setTimeout(() => setPromised((s) => settled(s, Date.now())), Math.min(...ends) - now);
+    // A timer's delay is whole milliseconds, and it may run a fraction of one before `end`: wait
+    // the delay rounded up, and take `end` as reached when it runs, or the row would stay with no
+    // timer left to let it go.
+    const end = Math.min(...ends);
+    const timer = window.setTimeout(
+      () => {
+        const at = Math.max(performance.now(), end);
+        setPromised((s) => settled(s, at));
+      },
+      Math.max(0, Math.ceil(end - now)),
+    );
     return () => window.clearTimeout(timer);
   }, [promised.held]);
 
@@ -243,7 +255,7 @@ export function usePeople(onLinked: (meetingId: string, person: Person | null) =
   const showPromiseStatus = useCallback(
     (id: string, status: ItemStatus, saved: boolean) => {
       if (promiseStatus(id) === undefined) return; // a record of the open meeting alone
-      const now = Date.now();
+      const now = performance.now();
       const read = saved ? asked.current + 1 : Number.POSITIVE_INFINITY; // the read just below
       setPromised((s) => {
         const known = s.held[id] ?? located(s.listed, id);

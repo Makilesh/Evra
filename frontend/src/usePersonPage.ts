@@ -42,6 +42,8 @@ function withoutRefusals(
 
 export function usePersonPage(refreshPeople: () => Promise<void>, refreshPromises: () => Promise<void>) {
   const [personPage, setPersonPage] = useState<PersonPage | null>(null);
+  // The newest read of the open person's page failed: a page with nothing read yet says so.
+  const [pageFailed, setPageFailed] = useState(false);
   const [briefs, setBriefs] = useState<Record<string, BriefStatus>>({});
   const open = useRef<string | null>(null); // whose page the window shows
   const reads = useRef(0);
@@ -49,13 +51,18 @@ export function usePersonPage(refreshPeople: () => Promise<void>, refreshPromise
   // Python's page for the person; only the newest read lands, and only while their page is open.
   const loadPersonPage = useCallback(async (personId: string) => {
     const read = ++reads.current;
+    const newest = () => read === reads.current && open.current === personId;
     let page: PersonPage | null;
     try {
       page = await (await getApi()).person_page(personId);
     } catch {
-      return; // the page keeps what it shows; opening it again reads again
+      if (newest()) setPageFailed(true); // the page keeps what it shows; opening it again reads again
+      return;
     }
-    if (read === reads.current && open.current === personId) setPersonPage(page);
+    if (newest()) {
+      setPersonPage(page);
+      setPageFailed(false);
+    }
   }, []);
 
   // The person's page opens again: it no longer says why the last press was refused.
@@ -66,7 +73,10 @@ export function usePersonPage(refreshPeople: () => Promise<void>, refreshPromise
   // The window shows this person's page now (null: no one's), read afresh.
   const openPersonPage = useCallback(
     (personId: string | null) => {
-      if (open.current !== personId) setPersonPage(null);
+      if (open.current !== personId) {
+        setPersonPage(null);
+        setPageFailed(false);
+      }
       open.current = personId;
       if (!personId) return;
       clearBriefRefusal(personId);
@@ -93,7 +103,10 @@ export function usePersonPage(refreshPeople: () => Promise<void>, refreshPromise
           return { ...s, [person_id]: status };
         });
         if (state === "written" && brief) {
+          // Shown at once, then read again: a read of the page already on its way when the brief
+          // was saved would answer last, with the brief before it, and only the newest read lands.
           setPersonPage((page) => (page?.person.id === person_id ? { ...page, brief } : page));
+          if (open.current === person_id) void loadPersonPage(person_id);
         }
       }),
       onEvent("note.ready", () => {
@@ -165,6 +178,8 @@ export function usePersonPage(refreshPeople: () => Promise<void>, refreshPromise
   return {
     /** The open person's page as Python read it; null while it is read. */
     personPage,
+    /** Nothing read yet for the open person's page, and the newest read failed. */
+    personPageUnread: personPage === null && pageFailed,
     openPersonPage,
     /** The person's page shows again without opening afresh (back from Settings). */
     clearBriefRefusal,
