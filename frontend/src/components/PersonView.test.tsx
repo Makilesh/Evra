@@ -145,9 +145,26 @@ it("says when the page couldn't be read, until it is read again", async () => {
   const sentence = "Evra couldn't read this page. Open it again to try once more.";
   expect(await screen.findByText(sentence)).toBeInTheDocument();
   expect(screen.getByRole("heading", { level: 1, name: "Priya" })).toBeInTheDocument(); // named from the list
-  await userEvent.click(screen.getByRole("button", { name: "People" }));
-  await userEvent.click(await screen.findByRole("button", { name: /^Priya/ }));
+  // a later read that answers, with the page still open (a meeting of theirs renamed)
+  act(() => emit("meeting.renamed", { meeting_id: "m1", title: "Weekly 1:1" }));
   await screen.findByRole("region", { name: "From your last 1:1" });
+  expect(screen.queryByText(sentence)).toBeNull();
+});
+
+it("doesn't carry one person's unread page over to the next", async () => {
+  const api = peopleApi();
+  vi.mocked(api.person_page)
+    .mockRejectedValueOnce(new Error("database is locked")) // Priya's
+    .mockImplementationOnce(() => new Promise(() => {})); // Sam's, still being read
+  setApiForTests(api);
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "People" }));
+  await userEvent.click(await screen.findByRole("button", { name: /^Priya/ }));
+  const sentence = "Evra couldn't read this page. Open it again to try once more.";
+  expect(await screen.findByText(sentence)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "People" }));
+  await userEvent.click(await screen.findByRole("button", { name: /^Sam Lee/ }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Sam Lee" })).toBeInTheDocument();
   expect(screen.queryByText(sentence)).toBeNull();
 });
 
