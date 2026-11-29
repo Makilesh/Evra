@@ -198,6 +198,40 @@ it("undo brings a promise back", async () => {
   expect(within(row("Send the proposal")).getByRole("button", { name: "Not a promise" })).toBeInTheDocument();
 });
 
+it("lets a promise done go 5 seconds after the tick when the clock steps back", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const api = promisesApi();
+  setApiForTests(api);
+  render(<App />);
+  await openPromises();
+  await tick("Send the proposal");
+  await changed(api, { you: [DECK], them: [MARKETING] });
+  await later(1_000);
+  act(() => vi.setSystemTime(Date.now() - 60_000)); // Windows sets the clock back a minute
+  await later(3_000);
+  expect(within(row("Send the proposal")).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  await later(1_100);
+  expect(screen.queryByText("Send the proposal")).toBeNull(); // it leaves on time all the same
+});
+
+it("keeps a promise done for its 5 seconds when the clock steps forward", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const api = promisesApi();
+  setApiForTests(api);
+  render(<App />);
+  await openPromises();
+  await tick("Send the proposal");
+  await changed(api, { you: [DECK], them: [MARKETING] });
+  await later(1_000);
+  act(() => vi.setSystemTime(Date.now() + 60_000)); // the clock jumps a minute ahead
+  await changed(api, { you: [DECK], them: [MARKETING] }); // and the list is read again
+  expect(within(row("Send the proposal")).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  await later(3_000);
+  expect(within(row("Send the proposal")).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  await later(1_100);
+  expect(screen.queryByText("Send the proposal")).toBeNull();
+});
+
 it("opens the meeting at the line", async () => {
   const shown = vi.spyOn(Element.prototype, "scrollIntoView");
   setApiForTests(promisesApi());
