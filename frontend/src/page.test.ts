@@ -15,6 +15,14 @@ it("never lets the window scroll as a whole", () => {
 
 // Tailwind's transition-colors animates outline-color too, so a ring whose colour arrived with
 // the focus faded in. Every element holds the ring's colour at rest; focus only turns it on.
+// The head above a meeting is a size container: on a narrow strip (the smallest windows) the
+// tabs close up, then Copy as Markdown folds to its icon, its words kept as its name.
+it("fits a meeting's tabs and Copy into a narrow strip", () => {
+  expect(css).toMatch(/\.meeting-head\s*\{\s*container:\s*meeting-head\s*\/\s*inline-size;\s*\}/);
+  expect(css).toMatch(/@container meeting-head \(width < 35rem\)\s*\{\s*\.tabs\s*\{\s*gap:\s*20px;\s*\}/);
+  expect(css).toMatch(/@container meeting-head \(width < 33rem\)\s*\{\s*\.copy-label\s*\{[^}]*clip-path:\s*inset\(50%\);/);
+});
+
 it("gives every element the ring's colour at rest, so a focus ring never fades in", () => {
   expect(css).toMatch(/\*\s*\{\s*outline-color:\s*var\(--rule\);\s*\}/);
   expect(css).toMatch(/:focus-visible\s*\{\s*outline:\s*2px solid var\(--rule\);/);

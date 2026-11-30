@@ -237,6 +237,36 @@
     transform: scaleX(1);
   }
 
+  /* The head above a meeting (title, date line, tabs) is a size container, so a narrow strip
+     makes room in the smallest windows: the tabs close up, then Copy as Markdown folds to its
+     icon. Measured at 150%: the four tabs take 267px and Copy 163px; the smallest window leaves
+     the strip 426px. */
+  .meeting-head {
+    container: meeting-head / inline-size;
+  }
+
+  @container meeting-head (width < 35rem) {
+    .tabs {
+      gap: 20px;
+    }
+  }
+
+  /* Folded, Copy's words are hidden as Tailwind's sr-only hides them: still its name, still read
+     out as they change. Its icon shows the state. */
+  @container meeting-head (width < 33rem) {
+    .copy-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border-width: 0;
+    }
+  }
+
   .measure {
     max-width: calc(var(--measure) + 20px);
   }
