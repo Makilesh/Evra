@@ -784,6 +784,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - `SetAside.test.tsx` (10 tests; the review added a They promised row put back in place, the note showing it again, and the double-click and held-Enter guards). Each of seven rules broken on purpose made at least one of them fail: the lists filter, the held-status filter, the set-aside lookup, the focus handing (two ways), and the two guards.
 - **Consequences:**
   - A row set aside has no Done box: put it back to tick it.
+  - A click on the next row's Put back that lands within a double-click's interval of the first is ignored as its second click: the owner clicks it again.
   - The section grows with every promise set aside; folded, it costs one line.
   - A task with no owner that repeats one set aside, when a note is written again, takes its status (`_carried`), so it stays hidden and the section doesn't list it (BACKLOG).
 

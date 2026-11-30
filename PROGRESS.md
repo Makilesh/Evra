@@ -18,6 +18,7 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
   - **Owners** match a name whole or by a word first again, so a name in a script the forms can't read still finds the person.
   - **The lead** is read after a list marker or in bold, and a name of more than four words counts.
   - **Tests** for a They promised row put back, and for its note showing it again.
+- **Re-reviewed:** all five findings are fixed, and each new test fails with its fix taken out. The re-review found two new Minor ones, both in the docs, and both are fixed: the plan now states the lead's word limit as built, and DECISIONS records that a click on the next row's Put back within a double-click's interval is ignored.
 - **Checks:** all nine pass: 881 pytest and 258 Vitest tests.
 
 ## 2026-11-29 — Follow-ups: the window's loose ends and a brief one promise to a point (branch `follow-ups`, from `develop`)
