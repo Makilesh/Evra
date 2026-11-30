@@ -30,20 +30,26 @@ from evra.notes.context import as_data, estimate_tokens
 from evra.notes.errors import NoteTooLong
 from evra.notes.extract import normalise_owner
 from evra.notes.structured import chat_structured
-from evra.notes.validate import CheckedBullet, Grounder, shared_words
+from evra.notes.validate import CheckedBullet, Grounder, content_words, shared_words
 
 log = structlog.get_logger(__name__)
 
 BRIEF_MEETINGS = 3  # the notes a brief reads: the person's newest 1:1s that have one
 BriefState = Literal["written", "unchecked"]
-# A promise point's lead, who owes it ("You: …", "{person}: …"): a few words before ": ".
-_LEAD = re.compile(r"^([^:\n]{1,40}):\s+")
-_LEAD_WORDS = 4
+# A promise point's lead, who owes it ("You: …", "{person}: …"): a few words before ": ", maybe
+# after a list marker and in bold, as a model may write it ("- You: …", "**You**: …").
+_MARKER = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
+_LEAD = re.compile(r"^([^:\n]{1,60}):[*_]*\s+")
+_LEAD_WORDS = 4  # or the person's name's words, when it has more
 # A task among a note's records, led by its stored owner (`services.people.owed`), and the due
 # date `owed` adds, which is not what the task is about.
 _TASK = re.compile(r"^- (You|Them): (.+)$", re.MULTILINE)
 _DUE = re.compile(r"\s*\(due [^)]*\)\s*$", re.IGNORECASE)
-SWAP_WORDS = 2  # the other side's task must share at least this many of a point's words
+# Only a clear swap is dropped: the other side's task shares at least SWAP_WORDS of the point's
+# words, SWAP_MARGIN more than any task of its own side, and SWAP_SHARE of all of them.
+SWAP_WORDS = 2
+SWAP_MARGIN = 2
+SWAP_SHARE = 0.6
 _Tasks = Mapping[str, Sequence[tuple[str, str]]]
 
 
@@ -102,24 +108,26 @@ def _tasks(sources: Sequence[BriefSource]) -> dict[str, list[tuple[str, str]]]:
 
 
 def owner_swapped(point: CheckedBullet, person: str, tasks: _Tasks) -> bool:
-    """A point led by one side ("You: …", or "Them: …", the person's name or a word of it) whose
-    words fit a task of the other side, in the notes it cites, better than any task of its own
-    side: it names the wrong person as owing that task. Fit is the words shared, as the word
-    check counts them; the other side's task must share at least SWAP_WORDS. A point with no
-    such lead, or that fits both sides as well, is not one."""
-    lead = _LEAD.match(point.text)
-    if lead is None or len(lead[1].split()) > _LEAD_WORDS:
+    """A point led by one side ("You: …", or "Them: …", the person's name or a form of it) whose
+    words are a task of the other side, in the notes it cites: it names the wrong person as owing
+    that task. Words are counted as the word check counts them, and only a clear swap counts (see
+    SWAP_WORDS), so a point that only touches the other side's task, with a word or two of its
+    own, is kept, as is one with no such lead."""
+    text = _MARKER.sub("", point.text, count=1)
+    lead = _LEAD.match(text)
+    if lead is None or len(lead[1].split()) > max(_LEAD_WORDS, len(person.split())):
         return False
-    side = normalise_owner(lead[1], names={"Them": person})
+    side = normalise_owner(lead[1].strip("*_ "), names={"Them": person})
     if side is None:
         return False
-    text = _DUE.sub("", point.text[lead.end() :])
+    rest = _DUE.sub("", text[lead.end() :])
     best = {"You": 0, "Them": 0}
     for alias in point.citations:
         for owner, task in tasks.get(alias, ()):
-            best[owner] = max(best[owner], shared_words(text, task))
-    other = "Them" if side == "You" else "You"
-    return best[other] >= SWAP_WORDS and best[other] > best[side]
+            best[owner] = max(best[owner], shared_words(rest, task))
+    other = best["Them" if side == "You" else "You"]
+    clear = other >= best[side] + SWAP_MARGIN and other >= SWAP_SHARE * content_words(rest)
+    return other >= SWAP_WORDS and clear
 
 
 def brief_messages(person: str, sources: Sequence[BriefSource]) -> tuple[list[ChatMessage], str]:

@@ -219,6 +219,60 @@ def test_a_point_that_fits_both_sides_as_well_is_kept() -> None:
     assert [p.text for p in result.points] == [point]
 
 
+def _alone(point: str, note: str, person: str = "Morgan Hale") -> list[str]:
+    """The points kept of a brief whose model wrote only `point`, citing the one `note`."""
+    notes = [BriefSource("m:1", "m", "Weekly 1:1", int(LAST), note)]
+    provider = FakeProvider([reply((point, ["m:1"]))])
+    result = write_brief(provider, model="fake:1b", person=person, sources=notes, settings=SETTINGS)
+    return [p.text for p in result.points]
+
+
+def test_a_point_that_only_touches_the_other_sides_task_is_kept() -> None:
+    """Review (2026-11-30): only a clear swap is dropped. A due date written inline, a phrase
+    added, or a point led by the person that is not a task may share a word or two more with the
+    other side's task than with its own; the point is still right."""
+    kept = [
+        (
+            "You: send the draft by Friday",
+            "- You: Send the draft (due by Friday)\n- Them: Send feedback on the draft by Friday",
+        ),
+        (
+            "You: share the Q3 roadmap with the team",
+            "- You: Share the Q3 roadmap\n"
+            "- Them: Review the Q3 roadmap and share feedback with the team",
+        ),
+        (
+            "Morgan Hale: will come back with the vendor shortlist",
+            "- Morgan will come back with the vendor shortlist next week\n"
+            "- You: Review the vendor shortlist",
+        ),
+        (
+            "Morgan: now leads the Atlas launch",
+            "- Morgan now leads the Atlas launch\n- You: Send the Atlas launch plan to Morgan",
+        ),
+    ]
+    for point, note in kept:
+        assert _alone(point, note) == [point]
+
+
+def test_a_swapped_lead_is_read_after_a_list_marker_in_bold_or_in_a_long_name() -> None:
+    note = OWED[0].note_text
+    for point in (
+        "- You: request the laptop budget",
+        "**You**: request the laptop budget",
+        "**You:** request the laptop budget",
+        "1. You: request the laptop budget",
+    ):
+        assert _alone(point, note) == [], point
+    named = "Anna Maria de la Cruz: send the IT permissions request"
+    assert _alone(named, note, person="Anna Maria de la Cruz") == []
+    assert _alone(
+        "Anna Maria de la Cruz: request a budget for a laptop refresh",
+        note,
+        person="Anna Maria de la Cruz",
+    )
+
+
 def test_a_brief_with_no_point_kept_is_unchecked() -> None:
     provider = FakeProvider([reply(("Marcus approved a 9,000 dollar budget.", ["m:1", "u:3"]))])
     result = write_brief(
