@@ -99,8 +99,9 @@ def normalise_owner(
     owner: str | None, *, names: Mapping[str, str] = MappingProxyType({})
 ) -> str | None:
     """ "You", "Them" or None: a name the model made up becomes None (BUILD.md §7.5.5). "You" and
-    "Them" are matched first. Otherwise an owner stands for a label in `names` when every form of
-    it is a form of the name the label stands for (`name_forms`, the forms the grounder knows):
+    "Them" are matched first. Otherwise an owner stands for a label in `names` when it is the
+    whole name the label stands for or any one of its words, case-folded (a name in any script),
+    or when every form of it is a form of that name (`name_forms`, the forms the grounder knows):
     "Priya" or "Priya Shah" for "Priya Shah", "Souza" for "Anita D'Souza", not "Priya Patel"."""
     if owner is None:
         return None
@@ -111,7 +112,10 @@ def normalise_owner(
         return "Them"
     forms = name_forms(owner)
     for label, display in names.items():
-        if forms and forms <= name_forms(display):
+        whole = " ".join(display.split()).casefold()
+        if not whole:
+            continue
+        if word == whole or word in whole.split() or (forms and forms <= name_forms(display)):
             return label
     return None
 

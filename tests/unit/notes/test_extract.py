@@ -144,6 +144,11 @@ def test_an_owner_named_by_a_piece_of_the_name_is_them() -> None:
         assert normalise_owner(owner, names=names) == "Them"
     for owner in ("Rao", "Anita Rao", "-"):
         assert normalise_owner(owner, names=names) is None
+    # a name in a script the forms can't read still matches whole, or by one of its words
+    assert normalise_owner("田中", names={"Them": "田中 太郎"}) == "Them"
+    assert normalise_owner("田中 太郎", names={"Them": "田中 太郎"}) == "Them"
+    assert normalise_owner("王芳", names={"Them": "王芳"}) == "Them"
+    assert normalise_owner("山田", names={"Them": "田中 太郎"}) is None
 
 
 def test_low_confidence_is_dropped() -> None:
