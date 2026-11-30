@@ -1,5 +1,8 @@
 // Every user-facing string in one place (BUILD.md §8.4: one i18n layer later).
+// The product's name is read at build from src/evra/constants.py (vite.config.ts).
 import type { AskFailureReason, AskRefusal, BriefFailureReason, NoteFailureReason, Theme } from "@/bridge";
+
+const APP = __APP_NAME__;
 
 const STAGES: Record<string, string> = {
   linking: "Linking your notes…",
@@ -47,7 +50,7 @@ export const strings = {
   addWith: "Add who it was with",
   withLabel: "Who the 1:1 was with",
   nameTaken: "Someone else already has that name.",
-  nameReserved: "Evra shows you as “You”. Pick another name.",
+  nameReserved: `${APP} shows you as “You”. Pick another name.`,
   nameEmpty: "Type a name, or press Escape to keep the old one.",
   nameNotSaved: "Couldn't save that name. Try again, or press Escape to keep the old one.",
   renameMeeting: "Rename meeting",
@@ -88,8 +91,8 @@ export const strings = {
   putBack: "Put back",
   putBackLabel: (text: string) => `Put back: ${text}`,
   noPromises: "No open promises. Action items from your 1:1s show up here until you tick them done.",
-  promisesUnread: "Evra couldn't read your promises. Open the page again to try once more.",
-  personPageUnread: "Evra couldn't read this page. Open it again to try once more.",
+  promisesUnread: `${APP} couldn't read your promises. Open the page again to try once more.`,
+  personPageUnread: `${APP} couldn't read this page. Open it again to try once more.`,
   people: "People",
   noPeople: "No people yet. Say who a 1:1 was with from its page.",
   lastMet: (day: string) => `Last 1:1 ${day}`,
@@ -106,23 +109,23 @@ export const strings = {
   writeAgain: "Write again",
   writingBrief: "Writing the brief…",
   briefNeedsNotes: "There's no note from a 1:1 with them yet.",
-  briefUnchecked: "Evra couldn't check a brief against your notes, so none is shown.",
+  briefUnchecked: `${APP} couldn't check a brief against your notes, so none is shown.`,
   /** The new brief failed the check while an earlier one is on the page (RC10). */
-  briefUncheckedKept: "Evra couldn't check the new brief against your notes, so the earlier one is still shown.",
+  briefUncheckedKept: `${APP} couldn't check the new brief against your notes, so the earlier one is still shown.`,
   briefWritten: (day: string) => `Written ${day}`,
   briefAfterRecording: "You can write a brief once the recording ends.",
   briefAfterNote: "You can write a brief once the note is written.",
-  briefBusy: "Evra is busy answering a question or writing a brief. Try again when it's done.",
+  briefBusy: `${APP} is busy answering a question or writing a brief. Try again when it's done.`,
   forgetPerson: "Forget this person",
   forgetConfirm: (name: string) => `Forget ${name}? Their brief is deleted and their meetings say “Them” again. Notes that already use the name keep it.`,
   forgetYes: "Forget",
   forgetNo: "Keep",
-  forgetFailed: "Evra couldn't forget them. Try again.",
+  forgetFailed: `${APP} couldn't forget them. Try again.`,
   fromYourNotes: "From your notes",
   notesTab: "My notes",
   notesPlaceholder: "Type a note. Each line is stamped with the time you wrote it.",
   noteLine: (n: number) => `Note line ${n}`,
-  notesSaveFailed: "Couldn't save your notes. They stay here; Evra tries again as you type.",
+  notesSaveFailed: `Couldn't save your notes. They stay here; ${APP} tries again as you type.`,
   /** What the note's progress band says; "part:2:6" is the second of a long call's six parts. */
   stages: (stage: string): string | undefined => {
     const part = /^part:(\d+):(\d+)$/.exec(stage);
@@ -136,14 +139,14 @@ export const strings = {
   askSuggestions: ["What did I promise?", "What did they promise?", "What did we decide?", "What's still open?"],
   askThinking: "Reading the meeting…",
   notDiscussed: "Not discussed in this meeting.",
-  askUnchecked: "Evra found an answer but couldn't check it against the transcript, so it isn't shown.",
-  askExcerpt: "This call is too long to read whole, so Evra read the parts that match your question.",
-  askExcerptNothing: "This call is too long to read whole. Evra looked only at the parts that match your question.",
+  askUnchecked: `${APP} found an answer but couldn't check it against the transcript, so it isn't shown.`,
+  askExcerpt: `This call is too long to read whole, so ${APP} read the parts that match your question.`,
+  askExcerptNothing: `This call is too long to read whole. ${APP} looked only at the parts that match your question.`,
   askAgain: "Ask again",
   askAnswered: "Answer ready",
   askAfterRecording: "You can ask once the recording ends.",
   askAfterNote: "You can ask once the note is written.",
-  bridgeDown: "Evra couldn't reach its Python side. Close the window and start Evra again.",
+  bridgeDown: `${APP} couldn't reach its Python side. Close the window and start ${APP} again.`,
   settings: "Settings",
   settingsShortcut: "Ctrl ,",
   closeSettings: "Close settings",
@@ -166,7 +169,7 @@ export const strings = {
   about: "About",
   aboutHelp: "No accounts and no analytics: your meetings never leave this PC.",
   appVersion: (name: string, version: string) => `${name} ${version}`,
-  settingNotSaved: "Couldn't save that change. It applies until Evra closes.",
+  settingNotSaved: `Couldn't save that change. It applies until ${APP} closes.`,
 };
 
 export function noteFailureText(reason: NoteFailureReason, model?: string): string {
@@ -176,7 +179,7 @@ export function noteFailureText(reason: NoteFailureReason, model?: string): stri
     case "model_missing":
       return `The note model isn't installed. Run: ollama pull ${model ?? ""}`.trim();
     case "cloud_model":
-      return "That model runs in Ollama's cloud. Evra only uses models on this PC: choose another note model in Settings.";
+      return `That model runs in Ollama's cloud. ${APP} only uses models on this PC: choose another note model in Settings.`;
     case "too_long":
       return "This meeting is too long for a note. You can still ask about it.";
     case "cut_off":
@@ -208,7 +211,7 @@ export function canAskAgain(reason: AskFailureReason | undefined): boolean {
 export function askFailureText(reason: AskFailureReason | undefined): string {
   switch (reason) {
     case "interrupted":
-      return "Evra closed before it answered. Ask again.";
+      return `${APP} closed before it answered. Ask again.`;
     case "too_long":
       return "This question needs more room than the model's settings allow.";
     case "cut_off":
@@ -254,7 +257,7 @@ export function briefFailureText(reason: BriefFailureReason | undefined): string
 
 const ASK_REFUSALS: Record<AskRefusal, string> = {
   invalid: "Type a question of up to 500 characters.",
-  busy: "Evra is busy answering a question or writing a brief. Ask again when it's done.",
+  busy: `${APP} is busy answering a question or writing a brief. Ask again when it's done.`,
   recording: strings.askAfterRecording,
   note: strings.askAfterNote,
   no_transcript: "There's no transcript to ask about yet.",

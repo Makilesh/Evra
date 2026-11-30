@@ -23,7 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=APP_ID, description=f"{APP_NAME} desktop app")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
     commands = parser.add_subparsers(dest="command")
-    run = commands.add_parser("run", help="open the Evra window")
+    run = commands.add_parser("run", help=f"open the {APP_NAME} window")
     run.add_argument("--dev", action="store_true", help="load the Vite dev server (development)")
     run.add_argument("--debug", action="store_true", help="DEBUG logs and WebView devtools")
     run.add_argument(

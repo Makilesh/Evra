@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from evra.config import LlmSettings
+from evra.constants import APP_NAME
 from evra.llm.provider import (
     ChatMessage,
     ChatResult,
@@ -106,7 +107,8 @@ class OllamaProvider:
     ) -> None:
         if not is_loopback_url(settings.ollama_url):
             raise LlmConfigError(
-                "Evra only uses an LLM on this computer: ollama_url must be 127.0.0.1 or localhost"
+                f"{APP_NAME} only uses an LLM on this computer: ollama_url must be 127.0.0.1 or"
+                " localhost"
             )
         self._settings = settings
         self._clock = clock
