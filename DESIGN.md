@@ -307,7 +307,7 @@ A one-green palette: the pad and its bands, a deeper rail, a deep green rule, gr
 
 A two-column window: the green rail at a fixed width (264px, 232px below 860px wide) and the pad filling the rest. The rail stacks wordmark and claim, the record block, search, the meetings scrolling by day (fading out over the last 28px), and the microphone at the foot; its contents sit 18px in. On short windows (600px tall or less) the rail tightens: smaller top padding, a 44px record button, and the claim and microphone label become screen-reader only.
 
-The pad has a gutter of 44px (24px below 860px wide) and starts 30px down: title and date line on the left, the stamp at the top right, then the tab bar at a fixed 42px minimum height with 28px between tabs and Copy as Markdown pushed to its end, so the heavy rule never moves between states.
+The pad has a gutter of 44px (24px below 860px wide) and starts 30px down: title and date line on the left, the stamp at the top right, then the tab bar at a fixed 42px minimum height with 28px between tabs and Copy as Markdown pushed to its end, so the heavy rule never moves between states. The head is a size container, so nothing is cut in the smallest windows: on a strip narrower than 35rem the tabs close up to 20px, and below 33rem Copy folds to its icon, its words kept as its name and read out.
 
 The note sheet is a container-queried grid. At 600px of sheet or wider each row is point | rule cell (5.75rem) | quotes (0.9fr), with a column head over the quotes. Narrower, the rule cell (4.75rem) moves to the left and the quotes fold beneath the point. The transcript uses the same 4.75rem rule cell on the left with the time sitting on the rule, then a 4rem speaker column, then the words, so every wrapped line keeps one left edge. Extra space for a speaker turn is padded inside the cells so the rule runs through unbroken.
 
@@ -335,14 +335,14 @@ Gently rounded, never pill-shaped except for dots and meters. Small marks (time 
 - **Primary, disabled:** ink at 40% with the same pad-coloured text and no hover (Ask and Ask again while an answer is being written or the meeting is recording).
 - **Record:** full rail width, 48px tall (44px on short windows), ink fill, a 12px red dot then the word. While busy it is disabled and shows the stage; while a note is being written it fills rule green.
 - **Recording block:** the record button becomes a red-filled block (rec-fill) with a "Recording" caps label, the running timer, a warm-white Stop button (36px) and two level meters (you, them).
-- **Copy as Markdown:** band fill, 13px semibold with a 16px icon, 6px 12px; hover fills band-deep; the label changes to Copied or the failure text for 2 seconds.
+- **Copy as Markdown:** band fill, 13px semibold with a 16px icon, 6px 12px; hover fills band-deep; the label changes to Copied or the failure text for 2 seconds, and the icon with it (a check, or an alert circle). Folded on a narrow strip, it is the icon alone, 40px wide.
 - **Icon button:** 32px square, muted icon, fills band on hover (rename).
 
 ### Inputs / Fields
 - **Style:** wells in the rail: rail-well fill, no border, 10px radius, 40px tall, ink text, rail-ink placeholder and icons. Search shows a Ctrl K keyboard hint (1px outline, 4px radius) that hides below 860px.
 - **Title edit:** the title becomes an input in the same display type on a band fill.
 - **Who it was with:** the date line ends "1:1 with" and the person's name, or "1:1 · Add who it was with", as a link-style button (semibold ink with a rule-green underline, like Check again). It opens an input in the same 13px type on a band fill, suggesting everyone named so far; Enter saves (an empty name says no one), Escape cancels, and either puts the focus back on the button. A refused name shows a 13px muted line under it and the input stays open: "You" is the owner's, and any other refusal, or a save that fails, says the name couldn't be saved.
-- **Focus:** a 2px rule-green outline offset 2px, everywhere.
+- **Focus:** a 2px rule-green outline offset 2px, everywhere, drawn at once: every element holds the ring's colour at rest, so no colour transition fades it in.
 
 ### Navigation
 - **Meetings in the rail:** grouped under caps day heads; each item is the title (semibold) over a 13px meta line (time and duration). Hover fills rail-well; the selected item takes the pad colour and merges into the pad. A live meeting shows a red pip and "Recording"; a meeting whose note is being written shows a rule-green pip.

@@ -2,6 +2,19 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-11-30 — Small window fixes (branch `small-window-fixes`, from `develop`)
+
+- **Merged:** `put-back-and-owners` into `develop` (`4008cb3`). All nine checks passed on the merge: a first run failed mypy and pytest once, and both passed alone and on the rerun. `main` stays at `a86c9c8`.
+- **Planned:** `docs/superpowers/plans/2026-11-30-small-window-fixes.md` (`60b62ed`): the six small window fixes the owner chose ("solve those"). Run natively, then one review of the whole branch.
+- **Focus rings at once** (`60b62ed`): every element holds the ring's colour at rest, so `transition-colors`, which animates `outline-color`, has nothing to fade. In Chromium, on the built CSS, focusing a `transition-colors` button starts no transition; with the old rule put back, an `outline-color` transition runs.
+- **The tests type-checked apart** (`ce70d88`): `tsconfig.test.json` holds the tests, with Node's types. A `process.env` read planted in app code now fails `tsc -b`. `vite.config.ts` uses `import.meta.dirname`, so Vite no longer warns on every run.
+- **The product name from constants.py** (`aa566f3`): the frontend build reads `APP_NAME` (Vite's `define` for `strings.ts`, an index.html transform for the title). The Python strings a user sees take the constant too. Tests check that neither side spells it out.
+- **The meeting Title** (`a981d47`): it uses `useInlineEdit`, so Escape and Enter put the focus back on the pencil, an empty name asks for one, and a refusal says the name wasn't saved.
+- **`useEvra.ts`** (`b43fcac`): 534 → 458 lines. The tick queue is `useItemStatus.ts`, and the question merging `questions.ts`. Breaking the queue on purpose fails five tests.
+- **The tab strip** (`815ef7d`): measured in the window at 150%, the four tabs take 267 px and Copy 163, and the smallest window leaves the strip 426 px, so Copy was cut by 142 px (and at about 861–922 px too). Now the tabs close up below 35rem and Copy folds to its icon below 33rem. Nothing is cut at 705, 820, 890 or 1085 CSS px.
+- **Seen in the window** (synthetic data in `.data/task4-window`, Ollama off): the strip at four widths, through UI Automation boxes and a capture of the smallest. The Title's Escape check from the keyboard was not run: Windows kept the test window from the front, so no keys were sent; the unit tests cover it.
+- **Checks:** all nine pass: 883 pytest and 262 Vitest tests.
+
 ## 2026-11-30 — Put back a promise set aside, and who owes a task (branch `put-back-and-owners`, from `develop`)
 
 - **Merged:** `follow-ups` into `develop` (`ca57d45`); all nine checks passed on the merge. `main` stays at `a86c9c8`.

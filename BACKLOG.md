@@ -46,10 +46,8 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 - Refuse to open a database whose `user_version` is newer than this build's migrations ("created by a newer Evra").
 - Licence gate: run pip-licenses with UTF-8 (`encoding="utf-8"`, `PYTHONIOENCODING=utf-8`); print SPDX ids in the register; count build-time CSS (Tailwind preflight) as shipped.
 - CI: `uv sync --locked` to catch lock drift; pin all actions by SHA consistently.
-- Frontend: take the product name from `app_info` / constants instead of hard-coding "Evra" in `index.html`, `App.tsx` and `frontend/src/strings.ts`.
 - `.gitattributes`: `*.bat text eol=crlf`, `*.cmd text eol=crlf`.
 - Bridge: isolate JS event handlers (one throwing handler must not block others); document that `EventBus.emit` blocks and must not run on the GUI thread.
-- `vite.config.ts`: `import.meta.dirname` instead of `__dirname` (Vite warns on every run). With it, type-check the tests under a tsconfig of their own: `frontend/src/page.test.ts:1`'s `/// <reference types="node" />` puts Node's globals in the whole app program (`tsconfig.app.json` includes `src`), so app code using a Node API would type-check, then fail in WebView2.
 - Test: assert the percent-encoded `file://` URL converts back to the same file.
 - **Before M3 renders transcript/LLM text:** set pywebview `ALLOW_FILE_URLS = False` and add a CSP to the built `index.html`.
 - **Packaging milestone:** lock DEBUG/devtools off in release builds; include the built UI in the bundle; full licence texts in the register; single-instance guard (M6).
@@ -199,10 +197,6 @@ Each one arrives with its feature, never before it (DECISIONS: Settings, first s
 - **A13 v3 on more 1:1s:** v3 was measured on one synthetic person, with two 1:1s and with one (DECISIONS "Prep brief A13 v3"), and at temperature 0 its runs repeat. Check over a few weeks of real 1:1s which promises it raises (it picks the ones due soonest), and whether a promise carried over from the meeting before is raised often enough.
 - **The "1:1 with " lead is cut from `withPerson("")`** (`MeetingView.tsx`): correct in English, but a language may put the name first. It needs a string of its own when the i18n layer (BUILD.md §8.4) comes.
 - **A task with no owner can inherit Not a promise:** when a note is written again, a task that repeats one set aside takes its status (`store/items._carried`), even when the model gave it no owner. It is then hidden from its note, and the Set aside section doesn't list it, since a task with no owner is not a promise (DECISIONS "A promise set aside can be put back"). List it there too, or carry `dismissed` only to a task that still has an owner.
-- **The meeting Title keeps its own editor:** Escape drops the focus to the body and a refusal has no text (pre-existing). Folding it into `useInlineEdit` gives it both.
-- **`useEvra.ts` is 534 lines,** past the ~500 guide. Split it before it grows again; the tick queue (`ticks`, `setItemStatus`, `withItemStatus`) is a self-contained candidate for its own hook.
-- **The meeting's tab row at 720 px:** at 720 px wide the tabs need 557 px in 440, so "Copy as Markdown" is cut at the right edge (pre-existing; seen while building the "with" line).
-- **Focus rings fade in:** Tailwind v4's `transition-colors` also animates `outline-color`, so a rail button's focus ring fades in over about 150 ms; Settings and the meeting items too (pre-existing).
 
 ## From the competitor review (2026-11-10)
 The full list (100 features, with links) is in `private/research/reports/`.
