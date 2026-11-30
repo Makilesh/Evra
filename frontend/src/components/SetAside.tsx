@@ -136,7 +136,15 @@ function SetAsideRow({ promise, onStatus, onOpenMeeting, now }: SetAsideRowProps
               type="button"
               data-put-back
               aria-label={strings.putBackLabel(promise.text)}
-              onClick={() => onStatus(promise.id, "open")}
+              // The row goes at once, and the next row's Put back takes its place, under the
+              // pointer and with the focus: a double-click's second click, or a held Enter's
+              // repeats, must not put that one back too. A click from the keyboard has detail 0.
+              onClick={(event) => {
+                if (event.detail <= 1) onStatus(promise.id, "open");
+              }}
+              onKeyDown={(event) => {
+                if (event.repeat) event.preventDefault();
+              }}
               className="ml-0.5 rounded-sm font-semibold text-ink underline decoration-rule underline-offset-[3px] hover:decoration-2"
             >
               {strings.putBack}

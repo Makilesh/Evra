@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "@/App";
@@ -38,15 +38,31 @@ const MARKETING: OpenPromise = {
   start_ms: 65_000,
 };
 
+const [T0, T1] = ["Tell marketing about October 14", "Check the travel policy"].map(
+  (text, i): OpenPromise => ({ ...MARKETING, id: `t${i}`, text }),
+);
+
 /** Python's side: the promises in their notes' order, those set aside listed apart (the most
- *  recently set aside first), and whether a save is refused. */
+ *  recently set aside first), and whether a save is refused. The meeting's note lists the tasks
+ *  not set aside, as `note_view` does. */
 function promisesApi(all: OpenPromise[], setAside: OpenPromise[] = [], refuse = () => false): EvraApi {
   const status = new Map<string, ItemStatus>(setAside.map((p) => [p.id, "dismissed"]));
   let aside = setAside.map((p) => p.id);
   const open = (p: OpenPromise) => (status.get(p.id) ?? "open") === "open";
+  const tasks = () =>
+    all
+      .filter((p) => status.get(p.id) !== "dismissed")
+      .map((p) => ({
+        text: `${p.owner}: ${p.text}`,
+        citations: [],
+        item: { id: p.id, kind: "action_item" as const, status: status.get(p.id) ?? "open", owner: p.owner, due: p.due },
+      }));
   return makeFakeApi({
     list_meetings: vi.fn(async () => [MEETING]),
-    get_meeting: vi.fn(async () => DETAIL),
+    get_meeting: vi.fn(async () => ({
+      ...DETAIL,
+      note: { ...DETAIL.note!, sections: [DETAIL.note!.sections[0], { id: "action_items", title: "Action items", blocks: tasks() }] },
+    })),
     list_promises: vi.fn(async () => ({
       you: all.filter((p) => p.owner === "You" && open(p)),
       them: all.filter((p) => p.owner === "Them" && open(p)),
@@ -74,13 +90,15 @@ function setAside(): string[] {
     .map((button) => button.getAttribute("aria-label") ?? "");
 }
 
-/** "You promised" as it reads: each task by its Done box. */
-function you(): string[] {
-  const list = screen.getByRole("region", { name: "You promised" });
+/** A list as it reads: each task by its Done box. */
+function rows(section: "You promised" | "They promised"): string[] {
+  const list = screen.getByRole("region", { name: section });
   return within(list)
     .getAllByRole("checkbox")
     .map((box) => box.getAttribute("aria-label") ?? "");
 }
+
+const you = () => rows("You promised");
 
 const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -146,6 +164,54 @@ it("puts a promise back in its place in its list, and hands the focus on", async
     "Done: Review the budget",
   ]);
   expect(screen.getByRole("button", { name: "Promises 4 open" })).toBeInTheDocument();
+});
+
+it("puts a They promised row back in its place in its list", async () => {
+  setApiForTests(promisesApi([R0, T0, T1], [T0]));
+  render(<App />);
+  await openPromises(2);
+  await userEvent.click(screen.getByRole("button", { name: "Show 1 set aside" }));
+  expect(screen.getByText(T0.text).closest("li")).toHaveTextContent("today · They promised · Put back");
+  await userEvent.click(screen.getByRole("button", { name: `Put back: ${T0.text}` }));
+  await screen.findByRole("checkbox", { name: `Done: ${T0.text}` });
+  expect(rows("They promised")).toEqual([`Done: ${T0.text}`, `Done: ${T1.text}`]);
+  expect(screen.getByRole("button", { name: "Promises 3 open" })).toBeInTheDocument();
+});
+
+it("shows a promise put back on its meeting's note again", async () => {
+  setApiForTests(promisesApi([R0, R1], [R1]));
+  render(<App />);
+  await openPromises(1);
+  await userEvent.click(screen.getByRole("button", { name: "Show 1 set aside" }));
+  const where = `Priya · Weekly 1:1 · ${dayLabel(MEETING.started_at, Date.now())}`;
+  await userEvent.click(within(screen.getByText("Share the deck").closest("li")!).getByRole("button", { name: where }));
+  expect(await screen.findByText("Send the proposal")).toBeInTheDocument(); // the note, without it
+  expect(screen.queryByText("Share the deck")).toBeNull();
+  await openPromises(1);
+  await userEvent.click(screen.getByRole("button", { name: "Show 1 set aside" }));
+  await userEvent.click(screen.getByRole("button", { name: "Put back: Share the deck" }));
+  await screen.findByRole("checkbox", { name: "Done: Share the deck" });
+  await userEvent.click(within(screen.getByText("Share the deck").closest("li")!).getByRole("button", { name: where }));
+  expect(await screen.findByText("Share the deck")).toBeInTheDocument(); // on its note again
+});
+
+it("puts back one promise for a double-click or a held Enter, not the next one too", async () => {
+  const api = promisesApi([R0, R1, R2, R3], [R3, R2, R1]);
+  setApiForTests(api);
+  render(<App />);
+  await openPromises(1);
+  await userEvent.click(screen.getByRole("button", { name: "Show 3 set aside" }));
+  await userEvent.click(screen.getByRole("button", { name: "Put back: Review the budget" }));
+  // a double-click's second click lands on the Put back now in the first one's place
+  fireEvent.click(screen.getByRole("button", { name: "Put back: Book the offsite" }), { detail: 2 });
+  expect(api.set_item_status).toHaveBeenCalledTimes(1);
+  expect(setAside()).toEqual(["Put back: Book the offsite", "Put back: Share the deck"]);
+  // a held Enter: its repeats go to the Put back that takes the focus
+  expect(screen.getByRole("button", { name: "Put back: Book the offsite" })).toHaveFocus();
+  await userEvent.keyboard("{Enter>3/}");
+  expect(api.set_item_status).toHaveBeenCalledTimes(2);
+  expect(setAside()).toEqual(["Put back: Share the deck"]);
+  expect(screen.getByRole("button", { name: "Put back: Share the deck" })).toHaveFocus();
 });
 
 it("hands the focus to the row before when the last row is put back", async () => {
