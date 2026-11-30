@@ -72,6 +72,7 @@ My test window on synthetic data (`.data/task4-window`), at 150% scaling, read t
 - Modify: `frontend/vite.config.ts`, `frontend/index.html` and `frontend/src/strings.ts`.
 - Create: `frontend/src/globals.d.ts`.
 - Test in `frontend/src/strings.test.ts`.
+- (As built: the test is `frontend/src/names.test.ts`, which after the review checks every app source outside the tests. The Python strings a user sees took the constant too (`notes/ask_cli.py`, `capture/devices.py`, `llm/ollama.py`, `__main__.py`), with `tests/unit/test_names.py` walking `src/evra`, and `test_ask_cli.py` reading the template literals.)
 
 **Interfaces:** `declare const __APP_NAME__: string`. Vite replaces it at build and test time. index.html's `%APP_NAME%` is replaced at build.
 
@@ -144,7 +145,7 @@ My test window on synthetic data (`.data/task4-window`), at 150% scaling, read t
   - below 33rem, Copy shows its icon only. The label is visually hidden (`.copy-label`) and stays its name and its live text.
 - [ ] **Copy's icon follows its state:** Copy, Check when copied, and a new `AlertIcon` when the copy failed, at every width.
 - [ ] **Tests:**
-  - the CSS text has the container, both queries and the auto margin;
+  - the CSS text has the container, both queries and the auto margin (as built: the CSS text has the container and both queries; after the review, `MeetingView.test.tsx` checks the head's class, Copy's `ml-auto`, `relative` and `min-h-8`, the label's `copy-label`, and the alert icon);
   - Copy's name is "Copy as Markdown", "Copied", then "Couldn't copy", as before.
 - [ ] **Commit:** `fix(ui): a meeting's tabs and Copy fit at every window width`.
 

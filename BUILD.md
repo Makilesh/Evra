@@ -4,7 +4,7 @@
 > Rewritten collaboratively from the agent-written v3 (archived at `docs/archive/BUILD_PROMPT.v3.md`).
 > v3 is **reference material only** — nothing in it is binding unless it has been carried into this file.
 > Phases 2–4 are outlined in §3 and `BACKLOG.md`; each gets its own spec before it is built.
-> "Evra" and "Hey Evra" are placeholder names, defined once in `src/evra/constants.py`. The frontend build reads `APP_NAME` from there (`frontend/vite.config.ts`), and tests check that no other file spells a name out in a string.
+> "Evra" and "Hey Evra" are placeholder names, defined once in `src/evra/constants.py`. The frontend build reads `APP_NAME` from there (`frontend/vite.config.ts`). Tests check that no module under `src/evra` and no frontend source outside the tests spells a name out in a string; comments and docstrings may name the product, and tests may expect the text a user sees.
 
 ---
 

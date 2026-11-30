@@ -335,12 +335,12 @@ Gently rounded, never pill-shaped except for dots and meters. Small marks (time 
 - **Primary, disabled:** ink at 40% with the same pad-coloured text and no hover (Ask and Ask again while an answer is being written or the meeting is recording).
 - **Record:** full rail width, 48px tall (44px on short windows), ink fill, a 12px red dot then the word. While busy it is disabled and shows the stage; while a note is being written it fills rule green.
 - **Recording block:** the record button becomes a red-filled block (rec-fill) with a "Recording" caps label, the running timer, a warm-white Stop button (36px) and two level meters (you, them).
-- **Copy as Markdown:** band fill, 13px semibold with a 16px icon, 6px 12px; hover fills band-deep; the label changes to Copied or the failure text for 2 seconds, and the icon with it (a check, or an alert circle). Folded on a narrow strip, it is the icon alone, 40px wide.
+- **Copy as Markdown:** band fill, 13px semibold with a 16px icon, 6px 12px; hover fills band-deep; the label changes to Copied or the failure text for 2 seconds, and the icon with it (a check, or an alert circle). Folded on a narrow strip, it is the icon alone, 40 by 32px, as tall as unfolded.
 - **Icon button:** 32px square, muted icon, fills band on hover (rename).
 
 ### Inputs / Fields
 - **Style:** wells in the rail: rail-well fill, no border, 10px radius, 40px tall, ink text, rail-ink placeholder and icons. Search shows a Ctrl K keyboard hint (1px outline, 4px radius) that hides below 860px.
-- **Title edit:** the title becomes an input in the same display type on a band fill.
+- **Title edit:** the title becomes an input in the same display type on a band fill. Enter saves and Escape cancels, either putting the focus back on the pencil; a held Enter saves once. An empty title, or one that couldn't be saved, is refused in a 13px muted line under the input, which stays open.
 - **Who it was with:** the date line ends "1:1 with" and the person's name, or "1:1 · Add who it was with", as a link-style button (semibold ink with a rule-green underline, like Check again). It opens an input in the same 13px type on a band fill, suggesting everyone named so far; Enter saves (an empty name says no one), Escape cancels, and either puts the focus back on the button. A refused name shows a 13px muted line under it and the input stays open: "You" is the owner's, and any other refusal, or a save that fails, says the name couldn't be saved.
 - **Focus:** a 2px rule-green outline offset 2px, everywhere, drawn at once: every element holds the ring's colour at rest, so no colour transition fades it in.
 
