@@ -172,6 +172,14 @@ class _Vocabulary:
     people: frozenset[str] = frozenset()
 
 
+def name_forms(name: str) -> frozenset[str]:
+    """Every form a name is read in: its words ("d'souza") and the capitalised pieces `_names`
+    finds ("souza"). The name check knows these for who was on the call, and a task's owner is
+    matched on them (`extract.normalise_owner`)."""
+    words = {_base(word) for word in _WORD.findall(name)}
+    return frozenset(words | {piece.lower() for piece in _CAPITALISED.findall(name)})
+
+
 def _vocabulary(texts: Iterable[str], people: Iterable[str] = ()) -> _Vocabulary:
     lower: set[str] = set()
     said: set[str] = set()
@@ -180,11 +188,7 @@ def _vocabulary(texts: Iterable[str], people: Iterable[str] = ()) -> _Vocabulary
             said.add(_base(word))
             if word[0].islower():
                 lower.add(_base(word))
-    names = list(people)
-    known = frozenset(
-        {_base(word) for name in names for word in _WORD.findall(name)}
-        | {piece.lower() for name in names for piece in _CAPITALISED.findall(name)}
-    )
+    known = frozenset(form for name in people for form in name_forms(name))
     return _Vocabulary(frozenset(lower), frozenset(said), known)
 
 
