@@ -630,7 +630,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
 - **Consequences:**
   - A point that names a different person who shares a word with the linked name passes the name check (its citations are still checked).
   - A third person who shares a word of the linked name would own a task as "Them" (a 1:1 has two people).
-  - An owner written as the piece after an apostrophe ("Souza" for "Anita D'Souza") still gets no owner: the owner rule splits the name on spaces only.
+  - An owner written as the piece after an apostrophe ("Souza" for "Anita D'Souza") still gets no owner: the owner rule splits the name on spaces only. Settled 2026-11-30: owners are read by the forms the name check knows ("Who owes a task").
 
 ## Promises page (2026-11-27)
 - **Context:** Plan B keeps action items as records with a status the owner sets, but each inside its own meeting's note. Open promises between 1:1s matter more for a 1:1 than voiceprints ("This work runs before M4"), and one action-item list across meetings was a gap in the competitor review.
@@ -645,7 +645,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - "Not a promise" showed "Set aside" with Undo focused, and the count went to 20. Undo put the row back in its place, the 16th of 21, and on its meeting's note.
   - A time tab opened the hour at 28:59: the line filled band, centred in the transcript, with the title and the rail in place.
 - **Consequences:**
-  - A promise set aside and not undone within 5 seconds can't be seen or brought back from the window yet (BACKLOG).
+  - A promise set aside and not undone within 5 seconds can't be seen or brought back from the window yet (BACKLOG). Settled 2026-11-30 by "A promise set aside can be put back".
   - The rail's count is what the page shows open, so it drops at a tick and comes back with Undo.
 
 ## Prep brief (A13) (2026-11-28)
@@ -768,3 +768,50 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A promise from a 1:1 older than the three read is not raised; none could be cited before either. The page lists it.
   - Three identical runs at temperature 0 show the brief is stable, not that it suits every 1:1. v3 was judged on one synthetic person, and which promises are worth raising is the model's choice (here the ones due soonest; BACKLOG).
   - A stored brief keeps the version it was written with (`a13-v1`); a new one says `a13-v3`.
+
+## A promise set aside can be put back (2026-11-30)
+- **Context:** "Not a promise" hides a promise everywhere, its note too, and its only way back was the 5-second Undo ("Promises page"). A promise set aside by mistake and noticed later was lost to the window, though Python kept it.
+- **Decision:**
+  - `list_promises` also returns `set_aside`: the dismissed tasks of current notes owned by You or Them, the most recently set aside first (`status_changed_at`), each in a promise's shape. Its owner says the list it goes back to. It comes in the same read as the open lists, so the window still keeps one list (RC7). `ItemStore.set_aside_promises` shares `open_promises`' query.
+  - The Promises page ends with a **Set aside** section: its head with a quiet "Show {n}" / "Hide", folded each time the page opens, left out with nothing set aside.
+    - Folded, because these are the rows the owner said aren't promises: the open lists stay the page.
+    - The most recently set aside first, because the row looked for is most often the one just set aside.
+  - **Put back** is `set_item_status(id, "open")` through the one tick queue. The row leaves the section at once and comes back in its place in its list once Python lists it, and on its note. The focus goes to the next row's Put back, else the one before, else the toggle, else the page title. A Put back that can't be saved sets the row aside again.
+  - A row set aside from a list joins the section only once its 5-second Undo is over, so a row never shows in two places.
+  - Only the Promises page has the section. A person's page lists their open promises only.
+- **Evidence:**
+  - The real window (2026-11-30, synthetic data, from the keyboard). "Not a promise" on the first of 21 rows moved the focus to Undo and the rail's count to 20; the row left after 5.1 s, and "Show 1 set aside" appeared. Enter opened the section, the focus staying on "Hide set aside". Enter on Put back brought the row back to its list, the count to 21 and the focus to the page title, with the section gone.
+  - `SetAside.test.tsx` (7 tests). Each of five rules broken on purpose made at least one of them fail: the lists filter, the held-status filter, the set-aside lookup, and the focus handing (two ways).
+- **Consequences:**
+  - A row set aside has no Done box: put it back to tick it.
+  - The section grows with every promise set aside; folded, it costs one line.
+  - A task with no owner that repeats one set aside, when a note is written again, takes its status (`_carried`), so it stays hidden and the section doesn't list it (BACKLOG).
+
+## Who owes a task: every form of the name, and the brief's lead checked (2026-11-30)
+- **Context:** two gaps in who owes a task (BACKLOG).
+  - An owner the model wrote as the piece after an apostrophe ("Souza" for "Anita D'Souza") got no owner, since the owner rule split the name on spaces only ("The person on the call is a known name"). So the task was no one's promise.
+  - The brief's word check passed "You: request the laptop budget" against a note's "Them: Request a budget for a laptop refresh", since the words match. A13 v3 leads each promise point by who owes it, so a swapped lead tells the owner the wrong person owes the task.
+- **Decision:**
+  - **Owners by the name's forms:** an owner stands for the person when every form of it is a form of their name, its words and its capitalised pieces (`validate.name_forms`, the forms the name check already knows). "Souza", "D'Souza" (either apostrophe), "Anita" and "Anita D'Souza" are hers; "Anita Rao" is no one's. "You" and "Them" words are matched first, as before.
+  - **The brief's owner check:** after the word, number and name checks, a point whose lead (its text before ": ", at most 40 characters and 4 words) is a side, read as owners are, is compared with the task lines of the notes it cites (`- You: …`, `- Them: …`, as `owed` writes them; a trailing "(due …)" is left out of both). When a task of the other side shares at least two of its words (`shared_words`) and more than any task of its own side, the point is dropped as `owner_swapped`, a count in `brief_written`.
+    - A point that fits both sides as well is kept, and a lead with no side ("What changed", "Open question") is not checked.
+    - The point is dropped, not relabelled: a point whose words are the other side's task may also say something else about it.
+- **Evidence:** gemma4:12b loaded, the app's `write_brief` and `OllamaProvider` on the copy of the two synthetic 1:1s (21 open promises), against A13 v3's measure: one warm-up call, then three runs.
+
+  | test | A13 v3 (2026-11-29) | with the owner check |
+  | --- | --- | --- |
+  | (a) a point on what the other person owes | yes | yes |
+  | (b) a point on what changed since the meeting before | yes | yes |
+  | (c) points dropped | 0 | 0 |
+  | (d) no point names more than one promise | yes | yes |
+  | (e) median seconds | 7.51 | 7.47 (7.45, 7.47, 7.49) |
+  | (f) a kept point led by the wrong side | — | 0 |
+  | (g) a point dropped though its lead was right | — | 0 |
+
+  - Each run wrote the six points v3 wrote. With one 1:1: 4 points, none dropped, 5.72 s.
+  - On the real notes, with no model call: each kept promise point with its lead turned to the other side was dropped (3 of 3). Five paraphrased swaps ("You: request the laptop budget", "Morgan: email IT about the dev permissions") were dropped, and four paraphrases with the right lead were kept.
+  - Tests: the BACKLOG case; leads by the name, a word of it and "Them"; a tie; leads with no side; the log.
+- **Consequences:**
+  - A point that tells the owner's task from the other person's side ("Morgan: asked you to send the IT request") is dropped.
+  - A lead that is no form of the name (a nickname, "You and Morgan") is not checked.
+  - As with words before, a third person named by one of the name's forms ("Souza") would own a task as "Them".
