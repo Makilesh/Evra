@@ -5,14 +5,16 @@ meeting, so it has no A0: its system message holds the notes as <notes> blocks, 
 and A13 is the user message. The promises it raises are the notes' own open records ("You: …",
 "Them: …"), so the prompt is bounded by the notes it reads, however many promises are open with
 the person. Every point must cite the notes it comes from (m:<n>) and is checked against them as
-a note's point is against its lines, with the person's name known (RC3). Nothing here logs a
+a note's point is against its lines, with the person's name known (RC3). A point led by who owes
+a task must then lead with the side whose task it names (`owner_swapped`). Nothing here logs a
 name, a note or a point."""
 
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -26,13 +28,23 @@ from evra.llm.schemas import PrepBrief
 from evra.notes.ask import output_tokens
 from evra.notes.context import as_data, estimate_tokens
 from evra.notes.errors import NoteTooLong
+from evra.notes.extract import normalise_owner
 from evra.notes.structured import chat_structured
-from evra.notes.validate import CheckedBullet, Grounder
+from evra.notes.validate import CheckedBullet, Grounder, shared_words
 
 log = structlog.get_logger(__name__)
 
 BRIEF_MEETINGS = 3  # the notes a brief reads: the person's newest 1:1s that have one
 BriefState = Literal["written", "unchecked"]
+# A promise point's lead, who owes it ("You: …", "{person}: …"): a few words before ": ".
+_LEAD = re.compile(r"^([^:\n]{1,40}):\s+")
+_LEAD_WORDS = 4
+# A task among a note's records, led by its stored owner (`services.people.owed`), and the due
+# date `owed` adds, which is not what the task is about.
+_TASK = re.compile(r"^- (You|Them): (.+)$", re.MULTILINE)
+_DUE = re.compile(r"\s*\(due [^)]*\)\s*$", re.IGNORECASE)
+SWAP_WORDS = 2  # the other side's task must share at least this many of a point's words
+_Tasks = Mapping[str, Sequence[tuple[str, str]]]
 
 
 @dataclass(frozen=True)
@@ -78,6 +90,36 @@ def _notes(sources: Sequence[BriefSource]) -> str:
         head = f"[{source.alias}] {_one_line(source.title)} · {day}"
         blocks.append(f"<notes>\n{head}\n{as_data(source.note_text)}\n</notes>")
     return "\n\n".join(blocks)
+
+
+def _tasks(sources: Sequence[BriefSource]) -> dict[str, list[tuple[str, str]]]:
+    """Each note's open tasks as its records list them, by alias: who owes each ("You" or "Them")
+    and the task without its due date."""
+    return {
+        source.alias: [(m[1], _DUE.sub("", m[2])) for m in _TASK.finditer(source.note_text)]
+        for source in sources
+    }
+
+
+def owner_swapped(point: CheckedBullet, person: str, tasks: _Tasks) -> bool:
+    """A point led by one side ("You: …", or "Them: …", the person's name or a word of it) whose
+    words fit a task of the other side, in the notes it cites, better than any task of its own
+    side: it names the wrong person as owing that task. Fit is the words shared, as the word
+    check counts them; the other side's task must share at least SWAP_WORDS. A point with no
+    such lead, or that fits both sides as well, is not one."""
+    lead = _LEAD.match(point.text)
+    if lead is None or len(lead[1].split()) > _LEAD_WORDS:
+        return False
+    side = normalise_owner(lead[1], names={"Them": person})
+    if side is None:
+        return False
+    text = _DUE.sub("", point.text[lead.end() :])
+    best = {"You": 0, "Them": 0}
+    for alias in point.citations:
+        for owner, task in tasks.get(alias, ()):
+            best[owner] = max(best[owner], shared_words(text, task))
+    other = "Them" if side == "You" else "You"
+    return best[other] >= SWAP_WORDS and best[other] > best[side]
 
 
 def brief_messages(person: str, sources: Sequence[BriefSource]) -> tuple[list[ChatMessage], str]:
@@ -133,11 +175,14 @@ def write_brief(
         people=(person,),  # a note written before the person was linked says "Them" (RC3)
         nearby=0,  # m:1 and m:2 are two meetings, not two lines of one conversation
     )
+    tasks = _tasks(sources)
     kept: list[CheckedBullet] = []
     dropped: Counter[str] = Counter()
     for checked, reason in grounder.check_all(reply.value.points):
         if checked is None:
             dropped[reason] += 1
+        elif owner_swapped(checked, person, tasks):
+            dropped["owner_swapped"] += 1
         else:
             kept.append(checked)
     state: BriefState = "written" if kept else "unchecked"
