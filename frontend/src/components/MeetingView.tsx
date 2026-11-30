@@ -276,46 +276,30 @@ function keepNumbersWhole(text: string): ReactNode[] {
   );
 }
 
+// The title, renamed in place as a person's name is (`useInlineEdit`): Enter saves, Escape cancels,
+// either putting the focus back on the pencil; a refusal says why under the input, kept open.
+// Python's rename gives no reason, so a refusal reads as a name not saved.
 function Title({ title, onRename }: { title: string; onRename: (title: string) => Promise<boolean> }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(title);
-
-  async function save() {
-    if (await onRename(draft)) setEditing(false);
-  }
-
+  const { editing, refusal, refusalId, begin, button, input } = useInlineEdit<"refused">({
+    initial: title,
+    save: async (value) => ((await onRename(value)) ? null : "refused"),
+    refusalText: () => null,
+  });
   if (!editing) {
     return (
       <div className="flex items-start gap-2">
         <h1 className={DISPLAY_TITLE}>{keepNumbersWhole(title)}</h1>
-        <button
-          type="button"
-          aria-label={strings.renameMeeting}
-          onClick={() => {
-            setDraft(title);
-            setEditing(true);
-          }}
-          className={RENAME_PENCIL}
-        >
+        <button ref={button} type="button" aria-label={strings.renameMeeting} onClick={begin} className={RENAME_PENCIL}>
           <PencilIcon />
         </button>
       </div>
     );
   }
   return (
-    <input
-      aria-label={strings.meetingTitle}
-      autoFocus
-      value={draft}
-      maxLength={200}
-      onChange={(event) => setDraft(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") void save();
-        if (event.key === "Escape") setEditing(false);
-      }}
-      onBlur={() => setEditing(false)}
-      className={TITLE_INPUT}
-    />
+    <>
+      <input aria-label={strings.meetingTitle} maxLength={200} {...input} className={TITLE_INPUT} />
+      <InlineRefusal refusal={refusal} id={refusalId} />
+    </>
   );
 }
 
