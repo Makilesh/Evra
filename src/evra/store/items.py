@@ -26,6 +26,8 @@ _TABLES: dict[ItemKind, tuple[str, str]] = {
     "decision": ("decision", "made_by_speaker_id"),
     "open_question": ("open_question", "raised_by_speaker_id"),
 }
+# promises as their notes list them: newest meeting first, then in the order found
+_NOTE_ORDER = "m.started_at DESC, m.created_at DESC, a.rowid"
 
 
 @dataclass(frozen=True)
@@ -161,14 +163,23 @@ class ItemStore:
         meeting's current note only (a rewritten note replaces its items), newest meeting first
         and in the order found. Each has who the 1:1 was with and the first line of the
         meeting's transcript it cites, so the window can open the meeting at that line."""
+        return self._promises("open", _NOTE_ORDER)
+
+    def set_aside_promises(self) -> list[Promise]:
+        """Every promise the owner set aside as not one ("dismissed"), from each meeting's
+        current note only, the most recently set aside first: the window lists them apart, so
+        one set aside by mistake can be put back."""
+        return self._promises("dismissed", f"a.status_changed_at DESC NULLS LAST, {_NOTE_ORDER}")
+
+    def _promises(self, status: str, order: str) -> list[Promise]:
         rows = self._conn.execute(
             "SELECT a.id, a.text, a.due, a.citations_json, s.label AS owner, m.id AS meeting_id,"
             " m.title, m.started_at FROM action_item a"
             " JOIN generation g ON g.id = a.generation_id AND g.is_current = 1"
             " JOIN speaker s ON s.id = a.owner_speaker_id"
             " JOIN meeting m ON m.id = a.meeting_id"
-            " WHERE a.status = 'open' AND s.label IN ('You', 'Them')"
-            " ORDER BY m.started_at DESC, m.created_at DESC, a.rowid"
+            f" WHERE a.status = ? AND s.label IN ('You', 'Them') ORDER BY {order}",
+            (status,),
         ).fetchall()
         cited = {r["id"]: json.loads(r["citations_json"]) for r in rows}
         starts = self._line_starts([c for ids in cited.values() for c in ids])

@@ -77,6 +77,7 @@ def test_open_promises_are_listed_by_direction_as_json(tmp_path: Path) -> None:
         "them": [
             {"id": marketing, "text": "Tell marketing", "due": None, "owner": "Them", **shared}
         ],
+        "set_aside": [],
     }
     assert logs == []  # a promise, its meeting and its person are content
     assert api.set_meeting_person(mid, None)["ok"] is True
@@ -100,3 +101,30 @@ def test_the_window_hears_when_promises_change(tmp_path: Path) -> None:
     assert api.set_meeting_person(mid, "Priya")["ok"] is True
     assert api.set_meeting_person(mid, "")["ok"] is True
     assert window.scripts == [CHANGED] * 3
+
+
+def test_a_promise_set_aside_is_listed_apart(tmp_path: Path) -> None:
+    """Set aside as not a promise, it leaves its list for "set_aside", with its owner (the list it
+    goes back to); opened again, it is back in its list."""
+    api, db = _api(tmp_path)
+    mid = _meeting(db)
+    line, quote, marketing = _note(db, mid)
+    assert api.set_item_status(quote, "dismissed") == {"ok": True}
+    with structlog.testing.capture_logs() as logs:
+        listed = api.list_promises()
+    json.dumps(listed)
+    assert ([p["id"] for p in listed["you"]], [p["id"] for p in listed["them"]]) == (
+        [],
+        [marketing],
+    )
+    [aside] = listed["set_aside"]
+    assert (aside["id"], aside["text"], aside["owner"], aside["utterance_id"]) == (
+        quote,
+        "Send the quote",
+        "You",
+        line,
+    )
+    assert logs == []
+    assert api.set_item_status(quote, "open") == {"ok": True}
+    listed = api.list_promises()
+    assert ([p["id"] for p in listed["you"]], listed["set_aside"]) == ([quote], [])
