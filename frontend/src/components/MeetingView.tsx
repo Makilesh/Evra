@@ -253,7 +253,7 @@ function CopyButton({ text }: { text: () => string }) {
     <button
       type="button"
       onClick={() => void copy()}
-      className="relative mb-[9px] ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-band px-3 py-1.5 text-[13px] leading-5 font-semibold transition-colors hover:bg-band-deep"
+      className="relative mb-[9px] ml-auto inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg bg-band px-3 py-1.5 text-[13px] leading-5 font-semibold transition-colors hover:bg-band-deep"
     >
       {result === "copied" ? <CheckIcon /> : result === "failed" ? <AlertIcon /> : <CopyIcon />}
       <span aria-live="polite" className="copy-label">
@@ -281,7 +281,7 @@ function keepNumbersWhole(text: string): ReactNode[] {
 // either putting the focus back on the pencil; a refusal says why under the input, kept open.
 // Python's rename gives no reason, so a refusal reads as a name not saved.
 function Title({ title, onRename }: { title: string; onRename: (title: string) => Promise<boolean> }) {
-  const { editing, refusal, refusalId, begin, button, input } = useInlineEdit<"refused">({
+  const { editing, refusal, refusalId, opener, input } = useInlineEdit<"refused">({
     initial: title,
     save: async (value) => ((await onRename(value)) ? null : "refused"),
     refusalText: () => null,
@@ -290,7 +290,7 @@ function Title({ title, onRename }: { title: string; onRename: (title: string) =
     return (
       <div className="flex items-start gap-2">
         <h1 className={DISPLAY_TITLE}>{keepNumbersWhole(title)}</h1>
-        <button ref={button} type="button" aria-label={strings.renameMeeting} onClick={begin} className={RENAME_PENCIL}>
+        <button type="button" aria-label={strings.renameMeeting} {...opener} className={RENAME_PENCIL}>
           <PencilIcon />
         </button>
       </div>
@@ -315,7 +315,7 @@ interface DateLineProps {
 // input on the band, as the title does, suggesting everyone named so far (`useInlineEdit`): Enter
 // saves (an empty name says no one), Escape cancels, and either puts the focus back on the button.
 function DateLine({ meeting, person, people, onSetPerson }: DateLineProps) {
-  const { editing, refusal, refusalId, begin, button, input } = useInlineEdit<WithRefusal>({
+  const { editing, refusal, refusalId, opener, input } = useInlineEdit<WithRefusal>({
     initial: person?.name ?? "",
     save: onSetPerson,
     refusalText: (reason) => (reason === "reserved" ? strings.nameReserved : null),
@@ -353,10 +353,9 @@ function DateLine({ meeting, person, people, onSetPerson }: DateLineProps) {
             {" · "}
             {person && <span aria-hidden="true">{lead}</span>}
             <button
-              ref={button}
               type="button"
               aria-label={person ? strings.withPerson(person.name) : undefined}
-              onClick={begin}
+              {...opener}
               className="ml-0.5 rounded-md font-semibold text-ink underline decoration-rule underline-offset-[3px] hover:decoration-2"
             >
               {person ? person.name : strings.addWith}

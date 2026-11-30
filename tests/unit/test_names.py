@@ -38,7 +38,7 @@ def test_no_module_spells_the_product_name_in_a_string() -> None:
     found = [
         f"{path.relative_to(SRC)}:{line}"
         for path in sorted(SRC.rglob("*.py"))
-        if path.name != "constants.py"
+        if path != SRC / "constants.py"
         for line in _spelled(path)
     ]
     assert found == []

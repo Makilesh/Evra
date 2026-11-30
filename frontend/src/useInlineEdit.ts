@@ -16,7 +16,8 @@ interface InlineEditOptions<R> {
 /** One in-place name editor: a button opens an input; Enter saves the trimmed draft and Escape
  *  cancels, either putting the focus back on the button; a blur closes it. Every refusal says why
  *  under the input, which stays open (`aria-invalid`): the caller's words, else "type a name" for
- *  an empty one, else "couldn't save" (a refusal it has no words for, or a save that threw). */
+ *  an empty one, else "couldn't save" (a refusal it has no words for, or a save that threw). A
+ *  held Enter saves once and never opens the input again. */
 export function useInlineEdit<R>({ initial, save, refusalText, allowEmpty = false }: InlineEditOptions<R>) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(initial);
@@ -82,7 +83,7 @@ export function useInlineEdit<R>({ initial, save, refusalText, allowEmpty = fals
     onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
       if (event.key === "Enter") {
         event.preventDefault(); // no keypress: it would press the button the focus returns to
-        void commit();
+        if (!event.repeat) void commit(); // a held Enter saves once
       }
       if (event.key === "Escape") end(true);
     },
@@ -90,5 +91,14 @@ export function useInlineEdit<R>({ initial, save, refusalText, allowEmpty = fals
       if (open.current) end(false);
     },
   };
-  return { editing, refusal, refusalId, begin, button, input };
+  // Spread onto the button that opens the input (it gets the focus back). A held Enter's repeats
+  // land on it once a save returns the focus: they must not open the input again.
+  const opener = {
+    ref: button,
+    onClick: begin,
+    onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
+      if (event.repeat) event.preventDefault();
+    },
+  };
+  return { editing, refusal, refusalId, opener, input };
 }
