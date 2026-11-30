@@ -13,7 +13,6 @@ import {
   type MicList,
   type NoteFailed,
   type NoteFailureReason,
-  type NoteItem,
   type NoteLine,
   type NoteModels,
   type Person,
@@ -26,8 +25,10 @@ import {
   type Utterance,
 } from "@/bridge";
 import { NOTES_SAVE_MS } from "@/notepad";
+import { hear, withHeard, withQuestion, type Heard } from "@/questions";
 import { strings } from "@/strings";
 import { applyTheme } from "@/theme";
+import { noteItem, useItemStatus, withItemStatus } from "@/useItemStatus";
 import { spokenBy, usePeople, withMeetingPerson } from "@/usePeople";
 
 export interface NoteStatus {
@@ -96,70 +97,11 @@ function without<T>(map: Record<string, T>, key: string): Record<string, T> {
   return rest;
 }
 
-/** A question never goes back to "asking": a settled copy wins over an asking one. */
-function later(known: Question, incoming: Question): Question {
-  return known.state !== "asking" && incoming.state === "asking" ? known : incoming;
-}
-
-/** The question merged in place, or added when the list doesn't have it yet. */
-function withQuestion(questions: Question[], question: Question): Question[] {
-  const index = questions.findIndex((q) => q.id === question.id);
-  if (index < 0) return [...questions, question];
-  return questions.map((q, i) => (i === index ? later(q, question) : q));
-}
-
 /** The state with a question merged into its meeting, when that meeting is open. */
 function withMeetingQuestion(s: EvraState, meetingId: string, question: Question): EvraState {
   const detail = s.detail;
   if (detail?.meeting.id !== meetingId) return s;
   return { ...s, detail: { ...detail, questions: withQuestion(detail.questions, question) } };
-}
-
-/** The open note's record with this id, in whichever section it is. */
-function noteItem(detail: MeetingDetail | null, id: string): NoteItem | undefined {
-  for (const section of detail?.note?.sections ?? []) {
-    for (const block of section.blocks) {
-      if (block.item?.id === id) return block.item;
-    }
-  }
-  return undefined;
-}
-
-/** The meeting with one record's status changed; as it was when the record is not in its note. */
-function withItemStatus(detail: MeetingDetail | null, id: string, status: ItemStatus): MeetingDetail | null {
-  const note = detail?.note;
-  if (!detail || !note || !noteItem(detail, id)) return detail;
-  const sections = note.sections.map((section) => ({
-    ...section,
-    blocks: section.blocks.map((block) =>
-      block.item?.id === id ? { ...block, item: { ...block.item, status } } : block,
-    ),
-  }));
-  return { ...detail, note: { ...note, sections } };
-}
-
-/** One record's ticks: saved one after another, with the status Python last confirmed. */
-interface Ticks {
-  saves: Promise<void>;
-  confirmed: ItemStatus;
-  waiting: number;
-}
-
-type Heard = Map<string, Map<string, Question>>;
-
-function hear(heard: Heard, meetingId: string, question: Question): void {
-  const byId = heard.get(meetingId) ?? new Map<string, Question>();
-  const known = byId.get(question.id);
-  byId.set(question.id, known ? later(known, question) : question);
-  heard.set(meetingId, byId);
-}
-
-/** A meeting as Python read it, with the questions heard of since laid over its own. */
-function withHeard(detail: MeetingDetail, heard: Map<string, Question> | undefined): MeetingDetail {
-  if (!heard) return detail;
-  let questions = detail.questions;
-  for (const question of heard.values()) questions = withQuestion(questions, question);
-  return { ...detail, questions };
 }
 
 export function useEvra() {
@@ -174,7 +116,6 @@ export function useEvra() {
   useEffect(() => {
     shown.current = state.detail;
   }, [state.detail]);
-  const ticks = useRef(new Map<string, Ticks>());
   // Each meeting's pad that waits to be saved: its last change, or a save that failed. Saves go
   // to Python one at a time, in order, so an older pad never lands after a newer one.
   const unsaved = useRef(new Map<string, NoteLine[]>());
@@ -424,37 +365,20 @@ export function useEvra() {
     [refreshMeetings, refreshPromises, loadDetail],
   );
 
-  // A tick (or untick) shows at once. One record's ticks are saved one after another, and once
-  // the last is answered the box shows what Python last confirmed (RB41), so quick ticks leave
-  // the window and the database agreeing. The record is the open meeting's, a promise on the
-  // Promises page, or both. True when this tick was saved.
-  const setItemStatus = useCallback(async (id: string, status: ItemStatus): Promise<boolean> => {
-    const current = noteItem(shown.current, id)?.status ?? promiseStatus(id);
-    if (current === undefined) return false;
-    const tick = ticks.current.get(id) ?? { saves: Promise.resolve(), confirmed: current, waiting: 0 };
-    ticks.current.set(id, tick);
-    tick.waiting += 1;
-    setState((s) => ({ ...s, detail: withItemStatus(s.detail, id, status) }));
-    showPromiseStatus(id, status, false);
-    let ok = false;
-    tick.saves = tick.saves.then(async () => {
-      try {
-        ok = (await (await getApi()).set_item_status(id, status)).ok;
-      } catch {
-        // not saved: the box goes back below
-      }
-      if (ok) tick.confirmed = status;
-    });
-    await tick.saves;
-    tick.waiting -= 1;
-    if (tick.waiting === 0) {
-      // the next run of ticks starts from the status shown then, which a reload may have changed
-      ticks.current.delete(id);
-      setState((s) => ({ ...s, detail: withItemStatus(s.detail, id, tick.confirmed) }));
-      showPromiseStatus(id, tick.confirmed, true);
-    }
-    return ok;
-  }, [promiseStatus, showPromiseStatus]);
+  // A record's ticks go through one queue (useItemStatus, RB41). The record is the open meeting's,
+  // a promise on the Promises page, or both: a status shows in each place that has it.
+  const statusOf = useCallback(
+    (id: string) => noteItem(shown.current, id)?.status ?? promiseStatus(id),
+    [promiseStatus],
+  );
+  const showStatus = useCallback(
+    (id: string, status: ItemStatus, saved: boolean) => {
+      setState((s) => ({ ...s, detail: withItemStatus(s.detail, id, status) }));
+      showPromiseStatus(id, status, saved);
+    },
+    [showPromiseStatus],
+  );
+  const setItemStatus = useItemStatus(statusOf, showStatus);
 
   const refreshMics = useCallback(async () => {
     try {
