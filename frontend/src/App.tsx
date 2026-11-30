@@ -27,6 +27,7 @@ export default function App() {
     setMeetingPerson,
     promises,
     promisesUnread,
+    promisesSetAside,
     openPromises,
     refreshPromises,
     personPage,
@@ -173,6 +174,7 @@ export default function App() {
         {page === "promises" ? (
           <PromisesView
             promises={promises}
+            setAside={promisesSetAside}
             unread={promisesUnread}
             onStatus={(itemId, status) => void setItemStatus(itemId, status)}
             onOpenMeeting={openMeeting}

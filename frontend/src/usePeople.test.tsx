@@ -147,7 +147,7 @@ function promiseStatus(lists: { you: { promise: OpenPromise; status: string }[] 
 it("ticks a promise that is not in the open meeting, and puts it back when Python refuses", async () => {
   const replies = [true, false];
   const set_item_status = vi.fn(async () => ({ ok: replies.shift()! }));
-  const api = makeFakeApi({ list_promises: vi.fn(async () => ({ you: [ELSEWHERE], them: [] })), set_item_status });
+  const api = makeFakeApi({ list_promises: vi.fn(async () => ({ you: [ELSEWHERE], them: [], set_aside: [] })), set_item_status });
   setApiForTests(api);
   const { result } = renderHook(() => useEvra());
   await waitFor(() => expect(result.current.promises?.you).toHaveLength(1));
@@ -181,8 +181,8 @@ it("keeps the newest list when two reads of the promises answer out of order", a
   await waitFor(() => expect(list_promises).toHaveBeenCalledTimes(1)); // on opening
   act(() => emit("promises.changed", {}));
   await waitFor(() => expect(list_promises).toHaveBeenCalledTimes(2));
-  await act(async () => answers[1]({ you: [ELSEWHERE], them: [] })); // the newer read answers first
-  await act(async () => answers[0]({ you: [], them: [] }));
+  await act(async () => answers[1]({ you: [ELSEWHERE], them: [], set_aside: [] })); // the newer read answers first
+  await act(async () => answers[0]({ you: [], them: [], set_aside: [] }));
   expect(result.current.promises?.you.map((row) => row.promise.id)).toEqual(["i9"]);
   expect(result.current.openPromises).toBe(1);
 });

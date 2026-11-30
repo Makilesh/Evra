@@ -1,5 +1,5 @@
 // Times and dates as the window shows them.
-import type { MeetingSummary } from "@/bridge";
+import type { MeetingSummary, OpenPromise } from "@/bridge";
 import { strings } from "@/strings";
 
 const DAY_MS = 86_400_000;
@@ -45,4 +45,9 @@ export function meetingLine(meeting: MeetingSummary): string {
   return [formatDay(meeting.started_at), formatTime(meeting.started_at), formatDuration(meeting.duration_ms)]
     .filter(Boolean)
     .join(" · ");
+}
+
+/** A promise's due date once: a task that says it already needs no second (as the note shows it). */
+export function dueOf(promise: OpenPromise): string | null {
+  return promise.due && !promise.text.toLowerCase().includes(promise.due.toLowerCase()) ? promise.due : null;
 }
