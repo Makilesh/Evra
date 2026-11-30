@@ -9,7 +9,7 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 // without starting an HTTP server (BUILD.md §4.3, D6).
 export default defineConfig({
   plugins: [react(), tailwindcss(), viteSingleFile()],
-  resolve: { alias: { "@": path.resolve(__dirname, "./src") } },
+  resolve: { alias: { "@": path.resolve(import.meta.dirname, "./src") } },
   build: { outDir: "../src/evra/ui/web", emptyOutDir: true },
   server: { host: "127.0.0.1", port: 5173, strictPort: true },
   test: { environment: "jsdom", setupFiles: ["./src/test/setup.ts"] },
