@@ -13,7 +13,7 @@ from evra.notes.extract import (
     normalise_owner,
 )
 from evra.notes.semantic import Embedder, SemanticCheck
-from evra.notes.validate import Grounder
+from evra.notes.validate import Grounder, name_forms
 from tests.unit.notes.fakes import FakeProvider, utt
 
 MEETING = {
@@ -131,6 +131,24 @@ def test_the_persons_first_name_or_any_word_of_it_is_them() -> None:
     assert normalise_owner("Priya Patel", names=names) is None  # one word is not the name
     assert normalise_owner("you", names=names) == "You"
     assert normalise_owner("You", names={"Them": "You Chen"}) == "You"  # You and Them first
+
+
+def test_an_owner_named_by_a_piece_of_the_name_is_them() -> None:
+    """An owner "Souza" for "Anita D'Souza" is theirs: an owner is read by the forms the name
+    check knows, a name's words and its capitalised pieces (`name_forms`), and every form of the
+    owner must be one of the name's."""
+    assert name_forms("Anita D'Souza") == {"anita", "d'souza", "souza"}
+    names = {"Them": "Anita D'Souza"}
+    typographic = f"D{chr(0x2019)}Souza"
+    for owner in ("Souza", typographic, "anita", "Anita D'Souza"):
+        assert normalise_owner(owner, names=names) == "Them"
+    for owner in ("Rao", "Anita Rao", "-"):
+        assert normalise_owner(owner, names=names) is None
+    # a name in a script the forms can't read still matches whole, or by one of its words
+    assert normalise_owner("田中", names={"Them": "田中 太郎"}) == "Them"
+    assert normalise_owner("田中 太郎", names={"Them": "田中 太郎"}) == "Them"
+    assert normalise_owner("王芳", names={"Them": "王芳"}) == "Them"
+    assert normalise_owner("山田", names={"Them": "田中 太郎"}) is None
 
 
 def test_low_confidence_is_dropped() -> None:

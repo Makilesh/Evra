@@ -9,7 +9,13 @@ import structlog
 
 from evra.config import LlmSettings
 from evra.llm.schemas import NoteBullet, PrepBrief
-from evra.notes.brief import BRIEF_MEETINGS, BriefSource, brief_settings, write_brief
+from evra.notes.brief import (
+    BRIEF_MEETINGS,
+    BriefResult,
+    BriefSource,
+    brief_settings,
+    write_brief,
+)
 from evra.notes.context import LOOKALIKE_GT, LOOKALIKE_LT
 from evra.notes.errors import NoteTooLong
 from evra.notes.validate import CheckedBullet, Grounder
@@ -132,6 +138,139 @@ def test_a_point_that_shortens_a_month_its_notes_spell_out_is_kept() -> None:
         settings=SETTINGS,
     )
     assert (result.state, result.points) == ("written", (CheckedBullet(text, ("m:1", "m:2")),))
+
+
+OWED = [
+    BriefSource(
+        "m:1",
+        "meeting-1",
+        "Atlas status",
+        int(LAST),
+        "- The Atlas beta slipped a week.\n"
+        "- Them: Request a budget for a laptop refresh\n"
+        "- You: Send the IT permissions request (due today)",
+    )
+]
+
+
+def _owed(*points: str) -> BriefResult:
+    provider = FakeProvider([reply(*((p, ["m:1"]) for p in points))])
+    return write_brief(
+        provider, model="fake:1b", person="Morgan Hale", sources=OWED, settings=SETTINGS
+    )
+
+
+def test_a_point_that_swaps_who_owes_a_task_is_dropped() -> None:
+    """The word check passes "You: request the laptop budget" against "Them: Request a budget for
+    a laptop refresh", since the words match. A point led by one side whose words fit the other
+    side's task better than any of its own names the wrong person, and is dropped; led by the
+    person's name, a word of it or "Them", the same task is theirs."""
+    theirs = [
+        "Morgan Hale: request a budget for a laptop refresh",
+        "Morgan: request a budget for a laptop refresh",
+        "Hale: request a budget for a laptop refresh",
+        "Them: request a budget for a laptop refresh",
+    ]
+    with structlog.testing.capture_logs() as logs:
+        result = _owed("You: request the laptop budget", *theirs)
+    assert [p.text for p in result.points] == theirs
+    assert [e["event"] for e in logs] == ["brief_written"]
+    assert (logs[0]["dropped"], logs[0]["reasons"]) == (1, {"owner_swapped": 1})
+    dumped = json.dumps(logs).lower()
+    assert "morgan" not in dumped and "laptop" not in dumped
+
+
+def test_the_owners_task_led_by_the_person_is_dropped() -> None:
+    mine = "You: send the IT permissions request (due today)"
+    result = _owed(mine, "Morgan Hale: send the IT permissions request")
+    assert [p.text for p in result.points] == [mine]
+    assert (_owed("Morgan: send the IT permissions request").state, result.state) == (
+        "unchecked",
+        "written",
+    )
+
+
+def test_a_point_with_no_owner_lead_is_not_owner_checked() -> None:
+    points = [
+        "Request a budget for a laptop refresh",
+        "What changed: the laptop budget request is new",
+        "Open question: who sends the IT permissions request?",
+    ]
+    assert [p.text for p in _owed(*points).points] == points
+
+
+def test_a_point_that_fits_both_sides_as_well_is_kept() -> None:
+    """The check drops only a clear swap: "review the launch deck" shares two words with the
+    owner's task and two with theirs."""
+    notes = [
+        BriefSource(
+            "m:1",
+            "m",
+            "Weekly 1:1",
+            int(LAST),
+            "- You: Review the launch plan\n- Them: Share the launch deck",
+        )
+    ]
+    point = "You: review the launch deck"
+    provider = FakeProvider([reply((point, ["m:1"]))])
+    result = write_brief(
+        provider, model="fake:1b", person="Morgan Hale", sources=notes, settings=SETTINGS
+    )
+    assert [p.text for p in result.points] == [point]
+
+
+def _alone(point: str, note: str, person: str = "Morgan Hale") -> list[str]:
+    """The points kept of a brief whose model wrote only `point`, citing the one `note`."""
+    notes = [BriefSource("m:1", "m", "Weekly 1:1", int(LAST), note)]
+    provider = FakeProvider([reply((point, ["m:1"]))])
+    result = write_brief(provider, model="fake:1b", person=person, sources=notes, settings=SETTINGS)
+    return [p.text for p in result.points]
+
+
+def test_a_point_that_only_touches_the_other_sides_task_is_kept() -> None:
+    """Review (2026-11-30): only a clear swap is dropped. A due date written inline, a phrase
+    added, or a point led by the person that is not a task may share a word or two more with the
+    other side's task than with its own; the point is still right."""
+    kept = [
+        (
+            "You: send the draft by Friday",
+            "- You: Send the draft (due by Friday)\n- Them: Send feedback on the draft by Friday",
+        ),
+        (
+            "You: share the Q3 roadmap with the team",
+            "- You: Share the Q3 roadmap\n"
+            "- Them: Review the Q3 roadmap and share feedback with the team",
+        ),
+        (
+            "Morgan Hale: will come back with the vendor shortlist",
+            "- Morgan will come back with the vendor shortlist next week\n"
+            "- You: Review the vendor shortlist",
+        ),
+        (
+            "Morgan: now leads the Atlas launch",
+            "- Morgan now leads the Atlas launch\n- You: Send the Atlas launch plan to Morgan",
+        ),
+    ]
+    for point, note in kept:
+        assert _alone(point, note) == [point]
+
+
+def test_a_swapped_lead_is_read_after_a_list_marker_in_bold_or_in_a_long_name() -> None:
+    note = OWED[0].note_text
+    for point in (
+        "- You: request the laptop budget",
+        "**You**: request the laptop budget",
+        "**You:** request the laptop budget",
+        "1. You: request the laptop budget",
+    ):
+        assert _alone(point, note) == [], point
+    named = "Anna Maria de la Cruz: send the IT permissions request"
+    assert _alone(named, note, person="Anna Maria de la Cruz") == []
+    assert _alone(
+        "Anna Maria de la Cruz: request a budget for a laptop refresh",
+        note,
+        person="Anna Maria de la Cruz",
+    )
 
 
 def test_a_brief_with_no_point_kept_is_unchecked() -> None:

@@ -55,16 +55,24 @@ const [R0, R1, R2, R3] = FOUR;
 
 type Lists = { you: OpenPromise[]; them: OpenPromise[] };
 
-/** Python's side: the promises still open, saved statuses, and the two meetings they come from. */
+/** Python's side: the promises still open, saved statuses, and the two meetings they come from.
+ *  Those set aside are listed apart, the most recently set aside first. */
 function promisesApi(lists: Lists = { you: [SEND, DECK], them: [MARKETING] }, overrides: Partial<EvraApi> = {}): EvraApi {
   const saved = new Map<string, ItemStatus>();
+  let aside: string[] = []; // the most recently set aside first
+  const all = () => [...lists.you, ...lists.them];
   const open = (p: OpenPromise) => (saved.get(p.id) ?? "open") === "open";
   return makeFakeApi({
     list_meetings: vi.fn(async () => [MEETING, DESIGN]),
     get_meeting: vi.fn(async (id: string) => (id === "m2" ? { ...DETAIL, meeting: DESIGN } : DETAIL)),
-    list_promises: vi.fn(async () => ({ you: lists.you.filter(open), them: lists.them.filter(open) })),
+    list_promises: vi.fn(async () => ({
+      you: lists.you.filter(open),
+      them: lists.them.filter(open),
+      set_aside: aside.map((id) => all().find((p) => p.id === id)!),
+    })),
     set_item_status: vi.fn(async (id: string, status: ItemStatus) => {
       saved.set(id, status);
+      aside = [...(status === "dismissed" ? [id] : []), ...aside.filter((known) => known !== id)];
       return { ok: true };
     }),
     ...overrides,
@@ -103,9 +111,9 @@ function you(): string[] {
 }
 
 /** Python says the promises changed (as after a saved tick), and the window reads them again. */
-async function changed(api: EvraApi, listed: { you: OpenPromise[]; them: OpenPromise[] }) {
+async function changed(api: EvraApi, listed: Lists) {
   act(() => emit("promises.changed", {}));
-  await waitFor(() => expect(api.list_promises).toHaveLastResolvedWith(listed));
+  await waitFor(() => expect(api.list_promises).toHaveLastResolvedWith(expect.objectContaining(listed)));
   await act(async () => {}); // and shows what it read
 }
 
@@ -487,7 +495,7 @@ it("says when the promises couldn't be read, and reads them again when the page 
     .fn()
     .mockRejectedValueOnce(new Error("gone")) // as the window starts
     .mockRejectedValueOnce(new Error("gone")) // as the page opens
-    .mockResolvedValue({ you: [SEND], them: [] });
+    .mockResolvedValue({ you: [SEND], them: [], set_aside: [] });
   setApiForTests(promisesApi(undefined, { list_promises }));
   render(<App />);
   await userEvent.click(await screen.findByRole("button", { name: "Promises" }));

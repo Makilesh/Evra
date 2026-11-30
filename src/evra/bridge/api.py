@@ -217,13 +217,17 @@ class BridgeApi:
 
     def list_promises(self) -> dict[str, list[dict[str, Any]]]:
         """Every open promise across the 1:1s, newest meeting first: what the owner promised
-        ("you") and what the other person did ("them"). Each names who the 1:1 was with
-        ({"id", "name"}, or null) and the first transcript line it cites."""
+        ("you") and what the other person did ("them"); then those set aside as not promises,
+        the most recently set aside first ("set_aside"; each one's owner says the list it goes
+        back to). Each names who the 1:1 was with ({"id", "name"}, or null) and the first
+        transcript line it cites."""
         with self._db() as conn:
-            promises = ItemStore(conn).open_promises()
+            items = ItemStore(conn)
+            promises, aside = items.open_promises(), items.set_aside_promises()
         return {
             "you": [asdict(p) for p in promises if p.owner == "You"],
             "them": [asdict(p) for p in promises if p.owner == "Them"],
+            "set_aside": [asdict(p) for p in aside],
         }
 
     def rename_meeting(self, meeting_id: str, title: str) -> dict[str, Any]:

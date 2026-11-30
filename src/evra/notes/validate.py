@@ -172,6 +172,14 @@ class _Vocabulary:
     people: frozenset[str] = frozenset()
 
 
+def name_forms(name: str) -> frozenset[str]:
+    """Every form a name is read in: its words ("d'souza") and the capitalised pieces `_names`
+    finds ("souza"). The name check knows these for who was on the call, and a task's owner is
+    matched on them (`extract.normalise_owner`)."""
+    words = {_base(word) for word in _WORD.findall(name)}
+    return frozenset(words | {piece.lower() for piece in _CAPITALISED.findall(name)})
+
+
 def _vocabulary(texts: Iterable[str], people: Iterable[str] = ()) -> _Vocabulary:
     lower: set[str] = set()
     said: set[str] = set()
@@ -180,11 +188,7 @@ def _vocabulary(texts: Iterable[str], people: Iterable[str] = ()) -> _Vocabulary
             said.add(_base(word))
             if word[0].islower():
                 lower.add(_base(word))
-    names = list(people)
-    known = frozenset(
-        {_base(word) for name in names for word in _WORD.findall(name)}
-        | {piece.lower() for name in names for piece in _CAPITALISED.findall(name)}
-    )
+    known = frozenset(form for name in people for form in name_forms(name))
     return _Vocabulary(frozenset(lower), frozenset(said), known)
 
 
@@ -250,6 +254,11 @@ def _claim(
     return _Claim(text, tuple(cited), source), ""
 
 
+def content_words(text: str) -> int:
+    """How many content words the text has, as the word check counts them."""
+    return len(_content(_WORD.findall(text)))
+
+
 def shared_words(text: str, source: str) -> int:
     """How many of the text's content words the source says: the word check's measure."""
     said = {_key(w) for w in _WORD.findall(source)}
@@ -258,7 +267,7 @@ def shared_words(text: str, source: str) -> int:
 
 def _shares_words(claim: _Claim) -> bool:
     """Stage 2, the words: at least MIN_OVERLAP of the claim's content words are cited."""
-    words = len(_content(_WORD.findall(claim.text)))
+    words = content_words(claim.text)
     return words > 0 and shared_words(claim.text, claim.source) / words >= MIN_OVERLAP
 
 

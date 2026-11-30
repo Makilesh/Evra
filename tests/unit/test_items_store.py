@@ -262,3 +262,42 @@ def test_done_and_dismissed_are_left_out(conn: sqlite3.Connection) -> None:
     assert [p.text for p in items.open_promises()] == ["Fix it"]
     assert items.set_status(quote.id, "open")
     assert [p.text for p in items.open_promises()] == ["Send the quote", "Fix it"]
+
+
+def test_set_aside_promises_are_listed_apart(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A promise found not to be one leaves the lists for one of its own, the most recently set
+    aside first, so the window can put it back; opened again, it leaves that one. A task with no
+    owner, a done one and an older note's copy are not listed."""
+    mid, vid, (u1,) = _call(conn, "Weekly 1:1", 1_000_000, [5_000])
+    tasks = [
+        action("Send the quote", [u1]),
+        action("Fix it", [u1], "Them"),
+        action("Book a room", [u1], owner=None),
+        action("Write it up", [u1]),
+    ]
+    items = ItemStore(conn)
+    quote, fix, room, write = items.for_generation(_save(conn, mid, vid, tasks))
+    clock = iter(range(100, 10_000, 100))
+    monkeypatch.setattr("evra.store.items.now_ms", lambda: next(clock))
+    for item, status in [(quote, "dismissed"), (fix, "dismissed"), (room, "dismissed")]:
+        assert items.set_status(item.id, status)
+    assert items.set_status(write.id, "done")
+    aside = items.set_aside_promises()
+    assert [(p.id, p.text, p.owner) for p in aside] == [
+        (fix.id, "Fix it", "Them"),
+        (quote.id, "Send the quote", "You"),
+    ]
+    assert (aside[1].meeting_title, aside[1].utterance_id, aside[1].start_ms) == (
+        "Weekly 1:1",
+        u1,
+        5_000,
+    )
+    assert items.open_promises() == []
+    # a rewrite that repeats them keeps them set aside, listed once, from the current note
+    quote2, fix2, _, _ = items.for_generation(_save(conn, mid, vid, tasks))
+    assert [p.id for p in items.set_aside_promises()] == [fix2.id, quote2.id]
+    assert items.set_status(quote2.id, "open")
+    assert [p.id for p in items.set_aside_promises()] == [fix2.id]
+    assert [p.id for p in items.open_promises()] == [quote2.id]

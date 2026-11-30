@@ -2,6 +2,25 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-11-30 — Put back a promise set aside, and who owes a task (branch `put-back-and-owners`, from `develop`)
+
+- **Merged:** `follow-ups` into `develop` (`ca57d45`); all nine checks passed on the merge. `main` stays at `a86c9c8`.
+- **Planned:** `docs/superpowers/plans/2026-11-30-put-back-and-owners.md` (`1be2251`): the owner's 1.2 of the next menu. A promise set aside can be put back, a brief point that names the wrong person as owing a task is dropped, and an owner "Souza" finds Anita D'Souza. Run natively, then one review of the whole branch.
+- **Owners by the name's forms** (`1be2251`): a task the model gives to "Souza" is Anita D'Souza's. An owner is read by the forms the name check knows (`validate.name_forms`), and every form of it must be one of the name's.
+- **The brief's owner check** (`c761faf`): a point led by one side, whose words fit the other side's task in the notes it cites better than any of its own, is dropped (`owner_swapped`).
+- **Set aside, listed** (`eab798f`): `list_promises` gains `set_aside`, the most recently set aside first, from the same read.
+- **Put back** (`e8476c9`): the Promises page ends with a Set aside section, folded under Show, each row with Put back through the one tick queue.
+- **Measured** (DECISIONS "Who owes a task"): the brief kept the same six points in each run, with none dropped and a median of 7.47 s (v3: 7.51 s). Planted swaps on the real notes were dropped (3 of 3), as were five paraphrased swaps; four right ones were kept.
+- **Seen in the window** (synthetic data in `.data/task4-window`, Ollama off, from the keyboard): "Not a promise" moved the focus to Undo and the count from 21 to 20, and the row left after 5.1 s. "Show 1 set aside" opened the section, and Put back brought the row back to its list, the count to 21 and the focus to the page title.
+- **Reviewed:** a fresh reviewer on the most capable model read the whole branch. Its verdict was ready with fixes: one Important finding and four Minor ones, all fixed in one wave:
+  - **The owner check** dropped right points: one word more shared with the other side's task was enough, so a due date written inline, an added phrase, or a point led by the person that isn't a task could go. Now only a clear swap is dropped: two words more than its own side's best, and 60% of its content words. The planted and paraphrased swaps on the real notes are still dropped.
+  - **Put back** ignores a double-click's second click and a held Enter's repeats, which would land on the next row's Put back.
+  - **Owners** match a name whole or by a word first again, so a name in a script the forms can't read still finds the person.
+  - **The lead** is read after a list marker or in bold, and a name of more than four words counts.
+  - **Tests** for a They promised row put back, and for its note showing it again.
+- **Re-reviewed:** all five findings are fixed, and each new test fails with its fix taken out. The re-review found two new Minor ones, both in the docs, and both are fixed: the plan now states the lead's word limit as built, and DECISIONS records that a click on the next row's Put back within a double-click's interval is ignored.
+- **Checks:** all nine pass: 881 pytest and 258 Vitest tests.
+
 ## 2026-11-29 — Follow-ups: the window's loose ends and a brief one promise to a point (branch `follow-ups`, from `develop`)
 
 - **Planned:** `docs/superpowers/plans/2026-11-29-follow-ups.md` (`2839090`): the window and app fixes Plan C's final review left, its three missing tests, and A13 v3, measured before it replaced v1. Run natively, then one review of the whole branch.

@@ -138,8 +138,10 @@ export function peopleApi(overrides: Partial<EvraApi> = {}): EvraApi {
     }),
     list_people: vi.fn(async (): Promise<PersonSummary[]> => people.map((p) => ({ ...p, last_met: met[p.id] ?? null }))),
     list_promises: vi.fn(async () => {
-      const rows = [SEND, MARKETING, LOOP, DECK].filter(open).map(named);
-      return { you: rows.filter((p) => p.owner === "You"), them: rows.filter((p) => p.owner === "Them") };
+      const all = [SEND, MARKETING, LOOP, DECK];
+      const rows = all.filter(open).map(named);
+      const set_aside = all.filter((p) => saved.get(p.id) === "dismissed").map(named);
+      return { you: rows.filter((p) => p.owner === "You"), them: rows.filter((p) => p.owner === "Them"), set_aside };
     }),
     set_item_status: vi.fn(async (id: string, status: ItemStatus) => {
       saved.set(id, status);

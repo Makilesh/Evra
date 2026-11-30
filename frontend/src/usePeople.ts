@@ -30,7 +30,8 @@ export type RenameRefusal = NameRefusal | "failed";
  *  the page. */
 const UNDO_MS = 5_000;
 
-export type Direction = keyof PromiseLists;
+/** The two lists a promise is in, by who took it on. */
+export type Direction = "you" | "them";
 
 /** A promise as the window shows it: Python's, with the status the window last gave it. */
 export interface ShownPromise {
@@ -68,13 +69,17 @@ interface PromiseState {
 
 const DIRECTIONS: Direction[] = ["you", "them"];
 
-/** A promise Python lists, as the window would first hold it. */
+/** A promise Python lists, as the window would first hold it: open in its list, or set aside
+ *  (its owner says the list Put back returns it to). */
 function located(listed: PromiseLists | null, id: string): Held | undefined {
   for (const direction of DIRECTIONS) {
     const promise = listed?.[direction].find((p) => p.id === id);
     if (promise) return { promise, direction, status: "open", read: 0, undoEnds: 0 };
   }
-  return undefined;
+  const aside = listed?.set_aside.find((p) => p.id === id);
+  if (!aside) return undefined;
+  const direction: Direction = aside.owner === "You" ? "you" : "them";
+  return { promise: aside, direction, status: "dismissed", read: 0, undoEnds: 0 };
 }
 
 /** A list's order after a change: a promise still listed or held keeps its place, and one Python
@@ -269,6 +274,16 @@ export function usePeople(onLinked: (meetingId: string, person: Person | null) =
   );
 
   const promises = useMemo(() => promised.listed && shownPromises(promised), [promised]);
+  // Those set aside as Python lists them, less any a list still shows (set aside within its Undo
+  // time) and any the window has put back since: a row never shows in two places. One whose Put
+  // back failed is set aside again.
+  const promisesSetAside = useMemo(() => {
+    if (!promised.listed || !promises) return null;
+    const inLists = new Set([...promises.you, ...promises.them].map((row) => row.promise.id));
+    return promised.listed.set_aside.filter(
+      (p) => !inLists.has(p.id) && (promised.held[p.id]?.status ?? "dismissed") === "dismissed",
+    );
+  }, [promised, promises]);
   const openPromises = promises && [...promises.you, ...promises.them].filter((row) => row.status === "open").length;
   const personPage = usePersonPage(refreshPeople, refreshPromises);
 
@@ -280,6 +295,8 @@ export function usePeople(onLinked: (meetingId: string, person: Person | null) =
     promises,
     /** Nothing listed yet, and the last read failed. */
     promisesUnread: promised.listed === null && promised.failed,
+    /** Those set aside as not promises, for the Promises page to list apart; null until listed. */
+    promisesSetAside,
     /** How many the page shows open (the rail's count); null until listed. */
     openPromises,
     refreshPromises,

@@ -91,7 +91,8 @@ export interface NoteItem {
   due: string | null;
 }
 
-/** An open action item that "You" or "Them" took on, in a 1:1's current note (Plan C). */
+/** An action item that "You" or "Them" took on, in a 1:1's current note (Plan C): open, or set
+ *  aside as not a promise when `list_promises` gives it in `set_aside`. */
 export interface OpenPromise {
   id: string;
   /** The task itself: the list it is in says who took it on. */
@@ -112,6 +113,9 @@ export interface OpenPromise {
 export interface PromiseLists {
   you: OpenPromise[];
   them: OpenPromise[];
+  /** Those set aside as not promises, the most recently set aside first. Each one's owner says
+   *  the list it goes back to. */
+  set_aside: OpenPromise[];
 }
 
 export interface NoteBlock {

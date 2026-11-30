@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, type FocusEvent, type ReactNode, type RefObject } from "react";
 import type { ItemStatus, OpenPromise } from "@/bridge";
 import { DoneBox } from "@/components/PointRow";
-import { dayLabel, formatClock } from "@/format";
+import { dayLabel, dueOf, formatClock } from "@/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/strings";
 import type { Direction, ShownPromises } from "@/usePeople";
@@ -167,11 +167,7 @@ export function PromiseRow({ promise, status, onStatus, onOpenMeeting, now = Dat
   }, [status]);
   const done = status === "done";
   const aside = status === "dismissed";
-  // its due date once: a task that says it already needs no second (as the note shows it)
-  const due = promise.due && !promise.text.toLowerCase().includes(promise.due.toLowerCase()) ? promise.due : null;
-  const who = promise.person?.name ?? strings.them;
-  const where = [who, promise.meeting_title, dayLabel(promise.started_at, now())].join(" · ");
-  const line = promise.utterance_id;
+  const due = dueOf(promise);
   return (
     <li data-promise-id={promise.id} className="group/row sheet-row point-row">
       <div className="sheet-point flex items-start gap-2.5">
@@ -224,6 +220,28 @@ export function PromiseRow({ promise, status, onStatus, onOpenMeeting, now = Dat
           </p>
         </div>
       </div>
+      <PromisePlace promise={promise} onOpenMeeting={onOpenMeeting} now={now} />
+    </li>
+  );
+}
+
+/** Where a promise came from, after its point cell: the time tab of the line it cites on the rule
+ *  (it opens the transcript there), and who, which meeting and when on the far side (it opens the
+ *  meeting on its note). */
+export function PromisePlace({
+  promise,
+  onOpenMeeting,
+  now,
+}: {
+  promise: OpenPromise;
+  onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
+  now: () => number;
+}) {
+  const who = promise.person?.name ?? strings.them;
+  const where = [who, promise.meeting_title, dayLabel(promise.started_at, now())].join(" · ");
+  const line = promise.utterance_id;
+  return (
+    <>
       <span className="sheet-mid on-rule">
         {line !== null && promise.start_ms !== null && (
           <button
@@ -239,7 +257,7 @@ export function PromiseRow({ promise, status, onStatus, onOpenMeeting, now = Dat
       <div className="sheet-quotes">
         <MeetingLink label={where} onOpen={() => onOpenMeeting(promise.meeting_id)} />
       </div>
-    </li>
+    </>
   );
 }
 

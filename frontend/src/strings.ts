@@ -77,8 +77,16 @@ export const strings = {
   theyPromised: "They promised",
   done: "Done",
   notAPromise: "Not a promise",
+  /** A row set aside, within its Undo time; and the Promises page's section of them. */
   setAside: "Set aside",
   undo: "Undo",
+  /** The Set aside section's toggle, and its name for screen readers. */
+  showSetAside: (n: number) => `Show ${n}`,
+  showSetAsideLabel: (n: number) => `Show ${n} set aside`,
+  hideSetAside: "Hide",
+  hideSetAsideLabel: "Hide set aside",
+  putBack: "Put back",
+  putBackLabel: (text: string) => `Put back: ${text}`,
   noPromises: "No open promises. Action items from your 1:1s show up here until you tick them done.",
   promisesUnread: "Evra couldn't read your promises. Open the page again to try once more.",
   personPageUnread: "Evra couldn't read this page. Open it again to try once more.",

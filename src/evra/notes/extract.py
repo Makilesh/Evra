@@ -31,7 +31,7 @@ from evra.llm.schemas import (
 from evra.notes.context import MeetingContext
 from evra.notes.errors import NoteCutOff, NoteInvalid
 from evra.notes.structured import chat_structured
-from evra.notes.validate import Grounder
+from evra.notes.validate import Grounder, name_forms
 
 log = structlog.get_logger(__name__)
 
@@ -98,9 +98,11 @@ class RawItem:
 def normalise_owner(
     owner: str | None, *, names: Mapping[str, str] = MappingProxyType({})
 ) -> str | None:
-    """ "You", "Them" or None: a name the model made up becomes None (BUILD.md §7.5.5). A label
-    in `names` is matched by the whole name it stands for or by any one of its words ("Priya"
-    for "Priya Shah"), the words the grounder knows; "You" and "Them" are matched first."""
+    """ "You", "Them" or None: a name the model made up becomes None (BUILD.md §7.5.5). "You" and
+    "Them" are matched first. Otherwise an owner stands for a label in `names` when it is the
+    whole name the label stands for or any one of its words, case-folded (a name in any script),
+    or when every form of it is a form of that name (`name_forms`, the forms the grounder knows):
+    "Priya" or "Priya Shah" for "Priya Shah", "Souza" for "Anita D'Souza", not "Priya Patel"."""
     if owner is None:
         return None
     word = " ".join(owner.split()).casefold()
@@ -108,9 +110,12 @@ def normalise_owner(
         return "You"
     if word in _THEM:
         return "Them"
+    forms = name_forms(owner)
     for label, display in names.items():
         whole = " ".join(display.split()).casefold()
-        if whole and (word == whole or word in whole.split()):
+        if not whole:
+            continue
+        if word == whole or word in whole.split() or (forms and forms <= name_forms(display)):
             return label
     return None
 
