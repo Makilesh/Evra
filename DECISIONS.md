@@ -912,3 +912,60 @@ One entry per decision. Format: context · evidence · decision · consequences.
 - **Context:** spec §4.11. A Look deeper run holds the laptop's only model slot for one to two minutes.
 - **Decision:** the owner chose (a) on 1 December. The plan or a button offers a run, with how many meetings it would read and about how long it would take. It never starts by itself.
 - **Consequences:** S19 (step 2) builds the offer; its estimate uses the per-meeting seconds from "The Assistant spike".
+
+## The Assistant spike (2026-12-01)
+- **Context:** step 0 of the Assistant (spec §8) answers eight questions on this laptop before any UI is built. Step 1's plan picks its branches from the answers ("General answers stream; grounded answers are checked whole", "One model for the assistant too"). The spike is throwaway code in `spikes/assistant/` (git-ignored); its raw output is `private/scratch/assistant/spike-stream.txt` and `spike-window.txt`.
+- **Setup:**
+  - Ollama 0.34.4, through its tray app, which was already running. It runs gemma4:12b through llama.cpp's `llama-server` (its log: "using llama-server for model").
+  - gemma4:12b at `num_ctx` 32768, keep-alive 5m, 100% on the GPU (8.1 GB). Loading it cold took 10.1 s.
+  - `http.client`, with the socket kept after `connect()` and shut from a second thread.
+  - Medians of three runs, warm unless said otherwise.
+- **Answers:**
+  - **Q1, streaming:**
+    - With `think: false` the first content token came at 0.33 s (median, a 707-token prompt). No content delta held a thought marker (`<|channel>`, `<channel|>`, `<think>`, a leading "thought"): the text is clean.
+    - With `think: true` the deltas came as `message.thinking` first: 1.8–2.1k characters in the first 400 chunks, the first at 0.42 s. Content came only after. A one-sentence answer's first content token came at 5.47 s (Q2).
+  - **Q2, switching thinking:**
+    - Turning thinking on re-read the whole prompt (0 of 888 tokens cached). Turning it off again reused the earlier think-off cache (843 of 931), so Ollama keeps more than one cache.
+    - A conversation that only grows reuses almost all of it (926 of 969).
+    - A request that changes the last message re-reads about 512 tokens before the change (194 of 707 cached; 198 of 711). This fits Gemma's sliding window: llama.cpp can't resume a sliding-window cache earlier than that.
+  - **Q3, Stop:** shutting the socket returned the reading thread within 1 ms every time, and Ollama ended the request at once. Its log shows the stopped streams ending at their stop. The stops during a prompt read logged 500 at 0.5 s, and the stopped non-streamed calls logged 500 at 2.0 s.
+    - (a) Mid-stream, after 30 chunks of a 2,000-token answer: the next "Say OK." started in 0.163 s, against 0.142 s after a finished answer.
+    - (b) 0.5 s into reading an 8,157-token prompt (4.1 s unstopped): the next started in 0.89 s (1.48 s at worst), since llama.cpp finishes the batch it is reading.
+    - (c) A non-streamed JSON call stopped after 2 s (14.0 s unstopped): the next started in 0.140 s.
+  - **Q4, sampling:** a streamed call at temperature 1.0, top_p 0.95 and top_k 64, between two JSON calls at temperature 0 on the same prompt, reloaded nothing (load 0.002–0.012 s). 706 of 711 tokens were cached for each repeat.
+  - **Q5, truncate:**
+    - With `"truncate": false`, a 33,415-token prompt got HTTP 400 `exceed_context_size_error`: "request (33415 tokens) exceeds the available context size (32768 tokens), try increasing it", with `n_prompt_tokens`.
+    - Without it, Ollama silently dropped the oldest turn: it read 31,681 tokens, and the model saw from turn 2.
+    - A single message that was too long was silently cut to 16,387 tokens (its log: "truncating input prompt").
+    - Evra's 2.7 characters a token over-counted this transcript text by 22% (109,766 characters, 33,415 tokens).
+  - **Q6, one Look deeper call:** a meeting's note and about 3,000 tokens of its lines (3,357–3,483 tokens, none cached), with 124–191 tokens of JSON out, took 5.99 s (5.31, 6.56, 5.99). Reading runs at about 1,750–2,050 tokens a second and writing at about 47.
+  - **Q7, `run_js`:** 599 events in 60 s, one every 100 ms, each a 276-character script from `build_emit_script`. `run_js` took 1.00 ms median, 1.37 ms at p95 and 11.4 ms at most. The page got all 599; the largest lag was 9.8 ms (median 0.32 ms).
+  - **Q8, Ctrl+J:** with the window in front, the page got Ctrl+J and WebView2 showed nothing of its own. This held as shipped (`debug` off, where pywebview turns WebView2's browser keys off) and in dev mode (`debug` on, browser keys on, where the page's `preventDefault()` wins). Ctrl+Shift+A never reached the page: another app on this PC holds it as a global shortcut and took the foreground. So Ctrl+Shift+Space was not sent.
+- **The speed targets, fixed from these numbers:**
+
+  | Answer | Spec | Kept | Why |
+  | --- | --- | --- | --- |
+  | A list answer | ≤ 2 s | ≤ 3 s typed; ≤ 0.5 s from a starter or a slash command | A typed question needs the plan call: about 1,500 tokens read (about 0.8 s) and 60–100 tokens of JSON written (1.3–2.1 s). A starter or a command skips it. "The plan call (A14) measured" holds the plan call to ≤ 3 s |
+  | The first General token, warm | ≤ 1.5 s | ≤ 1.5 s | 0.33 s on a short chat. A long chat also re-reads its last message and about 512 tokens before it (Q2), about 0.6 s more |
+  | A topic answer over 3 notes | ≤ 10 s | ≤ 10 s, median | The brief, the same shape of call, took 7.47 s median over the two synthetic 1:1s ("Who owes a task…"); with the plan call that is about 9.5 s. There is no headroom, so the answer prompt stays as short as A13's |
+  | Look deeper over 5 meetings | ≤ 60 s | ≤ 60 s | 5 × 6 s, plus the plan call, plus one combining call of about 15 s, comes to about 47 s |
+
+- **What step 1 does with each answer:**
+
+  | Q | The answer | Step 1 does |
+  | --- | --- | --- |
+  | Q1 | `think: false` leaves no marker in the content | The provider strips nothing |
+  | Q2 | Thinking on re-reads the prompt; off again reuses the cache | Recorded for S21 (step 2): turning it on costs one full re-read of the chat. Every step 1 call sends `think: false` |
+  | Q3 | Stop frees Ollama | Stop's acceptance stays "within a second". General replies get no `num_predict` cap for Stop's sake, and the next question doesn't wait |
+  | Q3 | Stop also cuts a prompt read (within about a second) and a non-streamed call (at once) | Stop is offered at every stage, the plan and a checked answer's call included, not only once text streams |
+  | Q4 | No reload | General uses Gemma's sampling: temperature 1.0, top_p 0.95, top_k 64 |
+  | Q5 | An overflow gives an error | Every assistant call sends `truncate: false`. Its 400 `exceed_context_size_error` is `too_long`; the count in code still guards first |
+  | Q6 | 6 s a meeting | S19's estimate (step 2) |
+  | Q7 | p95 1.37 ms, no lag over 200 ms | Deltas are batched every 100 ms |
+  | Q8 | The page gets Ctrl+J and WebView2 shows nothing | The Assistant opens with Ctrl+J |
+
+- **Consequences:**
+  - Ollama's silent cut is real, in both forms. `truncate: false` makes it an error for the assistant. Note writing and asking keep their own path and the count in code, whose budget (28,400) stays under 32,768; whether they too should send `truncate: false` is in BACKLOG.
+  - A question that changes the end of a long prompt re-reads about 512 tokens before the change (Q2). The composer's stable prefix (S20) still saves the system block and the earlier turns.
+  - Ctrl+Shift+A is taken on this PC, so it is not a fallback chord.
+  - Evra's 2.7 characters a token over-counts English transcript text by about a fifth, so budgets counted in code stay on the safe side.

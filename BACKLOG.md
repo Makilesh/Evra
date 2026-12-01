@@ -211,6 +211,7 @@ The spec is `docs/superpowers/specs/2026-12-01-assistant-page-design.md`; the de
 - **S17, a model tool loop,** behind S19 and a 50-case local tool test that includes questions needing no tool and a transcript line that tries to order one.
 - **Reminders while Evra is closed,** after the morning card (S14) and the tray (M6).
 - **Spoken replies** (Q9), with Phase 3's Solo mode.
+- **`truncate: false` for notes and asking too:** Ollama silently drops the oldest turns, or cuts one long message to half the context, when a prompt is too long (DECISIONS "The Assistant spike", Q5). The note job and asking count first and stay under their budget, but an undercount would be cut without a word. Send `truncate: false` there too, and read its 400 as `too_long`.
 - **Not planned (spec §10):** anything on the network (web search, page fetch, cloud models, mail, calendar sync; C11a), memory the model writes (C12a), personas, a prompt library, artifacts or code execution, and a second model.
 
 ## From the competitor review (2026-11-10)

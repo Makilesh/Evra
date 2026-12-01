@@ -10,6 +10,7 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
 - **Designed:** `docs/superpowers/specs/2026-12-01-assistant-page-design.md` (`b74a35e`). The owner answered "sure" to "APPROVE C13a, or CONTINUE", read as APPROVE with C13a: a research run starts only when the owner starts it.
 - **Planned** (`cb452c7`, with the spec's approval): `docs/superpowers/plans/2026-12-01-assistant-step-0-groundwork.md` (6 tasks) and `2026-12-01-assistant-step-1-page.md` (14 tasks). The owner chose E1 ("do it"): step 0 run here, step 1 with a fresh agent and a review per task.
 - **Step 0, the decisions:** eleven DECISIONS entries, from "The Assistant replaces People (C8a)" to "A research run starts only when the owner starts it (C13a)", with pointers from "People without voiceprints" and "Prep brief (A13)". BACKLOG has "The Assistant, later".
+- **Step 0, the spike** (DECISIONS "The Assistant spike"): gemma4:12b on the owner's running Ollama, its model unloaded after. Stop frees Ollama (the next request in 0.16 s mid-stream, 0.89 s mid-read, 0.14 s for a non-streamed call); `truncate: false` turns the silent cut into a 400; per-request sampling reloads nothing; `think: false` leaves no marker; one Look deeper call takes 6 s; `run_js` takes 1.4 ms at p95 at ten events a second; Ctrl+J reaches the page. The list answer's target became ≤ 3 s typed (≤ 0.5 s from a starter); the others stay.
 
 ## 2026-11-30 — Small window fixes (branch `small-window-fixes`, from `develop`)
 
