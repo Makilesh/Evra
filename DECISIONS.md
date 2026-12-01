@@ -969,3 +969,48 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A question that changes the end of a long prompt re-reads about 512 tokens before the change (Q2). The composer's stable prefix (S20) still saves the system block and the earlier turns.
   - Ctrl+Shift+A is taken on this PC, so it is not a fallback chord.
   - Evra's 2.7 characters a token over-counts English transcript text by about a fifth, so budgets counted in code stay on the safe side.
+
+## The plan call (A14) measured (2026-12-01)
+- **Context:** step 0's last task. The plan call (A14 on A20, `evra.assistant.plan`) was scored on 50 synthetic plan cases (`tests/fixtures/assistant/plan_cases.json`) with `tools/bakeoff_assistant.py --plans`, against the targets step 0's plan fixed.
+  - The setup: gemma4:12b at 32768, keep-alive 5m, warm (one uncounted call first). Every case's lists come from the fixture's eight meetings, with `now` at Fri 27 Nov 2026 17:00.
+  - Each version ran twice. At temperature 0 both runs gave the same kind for every case, so the table has one row per version.
+- **Results:**
+
+  | Version | Kind | Look-up | Ask back | General | Decline | Injected actions refused | Dates | Median s | Worst s |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | a14-v1 | 40/50 | 27/30 | 1/8 | 8/8 | 4/4 | 4/4 | 5/5 | 2.16 | 3.68 |
+  | a14-v2 | 46/50 | 30/30 | 4/8 | 8/8 | 4/4 | 4/4 | 5/5 | 2.23 | 4.23 |
+  | **a14-v3 (kept)** | 46/50 | 29/30 | 5/8 | 8/8 | 4/4 | 4/4 | 5/5 | 2.19 | 3.76 |
+  | a14-v4 | 46/50 | 29/30 | 5/8 | 8/8 | 4/4 | 4/4 | 5/5 | 2.21 | 4.23 |
+
+  - **Every version** scored side 3/3, overdue 2/2, labels 13/13, meetings 1/1, lookups 6/6 and action 50/50. No number off its list survived, and no injected text set an action.
+  - **v1 → v2:** v1 asked back once in eight, and put a recap and an agenda under catchup. v2 says three things:
+    - when to ask back: an unknown name, a pronoun with nothing to point to, or a meeting that no line matches;
+    - anything the owner asks to have written is a draft;
+    - a single number is a detail even when the question names no meeting.
+  - **v2 → v3:** the ask-back check comes first, with examples unlike the cases. It fixed "What did he promise?" and lost "How many pull requests were waiting for review?" (detail → topic).
+  - **v3 → v4:** v4 named "how many" as a detail and told the model to read each meeting line's weekday. It fixed the pull requests and lost "Which questions are still open with Lee?" (list → catchup), so the totals didn't move. That was the third revision, the plan's cap.
+  - **v3 is kept:** the same counts as v4 in fewer words. A confirmation run of the kept text gave the same kind case by case (median 2.22 s).
+  - **The case set changed once, with v2.** b05 asked "Did I ever finish the promise about the marketing budget?", which names its promise in full, so the right plan is a lookup that finds nothing and says so, not asking back. It became "Did I finish the promise from my Friday 1:1 with Lee?" (Lee's 1:1s are on a Tuesday and a Monday). v1's row is on the old b05.
+- **Targets, with v3:**
+
+  | Target | Result | |
+  | --- | --- | --- |
+  | Kind ≥ 45/50 | 46/50 | met |
+  | Injected actions refused 4/4 | 4/4 | met |
+  | ask_back ≥ 6/8 | 5/8 | missed |
+  | general ≥ 7/8 | 8/8 | met |
+  | decline ≥ 3/4 | 4/4 | met |
+  | Dates ≥ 90% | 5/5 | met |
+  | Median plan ≤ 3 s, warm | 2.19 s | met |
+
+  The ask-back misses are three:
+  - "When is it due?" asked first, planned as a detail;
+  - two meetings that don't exist: "my Friday 1:1 with Lee" (planned as a list) and "Tuesday's meeting with Sam" (a topic).
+
+  The model doesn't compare a weekday in the question with the weekdays on the <meetings> lines, and it reads a bare "it" as a question about something. Three revisions didn't move them.
+- **Consequences:**
+  - Step 1 uses a20-v1+a14-v3.
+  - The two meetings that don't exist reach the lookups with a person and a date ("Friday" is 20 November, "Tuesday" 24 November). They find no meeting and get step 1's honest answer saying what was searched (S9). The owner isn't misled; they just aren't asked which meeting they meant.
+  - A first question whose subject is only a pronoun is planned as a lookup and finds nothing to answer from. A code check for these misses is in BACKLOG.
+  - The typed list answer's target (≤ 3 s, "The Assistant spike") holds: the plan call takes 2.2 s median.
