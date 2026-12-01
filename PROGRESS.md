@@ -2,6 +2,15 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-01 — The Assistant page: design approved; step 0 (branch `assistant-page`, from `develop`)
+
+- **Merged:** `small-window-fixes` into `develop` (`69287c7`). `main` stays at `a86c9c8`.
+- **Asked for:** remove People, since Evra can't know who the owner talks with, and put a local assistant in its place: one that talks about every meeting, note and promise, answers ordinary questions with the model on the laptop, and does what a good local assistant does, all on the machine. Two research rounds sit behind it, kept in `private/research/`: open-source meeting and note apps, then the general local-LLM apps people run on their own machines.
+- **Chosen:** C8a–C12a ("yeah good continue"): the typed "with" name stays as a label, a visible My meetings · General switch, conversations kept, nothing leaves the PC, and memory only what the owner writes.
+- **Designed:** `docs/superpowers/specs/2026-12-01-assistant-page-design.md` (`b74a35e`). The owner answered "sure" to "APPROVE C13a, or CONTINUE", read as APPROVE with C13a: a research run starts only when the owner starts it.
+- **Planned** (`cb452c7`, with the spec's approval): `docs/superpowers/plans/2026-12-01-assistant-step-0-groundwork.md` (6 tasks) and `2026-12-01-assistant-step-1-page.md` (14 tasks). The owner chose E1 ("do it"): step 0 run here, step 1 with a fresh agent and a review per task.
+- **Step 0, the decisions:** eleven DECISIONS entries, from "The Assistant replaces People (C8a)" to "A research run starts only when the owner starts it (C13a)", with pointers from "People without voiceprints" and "Prep brief (A13)". BACKLOG has "The Assistant, later".
+
 ## 2026-11-30 — Small window fixes (branch `small-window-fixes`, from `develop`)
 
 - **Merged:** `put-back-and-owners` into `develop` (`4008cb3`). All nine checks passed on the merge: a first run failed mypy and pytest once, and both passed alone and on the rerun. `main` stays at `a86c9c8`.

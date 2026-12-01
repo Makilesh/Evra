@@ -619,6 +619,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A note written before the link says "Them". One written after it may name the person in its own words, and forgetting them does not rewrite that text: in the real window two tasks still read "…send to Morgan" after the person was forgotten. Forget removes the link and the briefs, not words already written.
   - Relinking a meeting away from a typo leaves the typo as a person with no meetings, until the owner forgets them.
   - Names are content: logs carry ids and counts only.
+  - Changed 2026-12-01: see "The Assistant replaces People (C8a)".
 
 ## The person on the call is a known name (2026-11-27)
 - **Context:** once the participants line names the person ("People without voiceprints"), the model writes "Priya will send the deck [u:9]" where the transcript says "Them". The name check (BUILD.md §7.5) drops a point whose names are not in what it cites (`name_not_cited`), so it would drop every point that names the person. In the same way, a task whose owner the model gave as "Priya" was mapped to no one, and the Promises page lists only tasks owned by You or Them.
@@ -685,6 +686,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A brief's points cite meetings by id in a JSON list, with no foreign key, so deleting a meeting (not built yet) must also delete or rewrite the briefs that cite it (BACKLOG). Until then the page drops a missing meeting's link, and the point's text stays.
   - A paraphrase whose words fall short of its notes is dropped, since there is no meaning check.
   - What the brief chooses to say is the model's: in the window it grouped the owner's tasks and left the other person's out. A change to A13 should be judged on more calls first.
+  - Changed 2026-12-01: see "The Assistant replaces People (C8a)".
 
 ## Asking and the brief wait for a note job (2026-11-28)
 - **Context:** BUILD.md §8.3 allows one note or answer job at a time, and its GPU rule never lets diarization and the LLM hold VRAM at once. Asking a meeting was refused during a recording ("Asking a meeting (A12)": none during a recording), and so was the brief, but neither checked for a note job. So a question or a brief could load the model while the note job ran its own chats or, once M4 runs it, diarization.
@@ -817,3 +819,96 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A point that tells the owner's task from the other person's side ("Morgan: asked you to send the IT request") is dropped.
   - A lead that is no form of the name (a nickname, "You and Morgan") is not checked.
   - As with words before, a third person named by one of the name's forms ("Souza") would own a task as "Them".
+
+## The Assistant replaces People (C8a) (2026-12-01)
+- **Context:** People claims more than Evra knows. Until M4 a person is only the name the owner typed into a 1:1's "with" control ("People without voiceprints"). The owner asked to remove People and to put a local assistant over every meeting in its place (spec `docs/superpowers/specs/2026-12-01-assistant-page-design.md`, §1 and §4.1).
+- **Decision:**
+  - The People page and the person page go. The Assistant takes People's place in the rail.
+  - What stays:
+    - the `person` table, as the labels the owner types;
+    - the "with" control on a meeting's date line, with its suggestions;
+    - "Rename everywhere" and "Remove from all meetings" in that control's menu. Remove replaces Forget this person, and those meetings say "Them" again.
+  - Catch me up moves into the chat as `/catchup` and a starter, still A13 v3 with every check.
+  - **The `brief` table stays, unused.** Nothing reads or writes it once the person page goes. Dropping it in a forward-only migration would delete the owner's briefs with no way back, so a later cleanup drops it (BACKLOG).
+  - **Names are not merged.** Two spellings of one person are fixed per meeting through the "with" control, whose suggestions list every name; Rename everywhere still refuses a name that is taken. Merging goes to BACKLOG.
+  - The Promises page doesn't change: it still shows who each promise was with.
+- **Consequences (step 1):**
+  - BUILD.md §2 D14: Forget this person becomes Remove from all meetings, and no brief is written any more.
+  - BUILD.md §8.4: People and the person page leave the screens; the Assistant and the date line's menu join them. §6.5 and §7.11 say where the labels and Catch me up went.
+  - "People without voiceprints" and "Prep brief (A13)" point here.
+
+## Two modes the owner switches (C9a) (2026-12-01)
+- **Context:** the assistant answers from the meetings, and answers ordinary questions with the same local model. A routing choice made by the model can be wrong in a way the owner can't see (spec §4.2; S5, S16).
+- **Decision:**
+  - A switch beside the box, "My meetings · General". My meetings by default, kept per conversation, changed with one click.
+  - Every answer carries its mode.
+  - When nothing in the meetings answers, a button asks the same question in General. When a General question sounds like it is about the meetings (a known label, "promised", "decided", "meeting" or "last week"), a button offers My meetings.
+  - Automatic routing (S16) waits for a measured routing test (BACKLOG).
+- **Consequences:** step 1 builds the switch and both offers; BUILD.md §8.4 describes them.
+
+## Conversations are kept (C10a) (2026-12-01)
+- **Context:** spec §4.3 and §6. The general local-LLM apps keep chats, and losing one is a common complaint.
+- **Decision:**
+  - Conversations live in Evra's database: rename, delete with Undo, search, export as Markdown.
+  - "Don't save this chat" keeps a conversation in memory only.
+  - **Deleting a meeting removes every answer that cites it** from its conversation, with the line "An answer that used a deleted meeting was removed". The question stays. Stored chats get this from a trigger on `meeting` (migration 0005); chats kept in memory get it when meeting deletion is built (BACKLOG).
+  - A stored answer holds its points' text and citation ids, as a question's answer does. Quoted lines come from the transcript at view time.
+- **Consequences:** BUILD.md §8.2 gains `conversation`, `message`, `message_meeting` and `instruction` in step 1 (migration 0005). Search and export come in step 2.
+
+## Nothing leaves the PC from the Assistant (C11a) (2026-12-01)
+- **Context:** spec §4.4. The general local-LLM apps offer web search and cloud models; Evra is local first.
+- **Decision:** no web search, page fetch, cloud model or online embedding, and no network call of any kind from this page. Ollama is reached only at the loopback URL in the settings. Phase 3's "web" (BUILD.md §3) stays later and would need a new decision.
+- **Consequences:** S18, web search, is out. Each plan's Global Constraints carry the rule; BUILD.md §9.3 and §11 are unchanged.
+
+## The assistant remembers only what the owner writes (C12a) (2026-12-01)
+- **Context:** spec §4.5. A memory the model writes can hold a wrong fact the owner never sees, and it would sit in every prompt.
+- **Decision:**
+  - "Remember: …" (or `/remember`) adds an entry, shown in a list the owner can edit and delete.
+  - Entries go into both modes' system block, up to about 500 tokens.
+  - The model never writes memory.
+  - Who owes what always comes from the rows, never from memory.
+- **Consequences:** migration 0005 (step 1) adds the `instruction` table; the entries' list and `/remember` come with S11 in step 2. Until then the system block says "(none)".
+
+## One model for the assistant too (2026-12-01)
+- **Context:** spec §4.6. 12 GB holds gemma4:12b at its 32k context beside the embedder (BUILD.md §8.3), and Ollama reloads a model whenever a runner option such as `num_ctx` changes (`sched.go`).
+- **Decision:**
+  - The note model does everything: notes, asking, briefs and the assistant (C2).
+  - Every assistant call uses `llm.num_ctx` (32768) and the same runner options, with asking's 5-minute keep-alive, so Ollama never reloads the model.
+  - Moving between a note, a meeting's Ask tab and the Assistant re-reads the new prompt's prefix, a few seconds at most, and never reloads.
+  - No second model: none fits beside gemma4:12b and the embedder.
+- **Consequences:** BUILD.md §8.3 names the assistant beside asking and the brief in step 1. "The Assistant spike" measures whether a call's sampling options reload the model.
+
+## Questions across meetings join Phase 1 (2026-12-01)
+- **Context:** spec §4.7. BUILD.md §3 put questions across meetings and hybrid search in Phase 2.
+- **Decision:** Q5, asking across meetings, moves into Phase 1 with the Assistant, and so does the transcript search it needs (S3, step 2). Document import stays in Phase 2.
+- **Consequences:** BUILD.md §3's Phase 1 and Phase 2 rows change in step 1.
+
+## General answers stream; grounded answers are checked whole (2026-12-01)
+- **Context:** spec §4.8 and §5.2. A My meetings answer can't be shown before the checker has read it; a General answer has nothing to check.
+- **Decision:**
+  - General answers arrive as the model writes them, with Stop.
+  - My meetings answers appear once checked, with a stage line meanwhile.
+  - Drafts and Look deeper's combined answer also stream, since they are long. Each shows its checks once they finish.
+- **Consequences:** step 1 adds a second way to call Ollama that streams and can be stopped from another thread, used by the assistant only; note writing keeps its own. BUILD.md gains §7.12 in step 1. "The Assistant spike" measures Stop.
+
+## One slot; long work gives way (2026-12-01)
+- **Context:** spec §4.9. BUILD.md §8.3 allows one question or brief at a time, through the `JobSlot`, and none during a recording or a note job.
+- **Decision:**
+  - The assistant shares the `JobSlot` with asking and the brief, and starts nothing while a recording runs or a note is written.
+  - A recording that starts stops any reply at once, saying why.
+  - Look deeper checks between its steps whether a note job is waiting for the slot (`JobSlot.wanted()`, the count of `wait_free`'s waiters). If one is, it stops there and keeps what it found. A stopped run ends `partial` and doesn't resume: "Look deeper again" runs it afresh.
+- **Consequences:** BUILD.md §8.3 in step 1 (the assistant in the slot) and step 2 (`wanted()` with Look deeper).
+
+## No model tool loop in Phase 1 (2026-12-01)
+- **Context:** spec §3 and §4.10. On BFCL, 8–14B models complete only 6–42% of multi-turn tool tasks, and every open-source research tool stops on a counter, not on the model's say-so.
+- **Decision:**
+  - The assistant plans with one call, code runs the lookups it picked, and one call writes the answer.
+  - Actions are typed, proposed and confirmed; only the owner's own memory entries are written without a card.
+  - S19, run by code, is the "deep" mode; S17 no longer is.
+  - S17, a model tool loop, waits behind S19 and a 50-case local test that includes questions needing no tool and a transcript line that tries to order one (BACKLOG).
+- **Consequences:** nothing in BUILD.md changes; step 3 builds the action cards.
+
+## A research run starts only when the owner starts it (C13a) (2026-12-01)
+- **Context:** spec §4.11. A Look deeper run holds the laptop's only model slot for one to two minutes.
+- **Decision:** the owner chose (a) on 1 December. The plan or a button offers a run, with how many meetings it would read and about how long it would take. It never starts by itself.
+- **Consequences:** S19 (step 2) builds the offer; its estimate uses the per-meeting seconds from "The Assistant spike".

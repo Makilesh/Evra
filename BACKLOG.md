@@ -192,7 +192,7 @@ Each one arrives with its feature, never before it (DECISIONS: Settings, first s
 
 - **A brief before the 1:1, from the calendar:** a brief is written when the owner presses Write a brief. With calendar access (a new permission and integration, local first), Evra could write it shortly before a 1:1 the calendar shows with someone named, so it is ready when the call starts.
 - **A "before" agenda per person:** lines typed before a call are that meeting's `before` notes. A pad that belongs to the person, carried from one 1:1 with them to the next (what to raise next time) and read by their brief, can now hang off their page, since people exist.
-- **A reminder when a due date passes:** a promise's due date is free text, as it was said ("by Friday", "next week"). A reminder needs it read as a date from the meeting's day, then a quiet notice (the rail's count, or the tray) once it has passed.
+- **A reminder when a due date passes:** a promise's due date is free text, as it was said ("by Friday", "next week"). A reminder needs it read as a date from the meeting's day, then a quiet notice (the rail's count, or the tray) once it has passed. Due dates read as dates come with the Assistant's step 1 (`due_on`), and reminders with S23 (step 3).
 - **Deleting a meeting must reach its briefs:** deleting a meeting (BUILD.md §8.2, not built yet) must also delete or rewrite the briefs that cite it. `brief` has no foreign key to `meeting`, because a brief's meetings are a JSON list. Until then the page drops a missing meeting's link, but the point's text stays.
 - **A13 v3 on more 1:1s:** v3 was measured on one synthetic person, with two 1:1s and with one (DECISIONS "Prep brief A13 v3"), and at temperature 0 its runs repeat. Check over a few weeks of real 1:1s which promises it raises (it picks the ones due soonest), and whether a promise carried over from the meeting before is raised often enough.
 - **The "1:1 with " lead is cut from `withPerson("")`** (`MeetingView.tsx`): correct in English, but a language may put the name first. It needs a string of its own when the i18n layer (BUILD.md §8.4) comes.
@@ -200,6 +200,18 @@ Each one arrives with its feature, never before it (DECISIONS: Settings, first s
 - **`index.css` is 643 lines,** past the ~500 guide (it was 606 before the tab strip's rules). Move the meeting view's rules (the head, tabs, sheet and transcript rows) into a file of their own, keeping their order in the components layer.
 - **The tab strip's two thresholds** (35rem and 33rem, `index.css`) rest on the English strings' and the bundled fonts' measured widths, with at least 11px to spare for a four-digit line count. Measure the strip again when the strings are translated (BUILD.md §8.4) or a font changes.
 - **`tabular-nums` does nothing on the body font as shipped:** Libre Franklin's latin subset seems to lack the `tnum` glyphs, so digits keep their own widths (the line count, the date line, the rail's count, the meeting list's times). A build with `tnum` goes through the licence gate.
+
+## The Assistant, later (2026-12-01)
+
+The spec is `docs/superpowers/specs/2026-12-01-assistant-page-design.md`; the decisions are DECISIONS 2026-12-01, "The Assistant replaces People (C8a)" and those after it.
+- **Drop the unused `brief` table** once a release has shipped without the person page. Nothing reads or writes it after step 1, and a forward-only migration can't bring the owner's briefs back.
+- **Merge two spellings of one person.** Until then the "with" control fixes a meeting at a time, and Rename everywhere refuses a name that is taken.
+- **Deleting a meeting must reach unsaved chats:** when meeting deletion is built, it must also remove the answers that cite the meeting from chats kept in memory ("Don't save this chat"). Stored chats are handled by migration 0005's trigger in step 1.
+- **S16, automatic routing** between My meetings and General, once a routing test reaches about 95%.
+- **S17, a model tool loop,** behind S19 and a 50-case local tool test that includes questions needing no tool and a transcript line that tries to order one.
+- **Reminders while Evra is closed,** after the morning card (S14) and the tray (M6).
+- **Spoken replies** (Q9), with Phase 3's Solo mode.
+- **Not planned (spec §10):** anything on the network (web search, page fetch, cloud models, mail, calendar sync; C11a), memory the model writes (C12a), personas, a prompt library, artifacts or code execution, and a second model.
 
 ## From the competitor review (2026-11-10)
 The full list (100 features, with links) is in `private/research/reports/`.
