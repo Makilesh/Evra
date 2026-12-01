@@ -139,3 +139,39 @@ class OpenQuestions(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     items: list[OpenQuestion]
+
+
+PlanKind = Literal[
+    "list", "topic", "detail", "catchup", "draft", "research", "general", "ask_back", "decline"
+]
+PlanLookup = Literal["promises", "decisions", "open_questions", "meetings", "notes", "lines"]
+PlanAction = Literal[
+    "none",
+    "tick_done",
+    "reopen",
+    "set_aside",
+    "add_promise",
+    "remind",
+    "change_due",
+    "calendar_file",
+    "keep_in_note",
+]
+
+
+class AssistantPlan(BaseModel):
+    """A14. Code checks every number against its list (`evra.assistant.plan`)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    kind: PlanKind
+    standalone: str = Field(default="", max_length=500)
+    dates: str = Field(default="", max_length=80)  # the owner's own date words, "" for none
+    labels: list[int] = Field(default_factory=list, max_length=5)  # L-numbers
+    meetings: list[int] = Field(default_factory=list, max_length=10)  # M-numbers
+    lookups: list[PlanLookup] = Field(default_factory=list, max_length=3)
+    side: Literal["you", "them", "both"] = "both"
+    overdue: bool = False
+    ask: Literal["none", "who", "when", "which_meeting"] = "none"
+    decline: Literal["none", "mood", "performance"] = "none"
+    action: PlanAction = "none"
+    rows: list[int] = Field(default_factory=list, max_length=10)  # R-numbers the action is about
