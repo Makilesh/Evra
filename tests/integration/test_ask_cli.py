@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from evra.config import LlmSettings, Settings, save_settings
+from evra.constants import APP_NAME
 from evra.llm.provider import ChatMessage, LlmModelMissing
 from evra.notes.ask_cli import EXCERPT_NOTHING, EXCERPT_PARTS, ask_command
 from evra.paths import AppPaths
@@ -208,11 +209,14 @@ STRINGS_TS = Path(__file__).resolve().parents[2] / "frontend" / "src" / "strings
 
 
 def _window_string(name: str) -> str:
-    """A plain double-quoted string from the window's strings.ts."""
+    """A string from the window's strings.ts: double-quoted, or a template literal whose only
+    substitution is the product's name (`${APP}`, which the build reads from constants.py)."""
     source = STRINGS_TS.read_text(encoding="utf-8")
-    match = re.search(rf'\b{name}:\s*"((?:[^"\\]|\\.)*)"', source)
+    match = re.search(rf'\b{name}:\s*(?:"((?:[^"\\]|\\.)*)"|`((?:[^`$\\]|\$\{{APP\}})*)`)', source)
     assert match is not None, name
-    return str(json.loads(f'"{match.group(1)}"'))
+    if match.group(1) is not None:
+        return str(json.loads(f'"{match.group(1)}"'))
+    return match.group(2).replace("${APP}", APP_NAME)
 
 
 def test_the_excerpt_sentences_are_the_windows() -> None:

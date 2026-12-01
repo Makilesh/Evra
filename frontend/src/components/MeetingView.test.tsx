@@ -107,6 +107,64 @@ it("renames the meeting in place", async () => {
   expect(screen.queryByRole("textbox", { name: "Meeting title" })).toBeNull();
 });
 
+it("gives the focus back to the pencil when a rename is cancelled or saved", async () => {
+  const { props } = view();
+  await userEvent.click(screen.getByRole("button", { name: "Rename meeting" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Meeting title" }), " notes{Escape}");
+  expect(props.onRename).not.toHaveBeenCalled();
+  expect(screen.getByRole("heading", { level: 1, name: "Weekly 1:1" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Rename meeting" })).toHaveFocus();
+  await userEvent.click(screen.getByRole("button", { name: "Rename meeting" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Meeting title" }), " notes{Enter}");
+  expect(props.onRename).toHaveBeenCalledWith("Weekly 1:1 notes");
+  expect(await screen.findByRole("button", { name: "Rename meeting" })).toHaveFocus();
+});
+
+// The save hands the focus back to the pencil while Enter may still be held: its repeats must
+// neither open the title again nor save it again.
+it("never lets a held Enter open the title again or save it twice", async () => {
+  const { props } = view();
+  const pencil = screen.getByRole("button", { name: "Rename meeting" });
+  expect(fireEvent.keyDown(pencil, { key: "Enter" })).toBe(true); // a first press still opens it
+  expect(fireEvent.keyDown(pencil, { key: "Enter", repeat: true })).toBe(false);
+  await userEvent.click(pencil);
+  const input = screen.getByRole("textbox", { name: "Meeting title" });
+  expect(fireEvent.keyDown(input, { key: "Enter", repeat: true })).toBe(false);
+  expect(props.onRename).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(props.onRename).toHaveBeenCalledTimes(1);
+  // the "with" name's button has the same guard
+  expect(fireEvent.keyDown(screen.getByRole("button", { name: "Add who it was with" }), { key: "Enter", repeat: true })).toBe(false);
+});
+
+it("says why a rename wasn't saved, and keeps it open", async () => {
+  const onRename = vi
+    .fn<(title: string) => Promise<boolean>>()
+    .mockResolvedValueOnce(false)
+    .mockRejectedValueOnce(new Error("gone"));
+  view({ onRename });
+  await userEvent.click(screen.getByRole("button", { name: "Rename meeting" }));
+  const input = screen.getByRole("textbox", { name: "Meeting title" });
+  // an empty title is never sent
+  await userEvent.clear(input);
+  await userEvent.keyboard("  {Enter}");
+  expect(await screen.findByText("Type a name, or press Escape to keep the old one.")).toBeInTheDocument();
+  expect(onRename).not.toHaveBeenCalled();
+  const sorry = "Couldn't save that name. Try again, or press Escape to keep the old one.";
+  for (const tried of ["Planning", "Retro"]) {
+    // Python's refusal (it gives no reason) and a save that throws say the same
+    await userEvent.clear(input);
+    await userEvent.type(input, `${tried}{Enter}`);
+    expect(await screen.findByText(sorry)).toBeInTheDocument();
+    expect(input).toHaveFocus();
+    expect(input).toHaveAttribute("aria-invalid", "true");
+  }
+  expect(onRename.mock.calls).toEqual([["Planning"], ["Retro"]]);
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByText(sorry)).toBeNull();
+  expect(screen.getByRole("button", { name: "Rename meeting" })).toHaveFocus();
+});
+
 it("shows the capture notes from the recording", () => {
   view({ hints: ["No system audio arrived."] });
   expect(screen.getByRole("list", { name: "Capture notes" })).toHaveTextContent("No system audio arrived.");
@@ -235,13 +293,28 @@ it("copies the note as Markdown", async () => {
   expect(text).toContain("- Launch moves to October 14. (01:05)");
 });
 
-it("says when the note could not be copied", async () => {
+// jsdom has no layout, so the strip's fit is pinned by its parts (index.css's rules in
+// page.test.ts): the head is the size container, Copy ends the strip by its own margin and keeps
+// one height, and its words are the part that folds away.
+it("builds the tab strip so it can fit a narrow window", () => {
+  view();
+  expect(screen.getByRole("tablist", { name: "Meeting" }).closest(".meeting-head")).not.toBeNull();
+  const copy = screen.getByRole("button", { name: "Copy as Markdown" });
+  expect(copy).toHaveClass("ml-auto", "relative", "min-h-8");
+  expect(within(copy).getByText("Copy as Markdown")).toHaveClass("copy-label");
+});
+
+it("says when the note could not be copied, with the icon too", async () => {
   mockClipboard(async () => {
     throw new Error("denied");
   });
   view();
-  fireEvent.click(screen.getByRole("button", { name: "Copy as Markdown" }));
-  expect(await screen.findByRole("button", { name: "Couldn't copy" })).toBeInTheDocument();
+  const copy = screen.getByRole("button", { name: "Copy as Markdown" });
+  expect(copy.querySelector("circle")).toBeNull(); // the copy icon, not the alert
+  fireEvent.click(copy);
+  // folded, the alert icon alone shows it failed
+  expect(await screen.findByRole("button", { name: "Couldn't copy" })).toBe(copy);
+  expect(copy.querySelector("circle")).not.toBeNull();
 });
 
 it("arrow keys cycle note, transcript, ask and my notes", async () => {

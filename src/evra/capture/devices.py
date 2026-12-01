@@ -13,10 +13,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from evra.capture.sources import MicUnavailableError
+from evra.constants import APP_NAME
 
 MME_NAME_LIMIT = 31
 PSEUDO_DEVICES = frozenset({"Microsoft Sound Mapper - Input", "Primary Sound Capture Driver"})
-PICK_AGAIN = "Pick the microphone again in Evra, or check that it is connected and turned on."
+PICK_AGAIN = (
+    f"Pick the microphone again in {APP_NAME}, or check that it is connected and turned on."
+)
 
 
 @dataclass(frozen=True)

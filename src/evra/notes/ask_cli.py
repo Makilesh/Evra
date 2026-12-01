@@ -8,6 +8,7 @@ import sqlite3
 import sys
 
 from evra.config import load_settings
+from evra.constants import APP_NAME
 from evra.llm.ollama import OllamaProvider
 from evra.llm.provider import LlmError, LlmModelMissing, LlmProvider
 from evra.logging_setup import configure_logging
@@ -25,16 +26,17 @@ from evra.store.questions import QuestionStore, StoredQuestion
 
 # the window's askExcerpt and askExcerptNothing (frontend/src/strings.ts); a test compares them
 EXCERPT_PARTS = (
-    "This call is too long to read whole, so Evra read the parts that match your question."
+    f"This call is too long to read whole, so {APP_NAME} read the parts that match your question."
 )
 EXCERPT_NOTHING = (
-    "This call is too long to read whole. Evra looked only at the parts that match your question."
+    f"This call is too long to read whole. {APP_NAME} looked only at the parts that match your"
+    " question."
 )
 
 FAILURES = {
     "ollama_down": "Ollama is not running. Start it (it lives in the system tray) and try again.",
     "model_missing": "The model {model} is not installed. Run: ollama pull {model}",
-    "cloud_model": "That is a cloud model. Evra only uses models that run on this computer.",
+    "cloud_model": f"That is a cloud model. {APP_NAME} only uses models that run on this computer.",
     "timeout": "The model took too long. Try again, or a smaller model with --model.",
     "too_long": "This question needs more room than the model's settings allow.",
     "cut_off": "The model ran out of output room. Try again.",

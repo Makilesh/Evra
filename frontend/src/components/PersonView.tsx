@@ -324,7 +324,7 @@ const RENAME_REFUSALS: Partial<Record<RenameRefusal, string>> = {
 // pencil opens an input in the same display type on the band. Enter saves; a refusal says why under
 // it with the input kept open; Escape cancels. Either puts the focus on the pencil.
 function NameTitle({ ref, name, onRename }: NameTitleProps) {
-  const { editing, refusal, refusalId, begin, button, input } = useInlineEdit<RenameRefusal>({
+  const { editing, refusal, refusalId, opener, input } = useInlineEdit<RenameRefusal>({
     initial: name,
     save: onRename,
     refusalText: (reason) => RENAME_REFUSALS[reason] ?? null,
@@ -335,13 +335,7 @@ function NameTitle({ ref, name, onRename }: NameTitleProps) {
         <h1 ref={ref} tabIndex={-1} className={`${DISPLAY_TITLE} [overflow-wrap:anywhere] outline-none`}>
           {name}
         </h1>
-        <button
-          ref={button}
-          type="button"
-          aria-label={strings.renamePerson}
-          onClick={begin}
-          className={RENAME_PENCIL}
-        >
+        <button type="button" aria-label={strings.renamePerson} {...opener} className={RENAME_PENCIL}>
           <PencilIcon />
         </button>
       </div>

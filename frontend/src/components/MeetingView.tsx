@@ -3,7 +3,7 @@ import type { AskRefusal, ItemStatus, MeetingDetail, MeetingSummary, NoteLine, P
 import { copyText } from "@/clipboard";
 import { AskView } from "@/components/AskView";
 import { Banner } from "@/components/Banner";
-import { CheckIcon, CopyIcon, PencilIcon } from "@/components/icons";
+import { AlertIcon, CheckIcon, CopyIcon, PencilIcon } from "@/components/icons";
 import {
   DISPLAY_TITLE,
   InlineRefusal,
@@ -139,7 +139,7 @@ export function MeetingView({
 
   return (
     <div className="enter flex h-full flex-col">
-      <div className="measure-pad shrink-0 px-[var(--gutter)] pt-[30px]">
+      <div className="meeting-head measure-pad shrink-0 px-[var(--gutter)] pt-[30px]">
         <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
           <div className="min-w-0 flex-[1_1_20rem]">
             <Title title={meeting.title} onRename={onRename} />
@@ -176,7 +176,6 @@ export function MeetingView({
           <TabButton selected={tab === "notes"} onSelect={() => choose("notes")}>
             {strings.notesTab}
           </TabButton>
-          <span className="flex-1" />
           {tab === "note" && settled && <CopyButton text={() => noteToMarkdown(meeting.title, line, note)} />}
         </div>
       </div>
@@ -248,14 +247,16 @@ function CopyButton({ text }: { text: () => string }) {
     setResult((await copyText(text())) ? "copied" : "failed");
   }
 
+  // Pushed to the strip's end by its own margin, not a spacer, which would cost the strip a gap.
+  // On a narrow strip its words fold away (.copy-label) and the icon alone shows the state.
   return (
     <button
       type="button"
       onClick={() => void copy()}
-      className="mb-[9px] inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-band px-3 py-1.5 text-[13px] leading-5 font-semibold transition-colors hover:bg-band-deep"
+      className="relative mb-[9px] ml-auto inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg bg-band px-3 py-1.5 text-[13px] leading-5 font-semibold transition-colors hover:bg-band-deep"
     >
-      {result === "copied" ? <CheckIcon /> : <CopyIcon />}
-      <span aria-live="polite">
+      {result === "copied" ? <CheckIcon /> : result === "failed" ? <AlertIcon /> : <CopyIcon />}
+      <span aria-live="polite" className="copy-label">
         {result === "copied" ? strings.copied : result === "failed" ? strings.copyFailed : strings.copyMarkdown}
       </span>
     </button>
@@ -276,46 +277,30 @@ function keepNumbersWhole(text: string): ReactNode[] {
   );
 }
 
+// The title, renamed in place as a person's name is (`useInlineEdit`): Enter saves, Escape cancels,
+// either putting the focus back on the pencil; a refusal says why under the input, kept open.
+// Python's rename gives no reason, so a refusal reads as a name not saved.
 function Title({ title, onRename }: { title: string; onRename: (title: string) => Promise<boolean> }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(title);
-
-  async function save() {
-    if (await onRename(draft)) setEditing(false);
-  }
-
+  const { editing, refusal, refusalId, opener, input } = useInlineEdit<"refused">({
+    initial: title,
+    save: async (value) => ((await onRename(value)) ? null : "refused"),
+    refusalText: () => null,
+  });
   if (!editing) {
     return (
       <div className="flex items-start gap-2">
         <h1 className={DISPLAY_TITLE}>{keepNumbersWhole(title)}</h1>
-        <button
-          type="button"
-          aria-label={strings.renameMeeting}
-          onClick={() => {
-            setDraft(title);
-            setEditing(true);
-          }}
-          className={RENAME_PENCIL}
-        >
+        <button type="button" aria-label={strings.renameMeeting} {...opener} className={RENAME_PENCIL}>
           <PencilIcon />
         </button>
       </div>
     );
   }
   return (
-    <input
-      aria-label={strings.meetingTitle}
-      autoFocus
-      value={draft}
-      maxLength={200}
-      onChange={(event) => setDraft(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") void save();
-        if (event.key === "Escape") setEditing(false);
-      }}
-      onBlur={() => setEditing(false)}
-      className={TITLE_INPUT}
-    />
+    <>
+      <input aria-label={strings.meetingTitle} maxLength={200} {...input} className={TITLE_INPUT} />
+      <InlineRefusal refusal={refusal} id={refusalId} />
+    </>
   );
 }
 
@@ -330,7 +315,7 @@ interface DateLineProps {
 // input on the band, as the title does, suggesting everyone named so far (`useInlineEdit`): Enter
 // saves (an empty name says no one), Escape cancels, and either puts the focus back on the button.
 function DateLine({ meeting, person, people, onSetPerson }: DateLineProps) {
-  const { editing, refusal, refusalId, begin, button, input } = useInlineEdit<WithRefusal>({
+  const { editing, refusal, refusalId, opener, input } = useInlineEdit<WithRefusal>({
     initial: person?.name ?? "",
     save: onSetPerson,
     refusalText: (reason) => (reason === "reserved" ? strings.nameReserved : null),
@@ -368,10 +353,9 @@ function DateLine({ meeting, person, people, onSetPerson }: DateLineProps) {
             {" · "}
             {person && <span aria-hidden="true">{lead}</span>}
             <button
-              ref={button}
               type="button"
               aria-label={person ? strings.withPerson(person.name) : undefined}
-              onClick={begin}
+              {...opener}
               className="ml-0.5 rounded-md font-semibold text-ink underline decoration-rule underline-offset-[3px] hover:decoration-2"
             >
               {person ? person.name : strings.addWith}
