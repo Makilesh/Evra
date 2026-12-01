@@ -7,6 +7,8 @@ Owner request (30 November and 1 December 2026):
   - answer ordinary questions with the model already on the laptop;
   - do what a good local assistant does: reply, research and use tools, all on the machine.
 
+**Approved by the owner on 1 December 2026, with C13a.** The plans are `docs/superpowers/plans/2026-12-01-assistant-step-0-groundwork.md` and `2026-12-01-assistant-step-1-page.md`.
+
 The owner chose (1 December):
 - **C8a:** keep the typed "with" name as a label.
 - **C9a:** a visible switch between "My meetings" and "General".
@@ -153,7 +155,7 @@ So most questions across meetings become reads of rows and notes, with the model
     - Actions are typed, proposed and confirmed (Decision 5's memory excepted: the owner writes it).
     - S19, run by code, is the "deep" mode; S17 no longer is.
     - S17 waits behind S19, and for a 50-case local test that must include questions that need no tool and a transcript line that tries to order one.
-11. **A research run starts only when the owner starts it (C13, my lean a; the owner's to confirm).**
+11. **A research run starts only when the owner starts it (C13a, the owner's choice on 1 December).**
     - **Offered, never automatic:** the plan or a button offers it, showing how many meetings it would read and about how long it would take.
     - **Why:** a run holds the laptop's only model slot for one to two minutes.
 
