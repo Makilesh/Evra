@@ -22,6 +22,7 @@ from typing import Literal
 import structlog
 
 from evra.config import LlmSettings
+from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_prompt
 from evra.llm.provider import ChatMessage, ChatResult, LlmProvider
 from evra.llm.schemas import PrepBrief
@@ -149,10 +150,12 @@ def write_brief(
     person: str,
     sources: Sequence[BriefSource],
     settings: LlmSettings,
+    cancel: Cancel | None = None,
 ) -> BriefResult:
     """The brief for the next 1:1 with `person`, from `sources` (newest first). One call (a
     cut-off reply raises NoteCutOff, invalid JSON gets one A9 repair); a prompt too long for
-    `settings` raises NoteTooLong. "unchecked" when no point passes the check."""
+    `settings` raises NoteTooLong. "unchecked" when no point passes the check. `cancel` (the
+    assistant's catch-up) lets another thread stop the call (LlmCancelled)."""
     if not sources:
         raise ValueError("a brief needs the note of at least one 1:1")
     messages, version = brief_messages(person, sources)
@@ -174,6 +177,7 @@ def write_brief(
         max_output_tokens=settings.max_output_tokens,
         invalid_event="brief_json_invalid",
         after_first=too_long,
+        cancel=cancel,
     )
     if reply.repair_version:
         version = f"{version}+{reply.repair_version}"

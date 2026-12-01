@@ -20,10 +20,12 @@ import structlog
 
 from evra.config import LlmSettings
 from evra.llm.provider import (
+    LlmCancelled,
     LlmModelMissing,
     LlmNotLocal,
     LlmProvider,
     LlmTimeout,
+    LlmTooLong,
     LlmUnavailable,
 )
 from evra.notes.align import align
@@ -73,6 +75,8 @@ _REASONS: tuple[tuple[type[BaseException], str], ...] = (
     (LlmModelMissing, "model_missing"),
     (LlmNotLocal, "cloud_model"),
     (LlmTimeout, "timeout"),
+    (LlmCancelled, "stopped"),  # the assistant's Stop (or a recording, or a new question)
+    (LlmTooLong, "too_long"),  # Ollama refused the prompt (`truncate: false`)
     (NoteTooLong, "too_long"),
     (NoteCutOff, "cut_off"),
     (NoteInvalid, "invalid"),

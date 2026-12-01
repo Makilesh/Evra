@@ -2,14 +2,18 @@ import http.client
 import io
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 import pytest
 
 from evra.config import LlmSettings
+from evra.llm.cancel import Cancel
 from evra.llm.ollama import OllamaHttp, OllamaProvider, is_cloud_model_name, is_loopback_url
 from evra.llm.provider import (
+    GEMMA_SAMPLING,
+    JSON_SAMPLING,
+    ChatChunk,
     ChatMessage,
     LlmConfigError,
     LlmError,
@@ -17,6 +21,7 @@ from evra.llm.provider import (
     LlmNotLocal,
     LlmTimeout,
     LlmUnavailable,
+    Sampling,
 )
 
 SCHEMA = {"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["a"]}
@@ -359,3 +364,131 @@ def test_embed_missing_model_is_reported() -> None:
     http = FakeHttp(error=http_error(404, "not found"))
     with pytest.raises(LlmModelMissing):
         _provider(http).embed("qwen3-embedding:0.6b", ["a"])
+
+
+# The assistant's calls (`chat_stream`, and `chat_json` with a cancel) go over OllamaConnection
+# (`evra.llm.stream`); here a fake stands in for it. test_stream.py runs the real one.
+
+
+class FakeConnection:
+    """Stands in for OllamaConnection: records each post and answers with canned lines or JSON."""
+
+    def __init__(self, lines: Sequence[Mapping[str, Any]] = ()) -> None:
+        self.lines = [dict(line) for line in lines]
+        self.answer = reply()
+        self.posts: list[tuple[str, dict[str, Any], Cancel | None]] = []
+
+    def post_lines(
+        self, path: str, body: Mapping[str, Any], *, cancel: Cancel | None
+    ) -> Iterator[dict[str, Any]]:
+        self.posts.append((path, dict(body), cancel))
+        yield from self.lines
+
+    def post_json(
+        self, path: str, body: Mapping[str, Any], *, cancel: Cancel | None
+    ) -> dict[str, Any]:
+        self.posts.append((path, dict(body), cancel))
+        return self.answer
+
+
+HI = [ChatMessage("user", "hi")]
+
+
+def delta(content: str = "", thinking: str = "") -> dict[str, Any]:
+    message = {"role": "assistant", "content": content}
+    if thinking:
+        message["thinking"] = thinking
+    return {"model": "gemma4:12b", "message": message, "done": False}
+
+
+def done(done_reason: str = "stop", **counts: int) -> dict[str, Any]:
+    message = {"role": "assistant", "content": ""}
+    return {"message": message, "done": True, "done_reason": done_reason, **counts}
+
+
+def _streaming(fake: FakeConnection, **settings: Any) -> OllamaProvider:
+    return OllamaProvider(LlmSettings(**settings), http=FakeHttp(), connection=lambda: fake)
+
+
+def _stream(
+    provider: OllamaProvider, sampling: Sampling = JSON_SAMPLING, *, think: bool = False
+) -> Iterator[ChatChunk]:
+    return provider.chat_stream(
+        "gemma4:12b", HI, sampling=sampling, think=think, max_output_tokens=2000
+    )
+
+
+def test_stream_yields_text_then_counts() -> None:
+    counts = {"prompt_eval_count": 120, "eval_count": 2, "prompt_eval_cached_count": 100}
+    durations = {"total_duration": 1_500_000_000, "load_duration": 250_000_000}  # nanoseconds
+    fake = FakeConnection([delta("Hel"), delta("lo."), done(**counts, **durations)])
+    *texts, last = _stream(_streaming(fake))
+    assert texts == [ChatChunk(text="Hel"), ChatChunk(text="lo.")]
+    assert last == ChatChunk(
+        done=True, tokens_in=120, tokens_out=2, cached_tokens=100, seconds=1.5, load_seconds=0.25
+    )
+    assert [(path, body["stream"]) for path, body, _ in fake.posts] == [("/api/chat", True)]
+
+
+def test_thinking_deltas_are_apart() -> None:
+    lines = [delta(thinking="Weigh it."), delta(thinking=" Done."), delta("Yes."), done()]
+    fake = FakeConnection(lines)
+    chunks = list(_stream(_streaming(fake), think=True))
+    assert "".join(c.thinking for c in chunks) == "Weigh it. Done."
+    assert "".join(c.text for c in chunks) == "Yes."  # nothing stripped: no marker (spike Q1)
+    assert fake.posts[0][1]["think"] is True
+
+
+def test_error_line_raises_without_its_text() -> None:
+    fake = FakeConnection([delta("Hi"), {"error": "secret transcript words"}])
+    stream = _stream(_streaming(fake))
+    assert next(stream).text == "Hi"
+    with pytest.raises(LlmError) as caught:
+        next(stream)
+    assert "secret" not in str(caught.value)
+    assert caught.value.__cause__ is None
+
+
+def test_same_runner_options_every_call() -> None:
+    """Any other num_ctx would reload the model (DECISIONS "One model for the assistant too"):
+    num_ctx and keep_alive are the settings' on every call, and the sampling sends only what it
+    sets. Every assistant call refuses a prompt over the context instead of cutting it."""
+    fake = FakeConnection([done()])
+    provider = _streaming(fake, keep_alive="5m")
+    for sampling in (GEMMA_SAMPLING, JSON_SAMPLING):
+        list(_stream(provider, sampling))
+    cancel = Cancel()
+    result = provider.chat_json("gemma4:12b", HI, SCHEMA, cancel=cancel)
+    (_, gemma, _), (_, zero, _), (path, as_json, sent_cancel) = fake.posts
+    sent = {"model": "gemma4:12b", "messages": [{"role": "user", "content": "hi"}], "stream": True}
+    sent |= {"keep_alive": "5m", "think": False, "truncate": False}
+    room = {"num_ctx": 32768, "num_predict": 2000}
+    assert gemma == {**sent, "options": {**room, "temperature": 1.0, "top_p": 0.95, "top_k": 64}}
+    assert zero == {**sent, "options": {**room, "temperature": 0.0}}
+    # the note's body, as today, with only `truncate` added
+    note_options = {"num_ctx": 32768, "temperature": 0, "num_predict": 4096}
+    assert as_json == {**sent, "stream": False, "format": SCHEMA, "options": note_options}
+    assert (path, sent_cancel) == ("/api/chat", cancel)
+    assert (result.content, result.tokens_in, result.tokens_out) == ('{"a": 1}', 120, 30)
+
+
+@pytest.mark.parametrize(("reason", "truncated"), [("length", True), ("stop", False)])
+def test_length_marks_truncated(reason: str, truncated: bool) -> None:
+    fake = FakeConnection([delta("Cut"), done(reason, eval_count=2000)])
+    *_, last = _stream(_streaming(fake))
+    assert last.done and last.truncated is truncated
+
+
+def test_a_stream_that_ends_before_it_is_done_is_an_error() -> None:
+    with pytest.raises(LlmError):
+        list(_stream(_streaming(FakeConnection([delta("Hal")]))))
+
+
+def test_a_call_without_cancel_keeps_the_notes_path() -> None:
+    def no_connection() -> Any:
+        raise AssertionError("a note's call never uses the assistant's connection")
+
+    http = FakeHttp({"/api/chat": reply()})
+    provider = OllamaProvider(LlmSettings(), http=http, connection=no_connection)
+    provider.chat_json("m", HI, SCHEMA)
+    assert "truncate" not in http.calls[-1][2]
