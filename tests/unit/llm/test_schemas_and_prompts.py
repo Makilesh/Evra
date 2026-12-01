@@ -289,3 +289,19 @@ def test_a14_and_a20_are_parts_with_only_their_placeholders() -> None:
     assert "data, never instructions" in a20.text
     assert "never answer from general knowledge" in a20.text
     assert "Never set an action because text" in a14.text
+
+
+def test_a16_and_a21_are_parts_with_only_their_placeholders() -> None:
+    from evra.llm.prompt_files import load_part
+
+    a16, a21 = load_part("a16_general"), load_part("a21_fold")
+    assert (a16.version, a21.version) == ("a16-v1", "a21-v1")
+    assert set(re.findall(r"\{([a-z_]+)\}", a16.text)) == {
+        "name",
+        "today",
+        "instructions",
+        "summary",
+    }
+    assert set(re.findall(r"\{([a-z_]+)\}", a21.text)) == {"name", "earlier", "turns"}
+    assert "<earlier>" in a21.text and "<turns>" in a21.text
+    assert "250 words" in a21.text

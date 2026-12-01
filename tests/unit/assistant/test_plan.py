@@ -7,6 +7,7 @@ from pathlib import Path
 
 from structlog.testing import capture_logs
 
+from evra.assistant.compose import compose
 from evra.assistant.dates import DateRange
 from evra.assistant.plan import (
     PLAN_OUTPUT_TOKENS,
@@ -89,6 +90,12 @@ def test_plan_messages_order() -> None:
     assert "M2 2026-11-25 Wed · Meeting 2\n" in last
     assert "R1 promise · Send the hiring plan" in last
     assert last.endswith("<question>\nWhat is overdue?\n</question>")
+
+
+def test_plan_messages_are_built_through_compose() -> None:
+    turns = [Turn("What did I promise?", "Three things.")]
+    messages, _ = plan_messages(SYSTEM, turns, lists(), "What is overdue?", NOW)
+    assert messages == compose(SYSTEM, turns, messages[-1].content).messages
 
 
 def test_an_empty_list_says_none() -> None:

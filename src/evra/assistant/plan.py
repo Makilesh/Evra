@@ -16,6 +16,8 @@ from typing import Literal
 
 import structlog
 
+from evra.assistant.compose import Turn as Turn
+from evra.assistant.compose import compose, long_date
 from evra.assistant.dates import DateRange, resolve_range
 from evra.constants import APP_NAME
 from evra.llm.prompt_files import load_part
@@ -32,22 +34,12 @@ log = structlog.get_logger(__name__)
 RECENT_MEETINGS = 10
 PLAN_OUTPUT_TOKENS = 256
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-_MONTHS = (
-    "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December",
-)  # fmt: skip
 _ROW_WORDS = {
     "promise": "promise",
     "decision": "decision",
     "question": "open question",
     "meeting": "meeting",
 }
-
-
-@dataclass(frozen=True)
-class Turn:
-    question: str
-    answer: str  # a final answer only (spec §5.1)
 
 
 @dataclass(frozen=True)
@@ -102,17 +94,12 @@ class CheckedPlan:
     cached_tokens: int
 
 
-def _long_date(day: date) -> str:
-    """ "Friday 27 November 2026", whatever the PC's locale."""
-    return f"{_WEEKDAYS[day.weekday()]} {day.day} {_MONTHS[day.month - 1]} {day.year}"
-
-
 def meetings_system(*, today: date, instructions: Sequence[str] = (), summary: str = "") -> str:
     """A20, filled: the system message every My meetings call shares, so Ollama keeps it read."""
     told = "\n".join(as_data(i) for i in instructions if i.strip())
     return load_part("a20_meetings").render(
         name=APP_NAME,
-        today=_long_date(today),
+        today=long_date(today),
         instructions=told or "(none)",
         summary=as_data(summary) if summary.strip() else "(none)",
     )
@@ -164,12 +151,6 @@ def plan_messages(
     the lists, the time, A14's task and the question. Only the last message changes between two
     questions on the same turns, so Ollama reuses the rest."""
     a14 = load_part("a14_plan")
-    messages = [ChatMessage("system", system)]
-    for turn in turns:
-        messages += [
-            ChatMessage("user", as_data(turn.question)),
-            ChatMessage("assistant", as_data(turn.answer)),
-        ]
     when = f"{now:%Y-%m-%d} {_WEEKDAYS[now.weekday()][:3]} {now:%H:%M}"
     last = "\n".join(
         [
@@ -185,8 +166,9 @@ def plan_messages(
             f"<question>\n{as_data(question)}\n</question>",
         ]
     )
-    messages.append(ChatMessage("user", last))
-    return messages, f"{load_part('a20_meetings').version}+{a14.version}"
+    return compose(
+        system, turns, last
+    ).messages, f"{load_part('a20_meetings').version}+{a14.version}"
 
 
 def _kept(numbers: Sequence[int], known: dict[int, str]) -> tuple[tuple[str, ...], int]:
