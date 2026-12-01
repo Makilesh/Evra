@@ -2,11 +2,13 @@
 tells the window to read them again. Beside test_bridge.py, whose helpers it shares."""
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import structlog
 
 from evra.bridge.events import EventBus, build_emit_script
+from evra.notes.due import resolve_due
 from evra.notes.extract import CheckedItem
 from evra.notes.validate import CheckedNote
 from evra.store.db import connect
@@ -70,12 +72,28 @@ def test_open_promises_are_listed_by_direction_as_json(tmp_path: Path) -> None:
         "utterance_id": line,
         "start_ms": 65_000,
     }
+    friday = resolve_due("by Friday", datetime.fromtimestamp(shared["started_at"] / 1000).date())
+    assert friday is not None
     assert listed == {
         "you": [
-            {"id": quote, "text": "Send the quote", "due": "by Friday", "owner": "You", **shared}
+            {
+                "id": quote,
+                "text": "Send the quote",
+                "due": "by Friday",
+                "due_on": friday.isoformat(),
+                "owner": "You",
+                **shared,
+            }
         ],
         "them": [
-            {"id": marketing, "text": "Tell marketing", "due": None, "owner": "Them", **shared}
+            {
+                "id": marketing,
+                "text": "Tell marketing",
+                "due": None,
+                "due_on": None,
+                "owner": "Them",
+                **shared,
+            }
         ],
         "set_aside": [],
     }

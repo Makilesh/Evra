@@ -21,6 +21,7 @@ from evra.services.meetings import MeetingService
 from evra.services.people import PeopleService
 from evra.services.slot import JobSlot
 from evra.store.db import connect
+from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate
 from evra.transcribe.recording import RecordingKit
@@ -61,6 +62,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
     conn = connect(paths.db_path)
     try:
         schema = migrate(conn)
+        ItemStore(conn).fill_due_dates()
         recovered = MeetingStore(conn).recover_after_restart()
     finally:
         conn.close()

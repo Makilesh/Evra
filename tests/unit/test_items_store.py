@@ -1,5 +1,6 @@
 import sqlite3
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -89,6 +90,47 @@ def test_items_saved_with_the_generation(conn: sqlite3.Connection) -> None:
     assert row["confidence"] == 0.9 and row["status_changed_at"] is None
     assert conn.execute("SELECT raised_by_speaker_id FROM open_question").fetchone()[0] == pair.them
     assert conn.execute("SELECT made_by_speaker_id FROM decision").fetchone()[0] is None
+
+
+def _set_day(conn: sqlite3.Connection, mid: str, day: datetime) -> None:
+    conn.execute(
+        "UPDATE meeting SET started_at = ? WHERE id = ?", (int(day.timestamp() * 1000), mid)
+    )
+
+
+def _due_item(due: str | None) -> CheckedItem:
+    return CheckedItem("action_item", "Send the vendor quote", ("u1",), "You", due, 0.9)
+
+
+def test_save_sets_due_on(conn: sqlite3.Connection) -> None:
+    mid, vid = _meeting(conn)
+    _set_day(conn, mid, datetime(2026, 11, 2, 23, 30))  # Monday, late: the local day counts
+    _save(conn, mid, vid, [_due_item("by Friday"), _due_item("soon"), _due_item(None)])
+    rows = conn.execute("SELECT due, due_on FROM action_item ORDER BY rowid").fetchall()
+    assert [(r["due"], r["due_on"]) for r in rows] == [
+        ("by Friday", "2026-11-06"),
+        ("soon", None),
+        (None, None),
+    ]
+
+
+def test_fill_due_dates_reads_older_rows(conn: sqlite3.Connection) -> None:
+    mid, vid = _meeting(conn)
+    _set_day(conn, mid, datetime(2026, 11, 2, 9, 0))
+    _save(conn, mid, vid, [_due_item(None)])
+    conn.execute("UPDATE action_item SET due = 'next week', due_on = NULL")
+    items = ItemStore(conn)
+    assert items.fill_due_dates() == 1
+    assert conn.execute("SELECT due_on FROM action_item").fetchone()[0] == "2026-11-13"
+    assert items.fill_due_dates() == 0
+
+
+def test_promise_carries_due_on(conn: sqlite3.Connection) -> None:
+    mid, vid = _meeting(conn)
+    _set_day(conn, mid, datetime(2026, 11, 2, 9, 0))
+    _save(conn, mid, vid, [_due_item("tomorrow")])
+    (promise,) = ItemStore(conn).open_promises()
+    assert (promise.due, promise.due_on) == ("tomorrow", "2026-11-03")
 
 
 def test_a_note_whose_items_cannot_be_saved_is_not_saved(conn: sqlite3.Connection) -> None:
