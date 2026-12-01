@@ -9,7 +9,19 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-_LEADING = re.compile(r"^(in|during|from|over|for)\s+")
+_LEADING = re.compile(r"^(in|during|from|over|for|on)\s+")
+_POSSESSIVE = re.compile(r"(\w)['\u2019]s\b")  # "last week's", also with a curly apostrophe
+_TRAILING = re.compile(r"[?!.,;:]+$")
+# Rolling spans ending today: "the past week" is the last seven days, "last week" the calendar week.
+_ROLLING = {
+    "past week": 7,
+    "the past week": 7,
+    "this past week": 7,
+    "the last week": 7,
+    "past month": 30,
+    "the past month": 30,
+    "the last month": 30,
+}
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _MONTHS = {
     name: number
@@ -82,15 +94,22 @@ def _one_day(year: int, month: int, day: int, today: date) -> DateRange | None:
 
 
 def _count(word: str) -> int | None:
-    n = int(word) if word.isdigit() else _NUMBERS.get(word)
+    n = int(word) if word.isdecimal() else _NUMBERS.get(word)  # isdigit() takes "²", int() not
     return n if n is not None and 1 <= n <= MAX_SPAN else None
 
 
 def resolve_range(phrase: str, now: datetime) -> DateRange | None:
-    """The owner's date words as a range of days, or None for words this doesn't read. Case and
-    spacing don't matter, nor a leading "in", "during", "from", "over" or "for"."""
-    text = _LEADING.sub("", " ".join(phrase.lower().split()))
+    """The owner's date words as a range of days, or None for words this doesn't read. Case,
+    spacing, a final "?" or ".", a possessive "'s" and a leading "in", "during", "from", "over",
+    "for" or "on" don't matter."""
+    text = " ".join(phrase.lower().split())
+    text = _LEADING.sub("", _POSSESSIVE.sub(r"\1", _TRAILING.sub("", text)))
     today = now.date()
+    if text in _ROLLING:
+        return DateRange(today - timedelta(days=_ROLLING[text] - 1), today)
+    if text == "earlier this week":
+        monday = week_of(today).start
+        return DateRange(monday, today - timedelta(days=1)) if today > monday else None
     if text in ("today", "yesterday"):
         day = today if text == "today" else today - timedelta(days=1)
         return DateRange(day, day)
@@ -108,6 +127,9 @@ def resolve_range(phrase: str, now: datetime) -> DateRange | None:
     if month is not None:
         return _month(today.year - (month > today.month), month)
     words = text.split(" ")
+    if len(words) == 2 and words[0] == "this" and words[1] in _WEEKDAYS:
+        day = week_of(today).start + timedelta(days=_WEEKDAYS.index(words[1]))
+        return DateRange(day, day)
     if len(words) == 2 and words[0] == "since" and words[1] in _WEEKDAYS:
         return DateRange(_before_today(today, _WEEKDAYS.index(words[1])), today)
     if len(words) == 2 and words[0] in ("on", "last") and words[1] in _WEEKDAYS:

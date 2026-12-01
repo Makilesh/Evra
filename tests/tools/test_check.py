@@ -40,6 +40,14 @@ def test_python_tools_run_as_modules() -> None:
         assert steps[name][1:5] == ["run", "python", "-m", module]
 
 
+def test_ruff_runs_without_its_cache() -> None:
+    """A test written before its module is cached as linted against a missing package; a later
+    run must not reuse that verdict (step 0's review found one I001 hidden this way)."""
+    steps = {s.name: s.argv for s in default_steps()}
+    assert "--no-cache" in steps["ruff lint"]
+    assert "--no-cache" in steps["ruff format"]
+
+
 def test_run_steps_reports_each_result() -> None:
     run, _ = _runner(fail={"bad"})
     results = run_steps([Step("a", ["ok"]), Step("b", ["bad"])], runner=run)

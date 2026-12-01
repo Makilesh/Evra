@@ -44,7 +44,8 @@ _REFS = {"action_item": "promise", "decision": "decision", "open_question": "que
 
 @dataclass(frozen=True)
 class PlanScore:
-    """Each field is None when the case doesn't expect it."""
+    """Each field is None when the case doesn't expect it, except meetings: scored on every case,
+    expecting none unless the case names one."""
 
     case_id: str
     split: str
@@ -112,11 +113,9 @@ def score_plan(
             "labels",
             p is not None and set(p.person_ids) == {ids[name] for name in expect.get("labels", [])},
         ),
-        meetings_ok=field(
-            "meetings",
-            p is not None
-            and set(p.meeting_ids) == {ids[key] for key in expect.get("meetings", [])},
-        ),
+        # scored on every case: a question that names no meeting expects none (step 0's review)
+        meetings_ok=p is not None
+        and set(p.meeting_ids) == {ids[key] for key in expect.get("meetings", [])},
         lookups_ok=field(
             "lookups", p is not None and set(expect.get("lookups", [])) <= set(p.lookups)
         ),

@@ -64,7 +64,7 @@ def test_plan_messages_order() -> None:
     turns = [Turn("What did I promise?", "Three things."), Turn("And Priya?", "Two.")]
     rows = (Row(1, "promise:x", "Send the hiring plan"),)
     messages, version = plan_messages(SYSTEM, turns, lists(rows), "What is overdue?", NOW)
-    assert version == "a20-v1+a14-v3"
+    assert version == "a20-v1+a14-v5"
     assert messages[0].role == "system"
     assert messages[0].content == SYSTEM
     assert [m.role for m in messages[1:]] == ["user", "assistant", "user", "assistant", "user"]
@@ -183,7 +183,7 @@ def test_invalid_plan_is_repaired_once() -> None:
         provider, model="fake:1b", system=SYSTEM, turns=[], lists=lists(), question="Hi", now=NOW
     )
     assert plan.kind == "general"
-    assert plan.prompt_version == "a20-v1+a14-v3+a9-v1"
+    assert plan.prompt_version == "a20-v1+a14-v5+a9-v1"
     assert provider.reply_room == [PLAN_OUTPUT_TOKENS, PLAN_OUTPUT_TOKENS]
 
 

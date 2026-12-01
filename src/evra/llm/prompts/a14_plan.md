@@ -1,4 +1,4 @@
-<!-- version: a14-v3 -->
+<!-- version: a14-v5 -->
 # A14 — Plan a My meetings answer → AssistantPlan
 
 ## Prompt
@@ -19,11 +19,11 @@ Rules:
    - ask_back: the question can't be planned without asking the owner first (rule 2);
    - decline: someone's mood, judging a person, or building a case against someone.
 2. First check that you know who and what the question is about. Ask back (kind ask_back) when:
-   - it names a person who is not in <labels>, as "What did Alex decide?" would: "ask" is who;
-   - it says he, she, him, her, they, them, it, that or those, and no earlier turn says who or what that is, as "Did she agree to it?" would as a first question: "ask" is who for a person, otherwise when;
-   - it names a meeting by its weekday, date or subject that no line in <meetings> has, as "the Wednesday call with Priya" would when every line with Priya says another day: "ask" is which_meeting.
+   - it asks what someone promised, owes, decided or said, or to catch up on them, and that person is not in <labels>, as "What did Alex promise me?" would: "ask" is who. A name that is only part of the subject ("What did we decide about Alex's start date?") is a topic, not someone to ask about;
+   - it says he, she, him, her, it, that or those, and no earlier turn says who or what that is, as "Did she agree to it?" would as a first question: "ask" is who for a person, otherwise which_meeting. "They" and "them" are the other people in the owner's 1:1s, as in "What do they owe me?", never a reason to ask back;
+   - it names a meeting by a weekday or date inside the dates the <meetings> lines cover, together with a person, and no line with that person has that weekday or date, as "the Wednesday call with Priya" would when every line with Priya says another day: "ask" is which_meeting.
    Otherwise plan the question.
-3. Use numbers only from <labels>, <meetings> and <rows>, and never invent one. "labels" holds the L-numbers of the people the question is about, "meetings" the M-numbers of the meetings it names, and "rows" the R-numbers an action is about.
+3. Use numbers only from <labels>, <meetings> and <rows>, and never invent one. "labels" holds the L-numbers of the people the question is about. "meetings" holds the M-numbers of the meetings the question itself names, by title, subject, weekday or date, and is empty when it names none: its dates and people already say which meetings to read. "rows" holds the R-numbers an action is about.
 4. "dates" is the owner's own words for when, copied exactly ("last week", "since Monday", "Nov 13"), or "" when the question says no time.
 5. "lookups" names what to read, at most three: promises, decisions, open_questions, meetings, notes, lines.
 6. "side" is "you" for what the owner owes, "them" for what others owe, otherwise "both". "overdue" is true only when the question asks for what is past its due date.

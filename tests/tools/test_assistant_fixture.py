@@ -51,6 +51,8 @@ def test_fixture_loads_into_a_database(tmp_path: Path) -> None:
     ids = load_fixture(conn, data)
 
     assert len(MeetingStore(conn).list_meetings()) == 8
+    for meeting in MeetingStore(conn).list_meetings():
+        assert meeting["ended_at"] - meeting["started_at"] == 10 * 60_000  # not the load time
     assert sorted(p.name for p in PersonStore(conn).list_people()) == sorted(PEOPLE)
     links = SpeakerStore(conn).people_by_meeting()
     assert len(links) == 7

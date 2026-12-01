@@ -115,6 +115,9 @@ def load_fixture(conn: sqlite3.Connection, fixture: Mapping[str, Any]) -> dict[s
         if meeting["with"]:
             SpeakerStore(conn).set_person(mid, ids[meeting["with"]])
         meetings.finish_meeting(mid)
+        # finish_meeting stamps the load time; the call ended `minutes` after it started
+        ended = started_at_ms(meeting["started_at"]) + int(meeting["minutes"]) * 60_000
+        conn.execute("UPDATE meeting SET ended_at = ? WHERE id = ?", (ended, mid))
         note, found = _note(meeting, line_ids), _items(meeting, line_ids)
         generation_id = notes.save_generation(
             meeting_id=mid,

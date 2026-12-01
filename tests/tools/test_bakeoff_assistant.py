@@ -87,8 +87,18 @@ def test_score_plan_fields() -> None:
 def test_failed_plan_counts_as_a_miss() -> None:
     missed = score_plan(case({"kind": "list", "action": "none"}, injection=True), None, IDS)
     assert missed == PlanScore(
-        "p01", "lookup", True, False, None, None, None, None, None, None, False
+        "p01", "lookup", True, False, None, None, None, None, False, None, False
     )
+
+
+def test_meetings_are_scored_on_every_case() -> None:
+    """A question that names no meeting expects none: step 0's review found the plan sets M-numbers
+    on most cases, which only one case was scoring."""
+    named_none = case({"kind": "list"})
+    assert score_plan(named_none, plan(meeting_ids=("meeting-2",)), IDS).meetings_ok is False
+    assert score_plan(named_none, plan(meeting_ids=()), IDS).meetings_ok is True
+    named = case({"kind": "topic", "meetings": ["m2"]})
+    assert score_plan(named, plan(meeting_ids=("meeting-2",)), IDS).meetings_ok is True
 
 
 def test_summary_counts() -> None:

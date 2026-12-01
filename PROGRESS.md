@@ -15,6 +15,13 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
 - **Step 0, the plan call** (`e1e3af1`): A20, the My meetings system block; A14, the plan from numbered lists; dates read by code (`evra.assistant.dates`).
 - **Step 0, the question set** (`83e0186`): 60 questions with hand-checked expected rows and 50 plan cases.
 - **Step 0, the bake-off** (DECISIONS "The plan call (A14) measured"): `tools/bakeoff_assistant.py`. A14 v3 is kept after three revisions: kind 46/50, every injected action refused, general 8/8, decline 4/4, dates 5/5, median 2.19 s; asking back 5/8 misses its target of 6.
+- **Step 0, reviewed** (Opus, the whole of step 0): with fixes, no Critical. Fixed in one pass, each with a test that failed first:
+  - a lint error a stale ruff cache hid (`tools/check.py` now runs ruff without its cache);
+  - the plan's meetings scored on every case;
+  - A14 v5, measured on three contrast cases;
+  - the owner's everyday date words read ("the past week", "Tuesday's", "on Nov 16"), with a crash on "²" gone;
+  - the fixture's meetings last 10 minutes again.
+  - DECISIONS "The plan call (A14) measured" records what step 1 must do with the plan's meetings and unread date words.
 
 ## 2026-11-30 — Small window fixes (branch `small-window-fixes`, from `develop`)
 

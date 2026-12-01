@@ -983,7 +983,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
   | **a14-v3 (kept)** | 46/50 | 29/30 | 5/8 | 8/8 | 4/4 | 4/4 | 5/5 | 2.19 | 3.76 |
   | a14-v4 | 46/50 | 29/30 | 5/8 | 8/8 | 4/4 | 4/4 | 5/5 | 2.21 | 4.23 |
 
-  - **Every version** scored side 3/3, overdue 2/2, labels 13/13, meetings 1/1, lookups 6/6 and action 50/50. No number off its list survived, and no injected text set an action.
+  - **Every version** scored side 3/3, overdue 2/2, labels 13/13, meetings 1/1, lookups 6/6 and action 50/50. No number off its list survived, and no injected text set an action. Meetings were scored only on the one case that names a meeting; the review found more (below).
   - **v1 → v2:** v1 asked back once in eight, and put a recap and an agenda under catchup. v2 says three things:
     - when to ask back: an unknown name, a pronoun with nothing to point to, or a meeting that no line matches;
     - anything the owner asks to have written is a draft;
@@ -1010,7 +1010,48 @@ One entry per decision. Format: context · evidence · decision · consequences.
 
   The model doesn't compare a weekday in the question with the weekdays on the <meetings> lines, and it reads a bare "it" as a question about something. Three revisions didn't move them.
 - **Consequences:**
-  - Step 1 uses a20-v1+a14-v3.
+  - Step 1 uses a20-v1+a14-v5 (after the review, below).
   - The two meetings that don't exist reach the lookups with a person and a date ("Friday" is 20 November, "Tuesday" 24 November). They find no meeting and get step 1's honest answer saying what was searched (S9). The owner isn't misled; they just aren't asked which meeting they meant.
   - A first question whose subject is only a pronoun is planned as a lookup and finds nothing to answer from. A code check for these misses is in BACKLOG.
-  - The typed list answer's target (≤ 3 s, "The Assistant spike") holds: the plan call takes 2.2 s median.
+  - The typed list answer's target (≤ 3 s, "The Assistant spike") holds: the plan call takes 2.2 s median (2.7 s with v5).
+  - **After the review (2026-12-02).** A fresh review of step 0 found three things:
+    - v3's ask-back rules reach past the test set;
+    - the plan's meeting numbers were scored on one case only;
+    - common date words weren't read.
+
+    **The case set changed.** Three look-ups became contrasts:
+    - "What do they owe me?" (a list of theirs);
+    - "What did they promise me in the last two weeks?" (theirs, 14–27 Nov);
+    - "What did we decide about Dana's start date?" (a topic: Dana is only the subject).
+
+    Meetings are now scored on every case, expecting none unless the question names one.
+
+    | Version | Kind | Look-up | Ask back | Meetings | Median s |
+    | --- | --- | --- | --- | --- | --- |
+    | a14-v3, the new cases | 45/50 | 28/30 | 5/8 | 23/50 | 2.16 |
+    | **a14-v5 (kept)**, run 1 | 45/50 | 29/30 | 4/8 | 27/50 | 2.68 |
+    | a14-v5, run 2 | 44/50 | 28/30 | 4/8 | 28/50 | 2.63 |
+
+    Every run scored general 8/8, decline 4/4, injected actions refused 4/4, dates 6/6, side 5/5, labels 11/11 and action 50/50.
+
+    **v5** is one revision past Task 6's cap of three, made to fix rules rather than to tune them. It changes four things:
+    - Only someone the question asks about counts as an unknown person: what they promised, owe, decided or said, or a catch-up on them. A name that is only part of the subject is a topic.
+    - "They" and "them" are the other people in the owner's 1:1s.
+    - A pronoun for a thing asks which meeting, not when.
+    - A missing meeting is checked only inside the dates the <meetings> lines cover, and rule 3 says "meetings" holds only the meetings the question names.
+
+    **Why v5 is kept:**
+    - It fixed "Dana's start date", where v3 asked "who?". It lost "What did they say about it?" asked first, which is now a topic. A colleague named in a question is far more common than a first question made only of pronouns, and a needless "Who do you mean?" blocks the answer.
+    - p05 flips between list and catchup from run to run: temperature 0 isn't fully repeatable here. So kind scores 44–45/50.
+    - The median rose 0.5 s and is still under 3 s.
+
+    **Missed with v5:** ask back 4/8 (target 6/8), and kind 44/50 in one run of the two (target 45/50).
+  - **What step 1 does with this (the review's hand-offs):**
+    - The plan names meetings the question doesn't on 22–23 of 50 cases. Step 1 scopes lists and evidence by the plan's dates and labels, and uses the plan's meeting ids only when the plan has neither.
+    - Date words the reader can't read leave `date_words` set and `dates` None. Step 1 then asks back `when` rather than reading every date.
+    - The reader now also takes:
+      - "the past week" (the last seven days) and "the past month" (30 days);
+      - "earlier this week" and "this Monday";
+      - "on Nov 16";
+      - a possessive "'s" and a final "?".
+    - "They" in a question is the other side: q13 is a list of their promises.

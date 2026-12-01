@@ -278,7 +278,7 @@ def test_a14_and_a20_are_parts_with_only_their_placeholders() -> None:
     from evra.llm.prompt_files import load_part
 
     a20, a14 = load_part("a20_meetings"), load_part("a14_plan")
-    assert (a20.version, a14.version) == ("a20-v1", "a14-v3")
+    assert (a20.version, a14.version) == ("a20-v1", "a14-v5")
     assert set(re.findall(r"\{([a-z_]+)\}", a20.text)) == {
         "name",
         "today",
