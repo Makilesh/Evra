@@ -160,8 +160,16 @@ def history_turns(messages: Sequence[Message], *, mode: ChatMode, after: int) ->
     """Each question after position `after` with its final answer: the last assistant message
     before the next question. A question whose final answer is not answered or unchecked (or, in
     My meetings, is a General answer, which is not evidence) is left out with it."""
+    return [turn for turn, _ in positioned_turns(messages, mode=mode, after=after)]
+
+
+def positioned_turns(
+    messages: Sequence[Message], *, mode: ChatMode, after: int
+) -> list[tuple[Turn, int]]:
+    """`history_turns`' turns, each with the position of its final answer: where a fold that
+    takes it in ends (`Chat.summary_upto`)."""
     ordered = sorted(messages, key=lambda m: m.position)
-    turns: list[Turn] = []
+    turns: list[tuple[Turn, int]] = []
     question: Message | None = None
     final: Message | None = None
 
@@ -172,7 +180,7 @@ def history_turns(messages: Sequence[Message], *, mode: ChatMode, after: int) ->
             return
         if mode == "meetings" and final.mode == "general":
             return
-        turns.append(Turn(question.text, answer_text(final)))
+        turns.append((Turn(question.text, answer_text(final)), final.position))
 
     for message in ordered:
         if message.role == "user":

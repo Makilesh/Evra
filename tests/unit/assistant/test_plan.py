@@ -1,10 +1,12 @@
 """The plan call (A14) on the My meetings system block (A20): messages in a fixed order, numbers
 checked against their lists, dates read by code, data kept inert, one repair."""
 
+import dataclasses
 import json
 from datetime import date, datetime
 from pathlib import Path
 
+import pytest
 from structlog.testing import capture_logs
 
 from evra.assistant.compose import compose
@@ -18,9 +20,13 @@ from evra.assistant.plan import (
     Turn,
     make_plan,
     meetings_system,
+    plan_from_json,
     plan_lists,
     plan_messages,
+    plan_to_json,
 )
+from evra.llm.cancel import Cancel
+from evra.llm.provider import LlmCancelled
 from evra.notes.context import LOOKALIKE_GT as GT
 from evra.notes.context import LOOKALIKE_LT as LT
 from evra.notes.context import estimate_tokens
@@ -221,6 +227,56 @@ def test_plan_lists(tmp_path: Path) -> None:
     assert got.meetings[0].with_name == "Priya Raman"
     assert next(m for m in got.meetings if m.meeting_id == ids["m5"]).with_name is None
     assert got.rows == (Row(1, "meeting:x", "A row"),)
+
+
+def test_a_plan_round_trips_through_json() -> None:
+    rows = (Row(1, "promise:a1", "Send the plan"),)
+    planned = reply(
+        dates="last week",
+        labels=[2],
+        meetings=[1],
+        lookups=["promises", "decisions"],
+        side="you",
+        overdue=True,
+        action="tick_done",
+        rows=[1],
+        standalone="What did I promise Priya last week?",
+    )
+    plan = make_plan(
+        FakeProvider([planned]),
+        model="fake:1b",
+        system=SYSTEM,
+        turns=[],
+        lists=lists(rows),
+        question="What did I promise Priya last week?",
+        now=NOW,
+    )
+    assert (plan.tokens_in, plan.tokens_out, plan.seconds) == (100, 50, 0.5)
+    data = plan_to_json(plan)
+    assert json.loads(json.dumps(data)) == data  # plain JSON, as a message keeps it
+    assert data["dates"] == {"start": "2026-11-16", "end": "2026-11-22"}
+    assert (data["person_ids"], data["row_refs"]) == (["p2"], ["promise:a1"])
+    assert plan_from_json(data) == plan
+    undated = dataclasses.replace(plan, dates=None, date_words="")
+    assert plan_from_json(json.loads(json.dumps(plan_to_json(undated)))) == undated
+
+
+def test_a_stop_ends_the_plan_call() -> None:
+    stop = Cancel()
+    stop.set()
+    provider = FakeProvider([reply()])
+    with pytest.raises(LlmCancelled):
+        make_plan(
+            provider,
+            model="fake:1b",
+            system=SYSTEM,
+            turns=[],
+            lists=lists(),
+            question="What did I promise?",
+            now=NOW,
+            cancel=stop,
+        )
+    assert provider.calls == []  # stopped before anything was sent
 
 
 def test_the_log_has_no_text() -> None:

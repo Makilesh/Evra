@@ -19,6 +19,7 @@ from evra.assistant.compose import (
     history_turns,
     meter,
     needs_fold,
+    positioned_turns,
     to_fold,
 )
 from evra.assistant.plan import meetings_system
@@ -209,6 +210,34 @@ def test_history_takes_the_last_answer_after_a_question() -> None:
         message(3, "assistant", "second try"),
     ]
     assert history_turns(log, mode="meetings", after=0) == [Turn("q", "second try")]
+
+
+def test_turns_carry_the_position_of_their_final_answer() -> None:
+    log = [
+        message(1, "user", "q1"),
+        message(2, "assistant", "first try", state="failed"),
+        message(3, "assistant", "a1"),
+        message(4, "user", "q2"),
+        message(5, "assistant", "", state="failed"),
+        message(6, "user", "q3", mode="general"),
+        message(7, "assistant", "a3", mode="general"),
+        message(8, "user", "q4"),
+        message(9, "assistant", "a4"),
+    ]
+    # what a fold's `upto` records: the position of the last folded turn's final answer
+    assert positioned_turns(log, mode="meetings", after=0) == [
+        (Turn("q1", "a1"), 3),
+        (Turn("q4", "a4"), 9),
+    ]
+    assert positioned_turns(log, mode="general", after=3) == [
+        (Turn("q3", "a3"), 7),
+        (Turn("q4", "a4"), 9),
+    ]
+    for mode in ("meetings", "general"):
+        for after in (-1, 3, 6, 9):
+            turns = history_turns(log, mode=mode, after=after)  # type: ignore[arg-type]
+            paired = positioned_turns(log, mode=mode, after=after)  # type: ignore[arg-type]
+            assert turns == [turn for turn, _ in paired]
 
 
 def test_meetings_history_leaves_out_general_answers() -> None:

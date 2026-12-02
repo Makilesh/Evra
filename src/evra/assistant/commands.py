@@ -26,7 +26,7 @@ class Command:
     ask_who: bool
 
 
-def _plan(
+def code_plan(
     kind: PlanKind,
     *,
     lookups: tuple[PlanLookup, ...] = (),
@@ -38,6 +38,7 @@ def _plan(
     overdue: bool = False,
     standalone: str = "",
 ) -> CheckedPlan:
+    """A plan code makes, with no model call: no prompt version, seconds or tokens."""
     return CheckedPlan(
         kind=kind,
         standalone=standalone,
@@ -79,10 +80,10 @@ def parse_command(conn: sqlite3.Connection, text: str, now: datetime) -> Command
     rest = rest.strip()
     command = word.casefold()
     if command == "/promises":
-        return Command(_plan("list", lookups=("promises",)), None, False)
+        return Command(code_plan("list", lookups=("promises",)), None, False)
     if command == "/week":
         return Command(
-            _plan(
+            code_plan(
                 "list",
                 lookups=("promises", "decisions", "open_questions"),
                 dates=week_of(now.date()),
@@ -95,7 +96,7 @@ def parse_command(conn: sqlite3.Connection, text: str, now: datetime) -> Command
         person = _match(PersonStore(conn).list_people(), rest)
         if person is None:
             return Command(None, None, True)
-        return Command(_plan("catchup", person_ids=(person.id,)), None, False)
+        return Command(code_plan("catchup", person_ids=(person.id,)), None, False)
     if command == "/general" and rest:
         return Command(None, rest, False)
     return None
@@ -113,13 +114,13 @@ def preset_plan(
 ) -> CheckedPlan:
     this_week = week_of(now.date())
     if preset == "promised_this_week":
-        return _plan(
+        return code_plan(
             "list", lookups=("promises",), dates=this_week, date_words="this week", side="you"
         )
     if preset == "overdue":
-        return _plan("list", lookups=("promises",), overdue=True)
+        return code_plan("list", lookups=("promises",), overdue=True)
     if preset == "decided_last_week":
-        return _plan(
+        return code_plan(
             "list",
             lookups=("decisions",),
             dates=week_of(now.date() - timedelta(days=7)),
@@ -127,10 +128,10 @@ def preset_plan(
         )
     people = () if person_id is None else (person_id,)
     if preset == "catch_up":
-        return _plan("catchup", person_ids=people)
+        return code_plan("catchup", person_ids=people)
     last = None if person_id is None else _newest_with_note(conn, person_id)
     # only the meeting's id scopes it; with no such meeting the person's meetings are the scope
-    return _plan(
+    return code_plan(
         "list",
         lookups=("promises", "open_questions"),
         meeting_ids=() if last is None else (last,),

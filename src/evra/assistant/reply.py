@@ -1,0 +1,496 @@
+"""One reply on the Assistant page (spec §5.1-§5.5, §5.9): old turns folded first when the budget
+needs it (S20), then a General answer streamed (A16), or My meetings' plan (stored, a starter's,
+a command's or A14's) and the answer its kind takes: the rows with no answer call, points checked
+against the notes or lines code found first (A15), the prep brief (A13 v3), or asking back,
+offering General and declining by code. A proposed action is only recorded in this step. Logs
+carry modes, kinds, states, codes and counts, never a question, a name or an answer."""
+
+from __future__ import annotations
+
+import dataclasses
+import sqlite3
+from collections.abc import Callable, Iterable, Sequence
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Literal
+
+import structlog
+
+from evra.assistant import answer_json
+from evra.assistant.answer_json import Ask, Offer
+from evra.assistant.commands import Preset, code_plan, parse_command, preset_plan
+from evra.assistant.compose import (
+    Turn,
+    fold,
+    general_system,
+    history_turns,
+    needs_fold,
+    positioned_turns,
+    to_fold,
+)
+from evra.assistant.dates import DateRange
+from evra.assistant.general import GeneralResult, Steer, answer_general, sounds_like_meetings
+from evra.assistant.grounded import (
+    GroundedResult,
+    answer_grounded,
+    catch_up,
+    line_evidence,
+    note_evidence,
+)
+from evra.assistant.lookups import list_answer, list_promises, meetings_in, scope_of
+from evra.assistant.plan import CheckedPlan, make_plan, meetings_system, plan_lists
+from evra.config import LlmSettings
+from evra.llm.cancel import Cancel
+from evra.llm.provider import LlmCancelled, LlmError, LlmProvider
+from evra.llm.schemas import PlanKind
+from evra.notes.errors import NoteError
+from evra.notes.job import failure_reason
+from evra.notes.semantic import Embedder
+from evra.store.chats import Chat, ChatMode, Message, MessageState
+from evra.store.people import Person, PersonStore
+from evra.store.speakers import SpeakerStore
+
+log = structlog.get_logger(__name__)
+
+Stage = Literal["loading", "folding", "planning", "reading", "checking", "writing"]
+AnswerKind = Literal[
+    "list", "topic", "detail", "catchup", "general", "ask_back", "decline", "answer"
+]  # "general": My meetings' "This isn't in your meetings"; "answer": a General-mode answer
+ASK_PEOPLE = 6  # an ask-back `who` offers every label by name, at most this many
+ASK_MEETINGS = 5  # an ask-back `which_meeting` offers the newest meetings in scope
+_KINDS: dict[PlanKind, AnswerKind] = {  # research and draft are answered as topics in this step
+    "list": "list", "topic": "topic", "research": "topic", "draft": "topic", "detail": "detail",
+    "catchup": "catchup", "general": "general", "ask_back": "ask_back", "decline": "decline",
+}  # fmt: skip
+_ASKS: dict[str, Ask] = {"who": "who", "when": "when", "which_meeting": "which_meeting"}
+
+
+@dataclass(frozen=True)
+class Request:
+    mode: ChatMode
+    text: str
+    preset: Preset | None = None
+    person_id: str | None = None
+    steer: Steer | None = None
+    plan: CheckedPlan | None = None  # a stored plan run again (a choice or a chip)
+
+
+@dataclass(frozen=True)
+class Outcome:
+    state: MessageState
+    kind: AnswerKind
+    text: str
+    answer: dict[str, Any] | None
+    coverage: dict[str, Any] | None
+    action: dict[str, Any] | None
+    reason: str | None
+    meeting_ids: tuple[str, ...]
+    model: str
+    prompt_version: str
+    tokens_in: int
+    tokens_out: int
+    cached_tokens: int
+    seconds: float
+    dropped: int
+
+
+@dataclass(frozen=True)
+class Deps:
+    provider: LlmProvider
+    connect: Callable[[], sqlite3.Connection]
+    llm: LlmSettings
+    embedder: Embedder | None
+    now: Callable[[], datetime]
+
+
+_Call = CheckedPlan | GroundedResult | GeneralResult  # each says what its call cost
+
+
+def run_reply(
+    deps: Deps,
+    chat: Chat,
+    history: Sequence[Message],
+    request: Request,
+    *,
+    on_stage: Callable[[Stage, int | None], None],
+    on_delta: Callable[[str, str], None],
+    on_fold: Callable[[str, int], None],
+    cancel: Cancel,
+) -> Outcome:
+    """Answer `request` in `chat`, whose earlier messages are `history`. Reports each stage as it
+    starts with its count (`on_stage`), a General answer's pieces as they come (`on_delta`), and
+    a new summary with the position it runs to (`on_fold`). An LlmError or NoteError ends it
+    "failed" with its reason's code; a stop ends it "stopped" with the stop's reason, a General
+    answer keeping what it had written."""
+    reply = _Reply(deps, request, on_stage=on_stage, cancel=cancel)
+    outcome = reply.run(chat, history, on_delta=on_delta, on_fold=on_fold)
+    log.info(
+        "assistant_answered",
+        mode=request.mode,
+        kind=outcome.kind,
+        state=outcome.state,
+        reason=outcome.reason,
+        actions=0 if outcome.action is None else 1,
+        meetings=len(outcome.meeting_ids),
+        dropped=outcome.dropped,
+        seconds=round(outcome.seconds, 2),
+    )
+    return outcome
+
+
+class _Reply:
+    """One reply while it runs: what it reads with, the stages it reports and the calls it made
+    (each counted once in the outcome)."""
+
+    def __init__(
+        self,
+        deps: Deps,
+        request: Request,
+        *,
+        on_stage: Callable[[Stage, int | None], None],
+        cancel: Cancel,
+    ) -> None:
+        self.deps = deps
+        self.request = request
+        self.on_stage = on_stage
+        self.cancel = cancel
+        self.now = deps.now()
+        self.kind: AnswerKind = "answer" if request.mode == "general" else "topic"  # till planned
+        self.calls: list[_Call] = []
+
+    def run(
+        self,
+        chat: Chat,
+        history: Sequence[Message],
+        *,
+        on_delta: Callable[[str, str], None],
+        on_fold: Callable[[str, int], None],
+    ) -> Outcome:
+        try:
+            summary, upto = self._fold(chat, history, on_fold)
+            if self.request.mode == "general":
+                turns = history_turns(history, mode="general", after=upto)
+                names = self._names()
+                return self._general(self.request.text, summary, turns, names, on_delta)
+            with closing(self.deps.connect()) as conn:
+                return self._meetings(conn, history, summary, upto, on_delta)
+        except (LlmError, NoteError) as exc:
+            return self._ended(exc)
+
+    def _fold(
+        self, chat: Chat, history: Sequence[Message], on_fold: Callable[[str, int], None]
+    ) -> tuple[str, int]:
+        """The fewest oldest turns folded into the summary once the turns or the summary are past
+        their budget (S20): the summary to use and the position it runs to."""
+        pairs = positioned_turns(history, mode=self.request.mode, after=chat.summary_upto)
+        turns = [turn for turn, _ in pairs]
+        if not needs_fold(chat.summary, turns):
+            return chat.summary, chat.summary_upto
+        self.on_stage("folding", None)
+        count = to_fold(turns)
+        build = general_system if self.request.mode == "general" else meetings_system
+        summary = fold(
+            self.deps.provider,
+            model=self.deps.llm.model,
+            system=build(today=self.now.date(), summary=chat.summary),  # the block it replaces
+            summary=chat.summary,
+            turns=turns[:count],
+            cancel=self.cancel,
+        )
+        upto = pairs[count - 1][1] if count else chat.summary_upto
+        on_fold(summary, upto)
+        return summary, upto
+
+    def _names(self) -> list[str]:
+        with closing(self.deps.connect()) as conn:
+            return [p.name for p in PersonStore(conn).list_people()]
+
+    def _general(
+        self,
+        question: str,
+        summary: str,
+        turns: Sequence[Turn],
+        names: Sequence[str],
+        on_delta: Callable[[str, str], None],
+    ) -> Outcome:
+        """General (A16), streamed, with "writing" at the first piece; "Ask My meetings instead"
+        when the question sounds like the meetings (RULING 16)."""
+        self.kind = "answer"
+        writing = False
+
+        def delta(text: str, thinking: str) -> None:
+            nonlocal writing
+            if not writing:
+                writing = True
+                self.on_stage("writing", None)
+            on_delta(text, thinking)
+
+        result = answer_general(
+            self.deps.provider,
+            model=self.deps.llm.model,
+            system=general_system(today=self.now.date(), summary=summary),
+            turns=turns,
+            question=question,
+            now=self.now,
+            on_delta=delta,
+            cancel=self.cancel,
+            steer=self.request.steer,
+        )
+        self.calls.append(result)
+        offer = {"offer": "meetings"} if sounds_like_meetings(question, names) else None
+        reason = (self.cancel.reason or "stopped") if result.state == "stopped" else None
+        return self._outcome(result.state, "answer", offer, text=result.text, reason=reason)
+
+    def _meetings(
+        self,
+        conn: sqlite3.Connection,
+        history: Sequence[Message],
+        summary: str,
+        upto: int,
+        on_delta: Callable[[str, str], None],
+    ) -> Outcome:
+        """The plan, from the request, a starter, a command or the plan call; then its answer."""
+        people = PersonStore(conn).list_people()
+        system = meetings_system(today=self.now.date(), summary=summary)
+        turns = history_turns(history, mode="meetings", after=upto)
+        request = self.request
+        plan = request.plan
+        if plan is None and request.preset is not None:
+            if request.person_id is None and request.preset in ("catch_up", "open_from_last"):
+                return self._ask_back(conn, _waiting_plan(request.preset), "who", people)
+            plan = preset_plan(conn, request.preset, request.person_id, self.now)
+        if plan is None:
+            command = parse_command(conn, request.text, self.now)
+            if command is not None and command.general is not None:  # General, this once
+                general_turns = history_turns(history, mode="general", after=upto)
+                names = [p.name for p in people]
+                return self._general(command.general, summary, general_turns, names, on_delta)
+            if command is not None and command.ask_who:
+                return self._ask_back(conn, _waiting_plan("catch_up"), "who", people)
+            plan = None if command is None else command.plan
+        if plan is None:
+            self.on_stage("planning", None)
+            rows = answer_json.last_rows(history)
+            plan = make_plan(
+                self.deps.provider,
+                model=self.deps.llm.model,
+                system=system,
+                turns=turns,
+                lists=plan_lists(conn, rows),
+                question=request.text,
+                now=self.now,
+                cancel=self.cancel,
+            )
+            self.calls.append(plan)
+        self.kind = _KINDS.get(plan.kind, "topic")
+        outcome = self._by_kind(conn, plan, people, system, turns)
+        if plan.action == "none":
+            return outcome
+        # proposed only: recorded for the card step 3 adds, and nothing changes
+        action = {"action": plan.action, "rows": list(plan.row_refs)}
+        return dataclasses.replace(outcome, action=action)
+
+    def _by_kind(
+        self,
+        conn: sqlite3.Connection,
+        plan: CheckedPlan,
+        people: Sequence[Person],
+        system: str,
+        turns: Sequence[Turn],
+    ) -> Outcome:
+        if plan.kind == "decline":
+            reason = None if plan.decline == "none" else plan.decline
+            return self._outcome("answered", "decline", None, reason=reason)
+        if plan.kind == "general":
+            return self._outcome("answered", "general", {"offer": "general"})
+        if plan.kind == "ask_back":  # one that says nothing more asks who
+            return self._ask_back(conn, plan, _ASKS.get(plan.ask, "who"), people)
+        if plan.kind == "catchup":
+            return self._catch_up(conn, plan, people)
+        if plan.date_words.strip() and plan.dates is None:  # never all dates (RULING 7)
+            return self._ask_back(conn, plan, "when", people)
+        if plan.kind == "list":
+            return self._list(conn, plan)
+        return self._grounded(conn, plan, people, system, turns)
+
+    def _list(self, conn: sqlite3.Connection, plan: CheckedPlan) -> Outcome:
+        """The rows themselves, with no answer call: answered, a count of 0 included."""
+        today = self.now.date()
+        lists = list_answer(conn, plan, today)
+        meeting_ids = tuple(dict.fromkeys(m for a in lists for m in a.meeting_ids))
+        overdue = any(a.what == "promises" and not a.overdue for a in lists) and (
+            list_promises(conn, scope_of(plan), side=plan.side, overdue=True, today=today).count > 0
+        )
+        named = answer_json.named_people(meeting_ids, SpeakerStore(conn).people_by_meeting())
+        chips = answer_json.chips(lists, any_overdue=overdue, named=named)
+        answer = answer_json.lists_answer(lists, plan, chips)
+        return self._outcome("answered", "list", answer, meeting_ids=meeting_ids)
+
+    def _grounded(
+        self,
+        conn: sqlite3.Connection,
+        plan: CheckedPlan,
+        people: Sequence[Person],
+        system: str,
+        turns: Sequence[Turn],
+    ) -> Outcome:
+        """A topic from the notes, a detail from the lines, of the meetings in the plan's scope.
+        Nothing covering it there: not found, saying what was searched, with no answer call."""
+        detail = plan.kind == "detail"
+        scope = scope_of(plan)
+        meetings = meetings_in(conn, scope)
+        question = plan.standalone.strip() or self.request.text
+        find = line_evidence if detail else note_evidence
+        evidence = find(conn, meetings, question, self.deps.embedder)
+        kind: AnswerKind = "detail" if detail else "topic"
+        if evidence is None:
+            source = "lines" if detail else "notes"
+            searched = answer_json.coverage(
+                searched=len(meetings), read=0, dates=scope.dates, source=source
+            )
+            answer = answer_json.points_answer((), plan, (), offer="general")
+            return self._outcome("not_found", kind, answer, coverage=searched)
+        self.on_stage("reading", evidence.read)
+        result = answer_grounded(
+            self.deps.provider,
+            model=self.deps.llm.model,
+            system=system,
+            turns=turns,
+            evidence=evidence,
+            question=question,
+            now=self.now,
+            people=[p.name for p in people],  # every label's name, whatever the scope
+            cancel=self.cancel,
+        )
+        self.calls.append(result)
+        self.on_stage("checking", len(result.points) + result.dropped)
+        offer: Offer | None = "general" if result.state == "not_found" else None
+        return self._points(conn, kind, plan, result, scope.dates, offer=offer)
+
+    def _catch_up(
+        self, conn: sqlite3.Connection, plan: CheckedPlan, people: Sequence[Person]
+    ) -> Outcome:
+        """The prep brief (A13 v3) on exactly one person; with none or several, ask who."""
+        by_id = {p.id: p for p in people}
+        person = by_id.get(plan.person_ids[0]) if len(plan.person_ids) == 1 else None
+        if person is None:
+            return self._ask_back(conn, plan, "who", people)
+        self.on_stage("reading", None)
+        result = catch_up(
+            self.deps.provider,
+            conn,
+            model=self.deps.llm.model,
+            person=person,
+            llm=self.deps.llm,
+            cancel=self.cancel,
+        )
+        self.calls.append(result)
+        if result.prompt_version:  # a brief was written, and its points checked
+            self.on_stage("checking", len(result.points) + result.dropped)
+        return self._points(conn, "catchup", plan, result, None, offer=None)
+
+    def _points(
+        self,
+        conn: sqlite3.Connection,
+        kind: AnswerKind,
+        plan: CheckedPlan,
+        result: GroundedResult,
+        dates: DateRange | None,
+        *,
+        offer: Offer | None,
+    ) -> Outcome:
+        meeting_ids = tuple(dict.fromkeys(m for p in result.points for m in p.meeting_ids))
+        named: list[Person] = []
+        if kind != "catchup":  # a catch-up never offers itself
+            named = answer_json.named_people(meeting_ids, SpeakerStore(conn).people_by_meeting())
+        answer = answer_json.points_answer(
+            result.points, plan, answer_json.chips(named=named), offer=offer
+        )
+        searched = answer_json.coverage(
+            searched=result.searched, read=result.read, dates=dates, source=result.source
+        )
+        return self._outcome(
+            result.state,
+            kind,
+            answer,
+            coverage=searched,
+            meeting_ids=meeting_ids,
+            dropped=result.dropped,
+        )
+
+    def _ask_back(
+        self, conn: sqlite3.Connection, plan: CheckedPlan, ask: Ask, people: Sequence[Person]
+    ) -> Outcome:
+        """One question back, its choices from code's lists. The plan is kept with them, so the
+        owner's choice runs it with no plan call."""
+        if ask == "who":
+            choices = answer_json.person_choices(people[:ASK_PEOPLE])
+        elif ask == "when":
+            choices = answer_json.date_choices()
+        else:
+            choices = answer_json.meeting_choices(self._newest_in_scope(conn, plan))
+        meeting_ids = tuple(str(c["meeting_id"]) for c in choices if c["kind"] == "meeting")
+        answer = answer_json.ask_answer(ask, choices, plan)
+        return self._outcome("answered", "ask_back", answer, meeting_ids=meeting_ids)
+
+    def _newest_in_scope(self, conn: sqlite3.Connection, plan: CheckedPlan) -> list[dict[str, Any]]:
+        """The newest meetings in the plan's scope; when its dates leave none (a weekday no
+        meeting with that person was on), the newest without the dates."""
+        scope = scope_of(plan)
+        found = meetings_in(conn, scope)
+        if not found and scope.dates is not None:
+            found = meetings_in(conn, dataclasses.replace(scope, dates=None))
+        return found[:ASK_MEETINGS]
+
+    def _ended(self, exc: LlmError | NoteError) -> Outcome:
+        """A stop ends the reply "stopped" with the stop's reason; any other failure "failed"
+        with the code the window turns into a sentence."""
+        if isinstance(exc, LlmCancelled):
+            return self._outcome("stopped", self.kind, None, reason=exc.reason)
+        return self._outcome("failed", self.kind, None, reason=failure_reason(exc))
+
+    def _outcome(
+        self,
+        state: MessageState,
+        kind: AnswerKind,
+        answer: dict[str, Any] | None,
+        *,
+        text: str = "",
+        coverage: dict[str, Any] | None = None,
+        meeting_ids: tuple[str, ...] = (),
+        reason: str | None = None,
+        dropped: int = 0,
+    ) -> Outcome:
+        """The outcome, with every call this reply made counted once."""
+        return Outcome(
+            state=state,
+            kind=kind,
+            text=text,
+            answer=answer,
+            coverage=coverage,
+            action=None,
+            reason=reason,
+            meeting_ids=meeting_ids,
+            model=self.deps.llm.model,
+            prompt_version=_versions(c.prompt_version for c in self.calls),
+            tokens_in=sum(c.tokens_in for c in self.calls),
+            tokens_out=sum(c.tokens_out for c in self.calls),
+            cached_tokens=sum(c.cached_tokens for c in self.calls),
+            seconds=sum(c.seconds for c in self.calls),
+            dropped=dropped,
+        )
+
+
+def _versions(versions: Iterable[str]) -> str:
+    """Every prompt the reply used, once each, in order: "a20-v1+a14-v5" and "a20-v1+a15-v1" make
+    "a20-v1+a14-v5+a15-v1"."""
+    return "+".join(dict.fromkeys(part for v in versions for part in v.split("+") if part))
+
+
+def _waiting_plan(preset: Preset) -> CheckedPlan:
+    """What a starter that needs a person, or /catchup with no one it can match, runs once the
+    owner says who: a catch-up, or the list of what is still open (then with that person)."""
+    if preset == "open_from_last":
+        return code_plan("list", lookups=("promises", "open_questions"))
+    return code_plan("catchup")

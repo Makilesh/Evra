@@ -1,7 +1,8 @@
 """The typed lookups behind My meetings list answers (spec §5.5): a question like "What's overdue?"
 is answered from the rows themselves, with no model call. Each list function returns the ids in
-the order shown, the counts the reply sentence needs, and `lines`, the rows' text for the
-conversation history (no "- " prefix). Row text is content: nothing here is logged."""
+the order shown, the counts the reply sentence needs, `lines`, the rows' text for the
+conversation history (no "- " prefix), and the meetings the rows come from. Row text is content:
+nothing here is logged."""
 
 from __future__ import annotations
 
@@ -38,10 +39,19 @@ class ListAnswer:
     overdue: bool
     dates: DateRange | None
     lines: tuple[str, ...] = ()  # the rows' text, in the order of `ids`
+    meeting_ids: tuple[str, ...] = ()  # the meetings the rows come from, each once, in row order
 
 
 def _day(started_at_ms: int) -> date:
     return datetime.fromtimestamp(started_at_ms / 1000).date()
+
+
+def scope_of(plan: CheckedPlan) -> Scope:
+    """The meetings a plan is about: its dates and people; its meeting ids only when it has
+    neither (the plan names meetings the question doesn't about as often as not)."""
+    if plan.dates is not None or plan.person_ids:
+        return Scope(dates=plan.dates, person_ids=plan.person_ids)
+    return Scope(meeting_ids=plan.meeting_ids)
 
 
 def meetings_in(conn: sqlite3.Connection, scope: Scope) -> list[dict[str, Any]]:
@@ -85,15 +95,17 @@ def list_promises(
         and p.owner in owners
         and (not overdue or (p.due_on is not None and p.due_on < today.isoformat()))
     ]
+    meeting_ids = tuple(dict.fromkeys(p.meeting_id for p in kept))
     return ListAnswer(
         what="promises",
         ids=tuple(p.id for p in kept),
         count=len(kept),
-        meetings=len({p.meeting_id for p in kept}),
+        meetings=len(meeting_ids),
         side="you" if side == "you" else "them" if side == "them" else "both",
         overdue=overdue,
         dates=scope.dates,
         lines=tuple(_promise_line(p) for p in kept),
+        meeting_ids=meeting_ids,
     )
 
 
@@ -105,15 +117,17 @@ def list_records(
         "decision" if what == "decisions" else "open_question"
     )
     kept: list[Record] = [r for r in records if r.meeting_id in in_scope]
+    meeting_ids = tuple(dict.fromkeys(r.meeting_id for r in kept))
     return ListAnswer(
         what=what,
         ids=tuple(r.id for r in kept),
         count=len(kept),
-        meetings=len({r.meeting_id for r in kept}),
+        meetings=len(meeting_ids),
         side="both",
         overdue=False,
         dates=scope.dates,
         lines=tuple(r.text for r in kept),
+        meeting_ids=meeting_ids,
     )
 
 
@@ -128,17 +142,14 @@ def list_meetings(conn: sqlite3.Connection, scope: Scope) -> ListAnswer:
         overdue=False,
         dates=scope.dates,
         lines=tuple(f"{m['title']} ({_day(int(m['started_at'])).isoformat()})" for m in found),
+        meeting_ids=tuple(m["id"] for m in found),
     )
 
 
 def list_answer(conn: sqlite3.Connection, plan: CheckedPlan, today: date) -> list[ListAnswer]:
-    """One list per lookup the plan names, promises when it names none of these. The plan's dates
-    and people scope the question; its meeting ids only when nothing else does (the plan names
-    meetings the question doesn't about as often as not)."""
-    if plan.dates is not None or plan.person_ids:
-        scope = Scope(dates=plan.dates, person_ids=plan.person_ids)
-    else:
-        scope = Scope(meeting_ids=plan.meeting_ids)
+    """One list per lookup the plan names, promises when it names none of these, in the plan's
+    scope (`scope_of`)."""
+    scope = scope_of(plan)
     wanted = [w for w in _LOOKUPS if w in plan.lookups] or ["promises"]
     answers: list[ListAnswer] = []
     for what in wanted:

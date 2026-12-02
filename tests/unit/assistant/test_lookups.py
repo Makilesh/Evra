@@ -14,6 +14,7 @@ from evra.assistant.lookups import (
     list_promises,
     list_records,
     meetings_in,
+    scope_of,
 )
 from evra.assistant.plan import CheckedPlan
 from evra.notes.extract import CheckedItem
@@ -187,3 +188,27 @@ def test_current_records(loaded: tuple[sqlite3.Connection, dict[str, str]]) -> N
     assert set(found.ids) == {ids[k] for k in ("m1.q1", "m1.x2", "m3.q1", "m5.q1", "m8.q1")}
     assert found.what == "open_questions" and found.side == "both" and not found.overdue
     assert found.meetings == 4 and len(found.lines) == 5
+
+
+def test_scope_of_takes_dates_and_people_before_meetings() -> None:
+    day = DateRange(date(2026, 11, 13), date(2026, 11, 13))
+    both = plan(dates=day, person_ids=("p",), meeting_ids=("m",))
+    assert scope_of(both) == Scope(dates=day, person_ids=("p",))
+    assert scope_of(plan(dates=day, meeting_ids=("m",))) == Scope(dates=day)
+    assert scope_of(plan(person_ids=("p",), meeting_ids=("m",))) == Scope(person_ids=("p",))
+    assert scope_of(plan(meeting_ids=("m",))) == Scope(meeting_ids=("m",))
+    assert scope_of(plan()) == Scope()
+
+
+def test_lists_name_the_meetings_their_rows_come_from(
+    loaded: tuple[sqlite3.Connection, dict[str, str]],
+) -> None:
+    conn, ids = loaded
+    priya = Scope(person_ids=(ids["Priya Raman"],))
+    owed = list_promises(conn, priya, side="them", overdue=False, today=TODAY)
+    assert owed.meeting_ids == (ids["m8"], ids["m4"])  # newest first, each once
+    assert owed.meetings == len(owed.meeting_ids)
+    questions = list_records(conn, Scope(), "open_questions")
+    assert questions.meeting_ids == tuple(ids[k] for k in ("m8", "m5", "m3", "m1"))
+    week = list_meetings(conn, Scope(dates=week_of(date(2026, 11, 16))))
+    assert week.meeting_ids == week.ids == (ids["m6"], ids["m5"])

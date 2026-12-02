@@ -7,12 +7,13 @@ an action. Code keeps a number only if it is on its list and reads the owner's d
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
 import structlog
 
@@ -20,6 +21,7 @@ from evra.assistant.compose import Turn as Turn
 from evra.assistant.compose import compose, long_date
 from evra.assistant.dates import DateRange, resolve_range
 from evra.constants import APP_NAME
+from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_part
 from evra.llm.provider import ChatMessage, LlmProvider
 from evra.llm.schemas import AssistantPlan, PlanAction, PlanKind, PlanLookup
@@ -92,6 +94,47 @@ class CheckedPlan:
     seconds: float
     tokens_in: int
     cached_tokens: int
+    tokens_out: int = 0  # 0 for a plan code made
+
+
+def plan_to_json(plan: CheckedPlan) -> dict[str, Any]:
+    """The plan as plain JSON, kept with its answer so a choice or a chip can run it again with
+    no plan call. Its dates are ISO days; `plan_from_json` reads it back."""
+    data: dict[str, Any] = {}
+    for field in dataclasses.fields(plan):
+        value = getattr(plan, field.name)
+        data[field.name] = list(value) if isinstance(value, tuple) else value
+    if plan.dates is not None:
+        data["dates"] = {"start": plan.dates.start.isoformat(), "end": plan.dates.end.isoformat()}
+    return data
+
+
+def plan_from_json(data: Mapping[str, Any]) -> CheckedPlan:
+    """The plan `plan_to_json` wrote."""
+    dates = data["dates"]
+    return CheckedPlan(
+        kind=data["kind"],
+        standalone=str(data["standalone"]),
+        dates=None
+        if dates is None
+        else DateRange(date.fromisoformat(dates["start"]), date.fromisoformat(dates["end"])),
+        date_words=str(data["date_words"]),
+        person_ids=tuple(data["person_ids"]),
+        meeting_ids=tuple(data["meeting_ids"]),
+        lookups=tuple(data["lookups"]),
+        side=data["side"],
+        overdue=bool(data["overdue"]),
+        ask=data["ask"],
+        decline=data["decline"],
+        action=data["action"],
+        row_refs=tuple(data["row_refs"]),
+        dropped_numbers=int(data["dropped_numbers"]),
+        prompt_version=str(data["prompt_version"]),
+        seconds=float(data["seconds"]),
+        tokens_in=int(data["tokens_in"]),
+        cached_tokens=int(data["cached_tokens"]),
+        tokens_out=int(data["tokens_out"]),
+    )
 
 
 def meetings_system(*, today: date, instructions: Sequence[str] = (), summary: str = "") -> str:
@@ -192,9 +235,10 @@ def make_plan(
     lists: PlanLists,
     question: str,
     now: datetime,
+    cancel: Cancel | None = None,
 ) -> CheckedPlan:
     """A14 → a checked plan. Invalid JSON gets one A9 repair, then NoteInvalid; a cut-off reply
-    raises NoteCutOff."""
+    raises NoteCutOff. `cancel` lets another thread stop the call (LlmCancelled)."""
     messages, version = plan_messages(system, turns, lists, question, now)
     structured = chat_structured(
         provider,
@@ -204,6 +248,7 @@ def make_plan(
         max_output_tokens=PLAN_OUTPUT_TOKENS,
         invalid_event="plan_json_invalid",
         reply_tokens=PLAN_OUTPUT_TOKENS,
+        cancel=cancel,
     )
     plan = structured.value
     if structured.repair_version is not None:
@@ -231,6 +276,7 @@ def make_plan(
         seconds=seconds,
         tokens_in=sum(c.tokens_in for c in structured.calls),
         cached_tokens=sum(c.cached_tokens for c in structured.calls),
+        tokens_out=sum(c.tokens_out for c in structured.calls),
     )
     log.info(
         "assistant_planned",
