@@ -1,19 +1,21 @@
-"""The stored shapes of a My meetings answer (RULINGs 10, 12, 16, 17): lists, points and ask-back
-JSON, the choices and chips code builds, the coverage line and the rows a later plan sees. Pure
-functions of their inputs."""
+"""The stored shapes of a My meetings answer (RULINGs 10, 12, 16-18): lists, points and ask-back
+JSON, the choices and chips code builds and the plans they run, the coverage line and the rows a
+later plan sees. Pure functions of their inputs."""
 
 import dataclasses
 import json
 from datetime import date
 
 from evra.assistant import answer_json
+from evra.assistant.commands import code_plan
 from evra.assistant.compose import answer_text
-from evra.assistant.dates import DateRange
+from evra.assistant.dates import DateRange, resolve_range
 from evra.assistant.grounded import Point
-from evra.assistant.lookups import ListAnswer
+from evra.assistant.lookups import ListAnswer, Scope, scope_of
 from evra.assistant.plan import Row, plan_from_json, plan_to_json
 from evra.store.people import Person
 from tests.unit.assistant.reply_harness import a_plan, message
+from tools.assistant_fixture import NOW
 
 WEEK = DateRange(date(2026, 11, 16), date(2026, 11, 22))
 PROMISES = ListAnswer(
@@ -167,3 +169,86 @@ def test_rows_are_the_last_list_answers_rows() -> None:
     topic = [*later, message(6, "user", "The budget?"), message(7, "assistant", answer={})]
     assert answer_json.last_rows(topic) == ()
     assert answer_json.last_rows([]) == ()
+
+
+def test_after_ask_picks_the_kind_the_choice_runs() -> None:
+    table = [
+        (("promises",), "who", "list"),
+        (("open_questions",), "who", "list"),
+        (("meetings",), "when", "list"),
+        (("decisions", "lines"), "which_meeting", "list"),
+        (("lines",), "who", "detail"),
+        (("notes", "lines"), "who", "detail"),
+        (("notes",), "who", "topic"),
+        ((), "who", "catchup"),
+        ((), "which_meeting", "topic"),
+        ((), "when", "topic"),
+    ]
+    for lookups, ask, kind in table:
+        plan = a_plan(kind="ask_back", ask=ask, lookups=lookups)
+        assert answer_json.after_ask(plan) == kind, (lookups, ask)
+
+
+def test_a_dates_choice_resolves_its_words() -> None:
+    plan = a_plan(date_words="the week before last", person_ids=("p2",), lookups=("promises",))
+    for when, words in (
+        ("this_week", "this week"),
+        ("last_week", "last week"),
+        ("this_month", "this month"),
+    ):
+        chosen = answer_json.apply_choice(plan, {"kind": "dates", "when": when}, NOW)
+        assert chosen.dates is not None and chosen.dates == resolve_range(words, NOW)
+        assert chosen == dataclasses.replace(plan, date_words=words, dates=chosen.dates)
+
+
+def test_a_person_choice_keeps_the_dates() -> None:
+    plan = a_plan(
+        kind="catchup",
+        dates=WEEK,
+        date_words="last week",
+        person_ids=("p1", "p2"),
+        meeting_ids=("m",),
+    )
+    choice = {"kind": "person", "person_id": "p3", "name": "Sam Okafor"}
+    assert answer_json.apply_choice(plan, choice, NOW) == dataclasses.replace(
+        plan, person_ids=("p3",)
+    )
+
+
+def test_a_meeting_choice_scopes_to_that_meeting() -> None:
+    plan = a_plan(
+        lookups=("decisions",),
+        dates=WEEK,
+        date_words="Friday",
+        person_ids=("p1",),
+        meeting_ids=("m3",),
+        standalone="What did we decide in my Friday 1:1 with Lee?",
+    )
+    choice = {"kind": "meeting", "meeting_id": "m7", "title": "Indexer", "started_at": 5}
+    chosen = answer_json.apply_choice(plan, choice, NOW)
+    assert scope_of(chosen) == Scope(meeting_ids=("m7",))
+    assert chosen == dataclasses.replace(
+        plan, meeting_ids=("m7",), dates=None, date_words="", person_ids=()
+    )
+
+
+def test_chips_become_plans() -> None:
+    plan = a_plan(
+        lookups=("promises", "decisions"),
+        dates=WEEK,
+        date_words="last week",
+        person_ids=("p2",),
+        meeting_ids=("m4",),
+        action="tick_done",
+        row_refs=("promise:a",),
+    )
+    listed = dataclasses.replace(plan, lookups=("promises",), action="none", row_refs=())
+    assert answer_json.apply_chip(plan, OVERDUE) == dataclasses.replace(listed, overdue=True)
+    assert answer_json.apply_chip(plan, THEIRS) == dataclasses.replace(listed, side="them")
+    assert answer_json.apply_chip(plan, MINE) == dataclasses.replace(listed, side="you")
+    topic = dataclasses.replace(plan, kind="topic", overdue=True)  # whatever ran, a list runs now
+    assert answer_json.apply_chip(topic, MINE) == dataclasses.replace(
+        listed, overdue=True, side="you"
+    )
+    catch_up = {"chip": "catch_up", "person_id": "p2", "name": "Priya Raman"}
+    assert answer_json.apply_chip(plan, catch_up) == code_plan("catchup", person_ids=("p2",))

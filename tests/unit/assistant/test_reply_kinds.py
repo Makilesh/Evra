@@ -3,11 +3,11 @@ asking who when it can't tell, decline, which meeting, detail from the lines, `/
 General, a scope read from the plan's dates and people, and a stored list that keeps its rows as
 history lines."""
 
-import dataclasses
 from pathlib import Path
 
 import pytest
 
+from evra.assistant.answer_json import apply_choice
 from evra.assistant.compose import answer_text, general_system, history_turns
 from evra.assistant.grounded import line_evidence
 from evra.assistant.lookups import Scope, meetings_in
@@ -22,6 +22,7 @@ from tests.unit.assistant.reply_harness import (
     message,
     plan_reply,
     points_reply,
+    rows,
     run,
     stored,
 )
@@ -75,7 +76,8 @@ def test_catch_up_asks_who_unless_it_has_one_person(db: Db) -> None:
     # the owner picks Priya: the stored plan runs with her alone, with no plan call
     [priya] = [c for c in asked.answer["choices"] if c["name"] == "Priya Raman"]
     brief = FakeProvider([brief_reply(DESIGNER)])
-    chosen = dataclasses.replace(plan, person_ids=(priya["person_id"],))
+    chosen = apply_choice(plan, priya, NOW)
+    assert chosen.person_ids == (ids["Priya Raman"],)
     caught_up, seen = run(brief, path, ask("Priya Raman", plan=chosen))
     assert (caught_up.state, caught_up.kind, len(brief.calls)) == ("answered", "catchup", 1)
     assert seen.stages == [("reading", None), ("checking", 1)]
@@ -96,6 +98,57 @@ def test_catch_up_asks_who_unless_it_has_one_person(db: Db) -> None:
         assert alone.answer is not None
         assert (alone.kind, alone.answer["ask"]) == ("ask_back", "who")
         assert plan_from_json(alone.answer["plan"]).kind == kind
+
+
+def test_a_model_ask_back_runs_its_kind_after_the_choice(db: Db) -> None:
+    path, ids = db
+    question = "What did Jordan promise me?"
+    provider = FakeProvider(
+        [plan_reply(kind="ask_back", ask="who", lookups=["promises"], standalone=question)]
+    )
+    asked, _ = run(provider, path, ask(question))
+    assert asked.answer is not None
+    assert (asked.kind, asked.answer["ask"]) == ("ask_back", "who")  # the message keeps both
+    plan = plan_from_json(asked.answer["plan"])
+    assert plan.kind == "list"  # what runs once the owner has said who (RULING 18)
+    first = asked.answer["choices"][0]
+    assert first["name"] == "Lee Chen"
+    outcome, seen = run(provider, path, ask(first["name"], plan=apply_choice(plan, first, NOW)))
+    assert len(provider.calls) == 1  # the first reply's plan, over both replies
+    assert (outcome.state, outcome.kind, seen.stages) == ("answered", "list", [])
+    assert outcome.answer is not None
+    [entry] = outcome.answer["lists"]
+    assert set(entry["ids"]) == rows("Which promises are still open with Lee?", ids)
+
+
+def test_a_meeting_choice_answers_from_that_meeting(db: Db) -> None:
+    path, ids = db
+    question = "What did we decide in my Friday 1:1 with Lee?"
+    provider = FakeProvider(
+        [
+            plan_reply(
+                kind="ask_back",
+                ask="which_meeting",
+                labels=[1],
+                dates="Friday",  # 20 November: Lee's 1:1s were on the 10th and the 23rd
+                lookups=["decisions"],
+                standalone=question,
+            )
+        ]
+    )
+    asked, _ = run(provider, path, ask(question))
+    assert asked.answer is not None
+    choices = asked.answer["choices"]
+    assert [c["meeting_id"] for c in choices] == [ids["m7"], ids["m3"]]
+    plan = plan_from_json(asked.answer["plan"])
+    assert (plan.kind, plan.person_ids) == ("list", (ids["Lee Chen"],))
+    chosen = apply_choice(plan, choices[1], NOW)  # the 10 November 1:1
+    outcome, _ = run(provider, path, ask(str(choices[1]["title"]), plan=chosen))
+    assert len(provider.calls) == 1
+    assert outcome.answer is not None
+    [entry] = outcome.answer["lists"]
+    assert (entry["what"], entry["from"], entry["to"]) == ("decisions", None, None)
+    assert entry["ids"] == [ids["m3.d1"]] and outcome.meeting_ids == (ids["m3"],)
 
 
 def test_decline_says_why_with_no_answer_call(db: Db) -> None:

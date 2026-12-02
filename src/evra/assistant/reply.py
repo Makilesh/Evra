@@ -305,7 +305,10 @@ class _Reply:
         if plan.kind == "general":
             return self._outcome("answered", "general", {"offer": "general"})
         if plan.kind == "ask_back":  # one that says nothing more asks who
-            return self._ask_back(conn, plan, _ASKS.get(plan.ask, "who"), people)
+            ask = _ASKS.get(plan.ask, "who")
+            asked = dataclasses.replace(plan, ask=ask)
+            runs = dataclasses.replace(asked, kind=answer_json.after_ask(asked))  # RULING 18
+            return self._ask_back(conn, runs, ask, people)
         if plan.kind == "catchup":
             return self._catch_up(conn, plan, people)
         if plan.date_words.strip() and plan.dates is None:  # never all dates (RULING 7)

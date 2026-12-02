@@ -2,7 +2,6 @@
 plan, a starter, a command or the plan call, then answers each kind by code or through the
 checked answer, with the stages, offers, chips and actions code records."""
 
-import dataclasses
 import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -12,6 +11,7 @@ import pytest
 from structlog.testing import capture_logs
 
 from evra.assistant import reply
+from evra.assistant.answer_json import apply_choice
 from evra.assistant.compose import SUMMARY_TOKENS
 from evra.assistant.dates import resolve_range
 from evra.assistant.grounded import note_evidence
@@ -232,9 +232,8 @@ def test_a_choice_runs_the_stored_plan_without_a_plan_call(db: Db) -> None:
     plan = plan_from_json(asked.answer["plan"])
     assert (plan.kind, plan.dates, plan.date_words) == ("list", None, words)
     # the owner picks "Last week": the service gives the stored plan those dates and runs it
-    chosen = dataclasses.replace(
-        plan, dates=resolve_range("last week", NOW), date_words="last week"
-    )
+    chosen = apply_choice(plan, asked.answer["choices"][1], NOW)
+    assert (chosen.date_words, chosen.dates) == ("last week", resolve_range("last week", NOW))
     again = FakeProvider([])
     outcome, seen = run(again, path, ask("Last week", plan=chosen))
     assert again.calls == [] and seen.stages == []
