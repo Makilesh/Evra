@@ -1,6 +1,6 @@
 // Every user-facing string in one place (BUILD.md §8.4: one i18n layer later).
 // The product's name is read at build from src/evra/constants.py (vite.config.ts).
-import type { AskFailureReason, AskRefusal, BriefFailureReason, NoteFailureReason, Theme } from "@/bridge";
+import type { AskFailureReason, AskRefusal, NoteFailureReason, Theme } from "@/bridge";
 
 const APP = __APP_NAME__;
 
@@ -92,35 +92,12 @@ export const strings = {
   putBackLabel: (text: string) => `Put back: ${text}`,
   noPromises: "No open promises. Action items from your 1:1s show up here until you tick them done.",
   promisesUnread: `${APP} couldn't read your promises. Open the page again to try once more.`,
-  personPageUnread: `${APP} couldn't read this page. Open it again to try once more.`,
-  people: "People",
-  noPeople: "No people yet. Say who a 1:1 was with from its page.",
-  lastMet: (day: string) => `Last 1:1 ${day}`,
-  /** A person's open promises both ways; a side with none is left out. */
-  promisedCounts: (you: number, them: number) =>
-    [you ? `You promised ${you}` : "", them ? `They promised ${them}` : ""].filter(Boolean).join(" · "),
-  renamePerson: "Rename person",
-  personName: "Name",
-  fromLastTime: "From your last 1:1",
-  forNextTime: "For next time",
-  openQuestions: "Open questions",
-  catchMeUp: "Catch me up",
-  writeBrief: "Write a brief",
-  writeAgain: "Write again",
-  writingBrief: "Writing the brief…",
-  briefNeedsNotes: "There's no note from a 1:1 with them yet.",
-  briefUnchecked: `${APP} couldn't check a brief against your notes, so none is shown.`,
-  /** The new brief failed the check while an earlier one is on the page (RC10). */
-  briefUncheckedKept: `${APP} couldn't check the new brief against your notes, so the earlier one is still shown.`,
-  briefWritten: (day: string) => `Written ${day}`,
-  briefAfterRecording: "You can write a brief once the recording ends.",
-  briefAfterNote: "You can write a brief once the note is written.",
-  briefBusy: `${APP} is busy answering a question or writing a brief. Try again when it's done.`,
-  forgetPerson: "Forget this person",
-  forgetConfirm: (name: string) => `Forget ${name}? Their brief is deleted and their meetings say “Them” again. Notes that already use the name keep it.`,
-  forgetYes: "Forget",
-  forgetNo: "Keep",
-  forgetFailed: `${APP} couldn't forget them. Try again.`,
+  renameEverywhere: (name: string) => `Rename ${name} everywhere`,
+  removeFromAll: (name: string) => `Remove ${name} from all meetings`,
+  removeConfirm: (name: string) => `Remove ${name} from all meetings? They will show as Them again.`,
+  removeYes: "Remove",
+  removeNo: "Keep",
+  removeFailed: `${APP} couldn't remove them. Try again.`,
   fromYourNotes: "From your notes",
   notesTab: "My notes",
   notesPlaceholder: "Type a note. Each line is stamped with the time you wrote it.",
@@ -234,30 +211,9 @@ export function askFailureText(reason: AskFailureReason | undefined): string {
   }
 }
 
-/** Why a brief wasn't written, in brief words; Ollama's own problems read as they do for a note. */
-export function briefFailureText(reason: BriefFailureReason | undefined): string {
-  switch (reason) {
-    case "too_long":
-      return "The notes of your 1:1s with them are too long for a brief with the model's settings.";
-    case "cut_off":
-      return "The model ran out of room while writing the brief.";
-    case "invalid":
-      return "The model didn't return a valid brief.";
-    case "timeout":
-      return "The model took too long to write the brief.";
-    case "model_missing":
-      return askFailureText(reason);
-    case "ollama_down":
-    case "cloud_model":
-      return noteFailureText(reason);
-    default:
-      return "The brief couldn't be written.";
-  }
-}
-
 const ASK_REFUSALS: Record<AskRefusal, string> = {
   invalid: "Type a question of up to 500 characters.",
-  busy: `${APP} is busy answering a question or writing a brief. Ask again when it's done.`,
+  busy: `${APP} is still answering another question.`,
   recording: strings.askAfterRecording,
   note: strings.askAfterNote,
   no_transcript: "There's no transcript to ask about yet.",

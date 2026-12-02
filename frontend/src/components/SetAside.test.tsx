@@ -271,7 +271,7 @@ it("folds again with Hide, and each time the page opens", async () => {
   expect(toggle).not.toHaveAttribute("aria-controls");
   expect(setAside()).toEqual([]);
   await userEvent.click(toggle);
-  await userEvent.click(screen.getByRole("button", { name: "People" }));
+  await userEvent.click(screen.getByRole("button", { name: /^Settings/ }));
   await openPromises(1);
   expect(screen.getByRole("button", { name: "Show 1 set aside" })).toHaveAttribute("aria-expanded", "false");
 });

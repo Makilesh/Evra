@@ -1,7 +1,7 @@
 export const MAX_NAME = 80; // Python's limit on a person's name (store/people.py)
 
-// A display title, its rename pencil and the input it becomes: a meeting's title and a person's
-// name look the same edited in place (MeetingView's Title, PersonView's NameTitle). The editing
+// A display title, its rename pencil and the input it becomes: a meeting's title and the
+// name of who it was with look alike edited in place (MeetingView's Title and DateLine). The editing
 // itself is `useInlineEdit`.
 export const DISPLAY_TITLE =
   "line-clamp-2 min-w-0 font-display text-[clamp(2.25rem,4.6vw,3.75rem)] leading-[0.95] font-extrabold text-balance";

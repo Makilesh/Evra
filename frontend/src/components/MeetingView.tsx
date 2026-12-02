@@ -1,13 +1,13 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import type { AskRefusal, ItemStatus, MeetingDetail, MeetingSummary, NoteLine, Person } from "@/bridge";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import type { AskRefusal, ItemStatus, MeetingDetail, NoteLine, Person } from "@/bridge";
 import { copyText } from "@/clipboard";
 import { AskView } from "@/components/AskView";
 import { Banner } from "@/components/Banner";
+import { DateLine } from "@/components/DateLine";
 import { AlertIcon, CheckIcon, CopyIcon, PencilIcon } from "@/components/icons";
 import {
   DISPLAY_TITLE,
   InlineRefusal,
-  MAX_NAME,
   RENAME_PENCIL,
   TITLE_INPUT,
 } from "@/components/InlineEdit";
@@ -21,7 +21,7 @@ import { lineAt } from "@/notepad";
 import { strings } from "@/strings";
 import type { NoteStatus } from "@/useEvra";
 import { useInlineEdit } from "@/useInlineEdit";
-import type { WithRefusal } from "@/usePeople";
+import type { RenameRefusal, WithRefusal } from "@/usePeople";
 
 interface MeetingViewProps {
   detail: MeetingDetail;
@@ -43,6 +43,10 @@ interface MeetingViewProps {
   people: Person[];
   /** Say who the 1:1 was with ("" for no one): null once said, else why not. */
   onSetPerson: (name: string) => Promise<WithRefusal | null>;
+  /** Give the person this 1:1 is with a new name in every meeting: null once renamed, else why not. */
+  onRenamePerson: (personId: string, name: string) => Promise<RenameRefusal | null>;
+  /** Remove the person from all meetings; true once done. */
+  onRemovePerson: (personId: string) => Promise<boolean>;
   /** A transcript line to open at (a promise's time tab), instead of the meeting's first tab. */
   openAt?: string | null;
   /** Opened from another page: the open tab takes the focus, so the keyboard lands here. */
@@ -71,6 +75,8 @@ export function MeetingView({
   onNotes,
   people,
   onSetPerson,
+  onRenamePerson,
+  onRemovePerson,
   openAt = null,
   focusTab = false,
   noteWriting = false,
@@ -143,7 +149,14 @@ export function MeetingView({
         <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
           <div className="min-w-0 flex-[1_1_20rem]">
             <Title title={meeting.title} onRename={onRename} />
-            <DateLine meeting={meeting} person={person} people={people} onSetPerson={onSetPerson} />
+            <DateLine
+              meeting={meeting}
+              person={person}
+              people={people}
+              onSetPerson={onSetPerson}
+              onRenamePerson={onRenamePerson}
+              onRemovePerson={onRemovePerson}
+            />
             {hints && hints.length > 0 && (
               <ul aria-label={strings.captureNotes} className="mt-2 space-y-0.5 text-[13px] leading-5 text-muted">
                 {hints.map((hint) => (
@@ -277,7 +290,7 @@ function keepNumbersWhole(text: string): ReactNode[] {
   );
 }
 
-// The title, renamed in place as a person's name is (`useInlineEdit`): Enter saves, Escape cancels,
+// The title, renamed in place, as who the 1:1 was with is (`useInlineEdit`): Enter saves, Escape cancels,
 // either putting the focus back on the pencil; a refusal says why under the input, kept open.
 // Python's rename gives no reason, so a refusal reads as a name not saved.
 function Title({ title, onRename }: { title: string; onRename: (title: string) => Promise<boolean> }) {
@@ -299,70 +312,6 @@ function Title({ title, onRename }: { title: string; onRename: (title: string) =
   return (
     <>
       <input aria-label={strings.meetingTitle} maxLength={200} {...input} className={TITLE_INPUT} />
-      <InlineRefusal refusal={refusal} id={refusalId} />
-    </>
-  );
-}
-
-interface DateLineProps {
-  meeting: MeetingSummary;
-  person: Person | null;
-  people: Person[];
-  onSetPerson: (name: string) => Promise<WithRefusal | null>;
-}
-
-// The day, time and length, then who the 1:1 was with. The name is a quiet button; it opens an
-// input on the band, as the title does, suggesting everyone named so far (`useInlineEdit`): Enter
-// saves (an empty name says no one), Escape cancels, and either puts the focus back on the button.
-function DateLine({ meeting, person, people, onSetPerson }: DateLineProps) {
-  const { editing, refusal, refusalId, opener, input } = useInlineEdit<WithRefusal>({
-    initial: person?.name ?? "",
-    save: onSetPerson,
-    refusalText: (reason) => (reason === "reserved" ? strings.nameReserved : null),
-    allowEmpty: true,
-  });
-  const listId = useId();
-  const day = meetingLine(meeting);
-  const lead = strings.withPerson(""); // the words before the name
-  return (
-    <>
-      <p className="mt-2 text-[13px] leading-5 text-muted tabular-nums">
-        {editing ? (
-          <>
-            <span>{day}</span>
-            {" · "}
-            {lead}
-            <input
-              aria-label={strings.withLabel}
-              autoComplete="off"
-              spellCheck={false}
-              list={listId}
-              maxLength={MAX_NAME}
-              {...input}
-              className="ml-0.5 w-56 max-w-full rounded-md bg-band px-1.5 font-semibold text-ink"
-            />
-            <datalist id={listId}>
-              {people.map((p) => (
-                <option key={p.id} value={p.name} />
-              ))}
-            </datalist>
-          </>
-        ) : (
-          <>
-            <span>{person ? day : `${day} · ${strings.oneOnOne}`}</span>
-            {" · "}
-            {person && <span aria-hidden="true">{lead}</span>}
-            <button
-              type="button"
-              aria-label={person ? strings.withPerson(person.name) : undefined}
-              {...opener}
-              className="ml-0.5 rounded-md font-semibold text-ink underline decoration-rule underline-offset-[3px] hover:decoration-2"
-            >
-              {person ? person.name : strings.addWith}
-            </button>
-          </>
-        )}
-      </p>
       <InlineRefusal refusal={refusal} id={refusalId} />
     </>
   );

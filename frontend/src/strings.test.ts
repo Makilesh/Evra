@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { AskFailureReason, BriefFailureReason } from "@/bridge";
+import type { AskFailureReason } from "@/bridge";
 import {
   askFailureText,
   askRefusalText,
-  briefFailureText,
   canAskAgain,
   canRetry,
   noteFailureText,
@@ -57,7 +56,7 @@ describe("asking", () => {
 
   it("says why a question was not asked", () => {
     expect(askRefusalText("invalid")).toBe("Type a question of up to 500 characters.");
-    expect(askRefusalText("busy")).toBe("Evra is busy answering a question or writing a brief. Ask again when it's done.");
+    expect(askRefusalText("busy")).toBe("Evra is still answering another question.");
     expect(askRefusalText("recording")).toBe("You can ask once the recording ends.");
     expect(askRefusalText("note")).toBe("You can ask once the note is written.");
     expect(askRefusalText("no_transcript")).toBe("There's no transcript to ask about yet.");
@@ -93,34 +92,11 @@ describe("note stages", () => {
   });
 });
 
-describe("people and briefs", () => {
-  it("counts a person's open promises both ways, leaving out a side with none", () => {
-    expect(strings.promisedCounts(2, 1)).toBe("You promised 2 · They promised 1");
-    expect(strings.promisedCounts(0, 3)).toBe("They promised 3");
-    expect(strings.promisedCounts(1, 0)).toBe("You promised 1");
-    expect(strings.promisedCounts(0, 0)).toBe("");
-  });
-
-  it("dates a brief, and waits for a recording or a note", () => {
-    expect(strings.briefWritten("Tue 3 Nov")).toBe("Written Tue 3 Nov");
-    expect(strings.briefAfterRecording).toBe("You can write a brief once the recording ends.");
-    expect(strings.briefAfterNote).toBe("You can write a brief once the note is written.");
-  });
-
-  it("explains a failed brief in brief words, sharing the Ollama texts with the note", () => {
-    expect(briefFailureText("cut_off")).toBe("The model ran out of room while writing the brief.");
-    expect(briefFailureText("invalid")).toBe("The model didn't return a valid brief.");
-    // ticking promises can't shorten it: a brief reads three notes, each with a room of its own
-    expect(briefFailureText("too_long")).toBe(
-      "The notes of your 1:1s with them are too long for a brief with the model's settings.",
-    );
-    expect(briefFailureText("timeout")).toBe("The model took too long to write the brief.");
-    expect(briefFailureText("ollama_down")).toBe(noteFailureText("ollama_down"));
-    expect(briefFailureText("cloud_model")).toBe(noteFailureText("cloud_model"));
-    expect(briefFailureText("model_missing")).toBe(askFailureText("model_missing"));
-    const reasons: BriefFailureReason[] = ["too_long", "nothing_supported", "no_transcript", "llm_error", "unknown"];
-    for (const reason of [...reasons, undefined]) {
-      expect(briefFailureText(reason)).toMatch(/brief/);
-    }
+describe("the person behind a meeting's 'with' line", () => {
+  it("names them in the rename and remove controls", () => {
+    expect(strings.renameEverywhere("Priya")).toBe("Rename Priya everywhere");
+    expect(strings.removeFromAll("Priya")).toBe("Remove Priya from all meetings");
+    expect(strings.removeConfirm("Priya")).toBe("Remove Priya from all meetings? They will show as Them again.");
+    expect(strings.removeFailed).toBe("Evra couldn't remove them. Try again.");
   });
 });

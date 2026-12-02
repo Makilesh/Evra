@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { NoteLine, Person, Question } from "@/bridge";
 import { MeetingView } from "@/components/MeetingView";
 import { DETAIL, MEETING } from "@/test/fakeApi";
-import type { WithRefusal } from "@/usePeople";
+import type { RenameRefusal, WithRefusal } from "@/usePeople";
 
 const PRIYA: Person = { id: "p1", name: "Priya" };
 const PEOPLE: Person[] = [PRIYA, { id: "p2", name: "Sam" }];
@@ -26,6 +26,8 @@ function view(extra: Partial<Parameters<typeof MeetingView>[0]> = {}) {
     onNotes: vi.fn(),
     people: PEOPLE,
     onSetPerson: vi.fn(async (): Promise<WithRefusal | null> => null),
+    onRenamePerson: vi.fn(async (): Promise<RenameRefusal | null> => null),
+    onRemovePerson: vi.fn(async () => true),
     ...extra,
   };
   return { props, ...render(<MeetingView {...props} />) };
@@ -247,6 +249,119 @@ it("says when the name couldn't be saved, and keeps it open", async () => {
     expect(input).toHaveAttribute("aria-invalid", "true");
   }
   expect(onSetPerson.mock.calls).toEqual([["Priya"], ["Sam"]]);
+});
+
+const WITH_PRIYA = { ...DETAIL, with: PRIYA };
+
+async function openRename() {
+  await userEvent.click(screen.getByRole("button", { name: "1:1 with Priya" }));
+  await userEvent.click(screen.getByRole("button", { name: "Rename Priya everywhere" }));
+  // no suggestions while renaming: a name someone else has is no choice, so it is a plain text box
+  return screen.getByRole("textbox", { name: "Who the 1:1 was with" });
+}
+
+it("offers no rename or remove before anyone is named", async () => {
+  view();
+  await userEvent.click(screen.getByRole("button", { name: "Add who it was with" }));
+  expect(screen.queryByRole("button", { name: /everywhere|from all meetings/ })).toBeNull();
+});
+
+it("rename everywhere renames the person", async () => {
+  const { props, rerender } = view({ detail: WITH_PRIYA });
+  const input = await openRename();
+  expect(screen.getByRole("button", { name: "Remove Priya from all meetings" })).toBeInTheDocument();
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("Priya");
+  await userEvent.type(input, " Shah{Enter}");
+  expect(props.onRenamePerson).toHaveBeenCalledWith("p1", "Priya Shah");
+  expect(props.onSetPerson).not.toHaveBeenCalled();
+  expect(screen.queryByRole("textbox", { name: "Who the 1:1 was with" })).toBeNull();
+  rerender(<MeetingView {...props} detail={{ ...DETAIL, with: { id: "p1", name: "Priya Shah" } }} />);
+  expect(screen.getByRole("button", { name: "1:1 with Priya Shah" })).toHaveTextContent(/^Priya Shah$/);
+});
+
+it("escape in rename mode goes back to the with input", async () => {
+  const { props } = view({ detail: WITH_PRIYA });
+  await openRename();
+  await userEvent.keyboard("{Escape}");
+  expect(props.onRenamePerson).not.toHaveBeenCalled();
+  expect(screen.getByRole("combobox", { name: "Who the 1:1 was with" })).toHaveValue("Priya");
+  expect(screen.getByRole("button", { name: "Rename Priya everywhere" })).toHaveFocus();
+});
+
+it.each([
+  ["taken", "Someone else already has that name."],
+  ["reserved", "Evra shows you as “You”. Pick another name."],
+  ["invalid", "Type a name, or press Escape to keep the old one."],
+  ["unknown", "Couldn't save that name. Try again, or press Escape to keep the old one."],
+  ["failed", "Couldn't save that name. Try again, or press Escape to keep the old one."],
+] as const)("a %s name is refused in rename mode", async (reason, said) => {
+  const onRenamePerson = vi.fn(async (): Promise<RenameRefusal | null> => reason);
+  view({ detail: WITH_PRIYA, onRenamePerson });
+  const input = await openRename();
+  await userEvent.type(input, "x{Enter}");
+  expect(await screen.findByText(said)).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Who the 1:1 was with" })).toHaveFocus();
+});
+
+it("a taken name is refused", async () => {
+  const onRenamePerson = vi.fn(async (): Promise<RenameRefusal | null> => "taken");
+  view({ detail: WITH_PRIYA, onRenamePerson });
+  const input = await openRename();
+  await userEvent.clear(input);
+  await userEvent.type(input, "Sam{Enter}");
+  expect(await screen.findByText("Someone else already has that name.")).toBeInTheDocument();
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  expect(input).toHaveValue("Sam");
+});
+
+it("the quiet buttons are reached by Tab", async () => {
+  view({ detail: WITH_PRIYA });
+  await userEvent.click(screen.getByRole("button", { name: "1:1 with Priya" }));
+  await userEvent.tab();
+  const rename = screen.getByRole("button", { name: "Rename Priya everywhere" });
+  expect(rename).toHaveFocus();
+  expect(screen.getByRole("combobox", { name: "Who the 1:1 was with" })).toBeInTheDocument();
+  await userEvent.tab();
+  expect(screen.getByRole("button", { name: "Remove Priya from all meetings" })).toHaveFocus();
+  // the focus leaving the block closes the input
+  await userEvent.tab();
+  expect(screen.queryByRole("combobox", { name: "Who the 1:1 was with" })).toBeNull();
+});
+
+it("remove asks first and Keep keeps the person", async () => {
+  const { props } = view({ detail: WITH_PRIYA });
+  await userEvent.click(screen.getByRole("button", { name: "1:1 with Priya" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove Priya from all meetings" }));
+  expect(screen.getByText("Remove Priya from all meetings? They will show as Them again.")).toBeInTheDocument();
+  const keep = screen.getByRole("button", { name: "Keep" });
+  expect(keep).toHaveFocus();
+  await userEvent.click(keep);
+  expect(props.onRemovePerson).not.toHaveBeenCalled();
+  expect(screen.queryByText(/They will show as Them again/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Remove Priya from all meetings" })).toHaveFocus();
+  expect(screen.getByRole("combobox", { name: "Who the 1:1 was with" })).toBeInTheDocument();
+});
+
+it("remove from all meetings", async () => {
+  const { props, rerender } = view({ detail: WITH_PRIYA });
+  await userEvent.click(screen.getByRole("button", { name: "1:1 with Priya" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove Priya from all meetings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(props.onRemovePerson).toHaveBeenCalledWith("p1");
+  rerender(<MeetingView {...props} detail={DETAIL} />);
+  const line = screen.getByRole("button", { name: "Add who it was with" }).closest("p");
+  expect(line).toHaveTextContent(/^Mon 28 Sept? · 13:51 · 12 min · 1:1 · Add who it was with$/);
+  expect(screen.queryByText(/They will show as Them again/)).toBeNull();
+});
+
+it("says when a person couldn't be removed, and keeps the question open", async () => {
+  const onRemovePerson = vi.fn(async () => false);
+  view({ detail: WITH_PRIYA, onRemovePerson });
+  await userEvent.click(screen.getByRole("button", { name: "1:1 with Priya" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove Priya from all meetings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(await screen.findByText("Evra couldn't remove them. Try again.")).toBeInTheDocument();
 });
 
 it("copies who the 1:1 was with", async () => {

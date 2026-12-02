@@ -126,6 +126,33 @@ it("renames a person, and says when someone else has the name", async () => {
   await waitFor(() => expect(list_people).toHaveBeenCalledTimes(2)); // the list again, once renamed
 });
 
+it("reads the meetings and the promises again once a person is renamed or removed", async () => {
+  const api = makeFakeApi({ remove_person: vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: true }) });
+  setApiForTests(api);
+  const { result } = renderHook(() => useEvra());
+  await waitFor(() => expect(result.current.state.detail).not.toBeNull());
+  const meetings = () => vi.mocked(api.list_meetings).mock.calls.length;
+  const promises = () => vi.mocked(api.list_promises).mock.calls.length;
+  const [m0, p0] = [meetings(), promises()];
+  await act(async () => void (await result.current.renamePerson("p1", "Priya Shah")));
+  await waitFor(() => expect(meetings()).toBe(m0 + 1));
+  await waitFor(() => expect(promises()).toBe(p0 + 1));
+  // a removal that fails changes nothing
+  let removed = true;
+  await act(async () => {
+    removed = await result.current.removePerson("p1");
+  });
+  expect(removed).toBe(false);
+  expect(meetings()).toBe(m0 + 1);
+  await act(async () => {
+    removed = await result.current.removePerson("p1");
+  });
+  expect(removed).toBe(true);
+  expect(api.remove_person).toHaveBeenLastCalledWith("p1");
+  await waitFor(() => expect(meetings()).toBe(m0 + 2));
+  await waitFor(() => expect(promises()).toBe(p0 + 2));
+});
+
 /** A promise from another meeting than the one open (m1). */
 const ELSEWHERE: OpenPromise = {
   id: "i9",

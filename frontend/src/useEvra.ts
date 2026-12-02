@@ -196,7 +196,12 @@ export function useEvra() {
     },
     [loadDetail],
   );
-  const people = usePeople(linked); // the people list, who a 1:1 was with, renaming, the promises
+  // A person renamed or removed: every meeting that names them is read again.
+  const peopleChanged = useCallback(() => {
+    void refreshMeetings();
+    if (selected.current) void loadDetail(selected.current);
+  }, [refreshMeetings, loadDetail]);
+  const people = usePeople(linked, peopleChanged); // the people list, who a 1:1 was with, renaming, the promises
   const { promiseStatus, showPromiseStatus, refreshPromises } = people;
 
   const select = useCallback(
