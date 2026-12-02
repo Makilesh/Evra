@@ -10,7 +10,6 @@ and counts.
 
 from __future__ import annotations
 
-import re
 import sqlite3
 import threading
 from collections.abc import Callable, Sequence
@@ -22,23 +21,27 @@ import structlog
 from evra.config import LlmSettings
 from evra.llm.ollama import OllamaProvider
 from evra.llm.provider import LlmError, LlmProvider
-from evra.notes.brief import BRIEF_MEETINGS, BriefSource, brief_settings, write_brief
+from evra.notes.brief import BriefSource, brief_settings, write_brief
+from evra.notes.brief_sources import _meetings_with
+
+# Moved to `evra.notes.brief_sources` (the assistant's catch-up reads them too); re-exported here
+# until the People page's backend goes.
+from evra.notes.brief_sources import brief_sources as brief_sources
+from evra.notes.brief_sources import open_records_text as open_records_text
+from evra.notes.brief_sources import owed as owed
 from evra.notes.errors import NoteError
-from evra.notes.extract import ALL_KINDS, ITEM_SECTIONS, ItemKind
 from evra.notes.job import failure_reason
-from evra.notes.templates import load_template
-from evra.notes.title import NOTE_CHARS, as_lines, note_text
 from evra.paths import AppPaths
 from evra.services.meetings import Emit
 from evra.services.slot import JobSlot
 from evra.services.views import meeting_summary, note_view
 from evra.store.briefs import BriefStore, StoredBrief
 from evra.store.db import connect
-from evra.store.items import ItemStore, StoredItem
+from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
 from evra.store.notes import NoteStore
-from evra.store.people import OWNER_NAME, Person, PersonStore
-from evra.store.speakers import THEM, SpeakerStore, names_for
+from evra.store.people import Person, PersonStore
+from evra.store.speakers import SpeakerStore, names_for
 
 log = structlog.get_logger(__name__)
 
@@ -46,8 +49,6 @@ log = structlog.get_logger(__name__)
 # being written (RC11), a question or another brief, then no such person or no note from them yet.
 BriefRefusal = Literal["invalid", "recording", "note", "busy", "unknown", "no_notes"]
 _NothingToWrite = Literal["unknown", "no_notes"]
-# how a decision and a question read among a note's lines for a brief (RC8)
-_RECORD_LEADS: dict[ItemKind, str] = {"decision": "Decision", "open_question": "Open question"}
 
 
 @dataclass(frozen=True)
@@ -58,16 +59,6 @@ class _Job:
 
 def _person(conn: sqlite3.Connection, person_id: str) -> Person | None:
     return next((p for p in PersonStore(conn).list_people() if p.id == person_id), None)
-
-
-def _meetings_with(conn: sqlite3.Connection, person: Person) -> list[dict[str, Any]]:
-    """The person's 1:1s, newest first, as `list_meetings` reads them."""
-    people = SpeakerStore(conn).people_by_meeting()
-    return [
-        row
-        for row in MeetingStore(conn).list_meetings()
-        if (found := people.get(row["id"])) is not None and found.id == person.id
-    ]
 
 
 def people_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -148,75 +139,6 @@ def person_view(conn: sqlite3.Connection, person_id: str) -> dict[str, Any] | No
         "brief": brief_view(conn, BriefStore(conn).latest(person.id)),
         "meetings": [meeting_summary({**row, "with_name": person.name}) for row in meetings],
     }
-
-
-def owed(text: str, owner: str | None, due: str | None) -> str:
-    """A task as one line: led once by who owes it ("You: …" or "Them: …"), in place of a "You:"
-    or "Them:" lead the text already has, then its due date when the text doesn't already say
-    it. A task no one took on has no lead."""
-    line = text
-    if owner:
-        labels = sorted({OWNER_NAME, THEM, owner}, key=len, reverse=True)
-        lead = re.compile(rf"^(?:{'|'.join(re.escape(n) for n in labels)})\s*:\s*", re.IGNORECASE)
-        line = f"{owner}: {lead.sub('', text)}"
-    if due and due.casefold() not in text.casefold():
-        line = f"{line} (due {due})"
-    return line
-
-
-def _record_kinds(template_id: str) -> list[ItemKind]:
-    """The kinds of record in the order the note's template shows their sections."""
-    try:
-        sections = [section.id for section in load_template(template_id).sections]
-    except KeyError:  # a template since removed: the kinds' own order
-        sections = []
-
-    def place(kind: ItemKind) -> int:
-        section = ITEM_SECTIONS[kind]
-        return sections.index(section) if section in sections else len(sections)
-
-    return sorted(ALL_KINDS, key=place)
-
-
-def open_records_text(items: Sequence[StoredItem], template_id: str) -> str:
-    """A note's records still open (RC8), as lines in the order the note shows them: "Decision:
-    …", a task led by its stored owner ("You: …" or "Them: …", the notes' own words) with its due
-    date, "Open question: …". A task done or set aside is left out. They get their own room
-    (whole lines, NOTE_CHARS), so the note's points are never cut for them."""
-    lines: list[str] = []
-    for kind in _record_kinds(template_id):
-        for item in items:
-            if item.kind != kind or item.status != "open":
-                continue
-            if kind == "action_item":
-                lines.append(owed(item.text, item.owner, item.due))
-            else:
-                lines.append(f"{_RECORD_LEADS[kind]}: {item.text}")
-    return as_lines(lines, NOTE_CHARS)
-
-
-def brief_sources(
-    conn: sqlite3.Connection, person: Person, limit: int = BRIEF_MEETINGS
-) -> list[BriefSource]:
-    """The notes of the person's newest 1:1s that have one, m:1 the latest. Each is read as the
-    title reads a note (its points), then its records still open: what a brief asks about."""
-    notes, items = NoteStore(conn), ItemStore(conn)
-    sources: list[BriefSource] = []
-    for row in _meetings_with(conn, person):
-        note = notes.current_note(row["id"]) if row["has_note"] else None
-        if note is None:
-            continue
-        records = open_records_text(items.for_generation(note.generation_id), note.template)
-        text = "\n".join(part for part in (note_text(note), records) if part)
-        if not text:
-            continue
-        alias = f"m:{len(sources) + 1}"
-        sources.append(
-            BriefSource(alias, row["id"], str(row["title"]), int(row["started_at"]), text)
-        )
-        if len(sources) == limit:
-            break
-    return sources
 
 
 class PeopleService:

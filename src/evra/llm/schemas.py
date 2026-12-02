@@ -87,6 +87,16 @@ class MeetingAnswer(BaseModel):
     points: list[NoteBullet] = Field(default_factory=list, max_length=4)
 
 
+class AssistantAnswer(BaseModel):
+    """A15. Every point is checked against the notes or lines it cites (m:<k>, u:<k>) by
+    `evra.assistant.grounded`."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    found: bool
+    points: list[NoteBullet] = Field(default_factory=list, max_length=6)
+
+
 class PrepBrief(BaseModel):
     """A13. Every point is checked against the notes it cites (m:<n>) by `evra.notes.brief`."""
 

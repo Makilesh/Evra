@@ -11,12 +11,11 @@ from evra.config import LlmSettings
 from evra.llm.provider import ChatResult, LlmProvider, LlmUnavailable
 from evra.notes.brief import brief_messages, brief_settings
 from evra.notes.context import estimate_tokens
-from evra.notes.extract import ALL_KINDS
 from evra.notes.title import NOTE_CHARS
-from evra.services.people import _record_kinds, brief_sources, open_records_text, owed
+from evra.services.people import brief_sources  # re-exported from notes.brief_sources
 from evra.services.slot import JobSlot
 from evra.store.db import connect
-from evra.store.items import ItemStore, StoredItem
+from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
 from evra.store.notes import NoteStore
 from evra.store.people import PersonStore
@@ -285,22 +284,6 @@ def test_open_promises_from_older_1_1s_never_grow_the_brief(tmp_path: Path) -> N
     assert estimate_tokens(messages[0].content + messages[1].content) < room
 
 
-def test_a_note_from_a_removed_template_lists_its_records_in_the_kinds_own_order() -> None:
-    """A note keeps its template's id; a template removed since gives no section order, so its
-    records are read in the kinds' own order (tasks, decisions, questions)."""
-    assert _record_kinds("a-template-since-removed") == list(ALL_KINDS)
-    items = [
-        StoredItem("q", "open_question", "Can the limit go to 500?", None, None, ("u",), "open"),
-        StoredItem("d", "decision", "Hire two contractors.", None, None, ("u",), "open"),
-        StoredItem("t", "action_item", "Send the quote", "You", "Friday", ("u",), "open"),
-    ]
-    assert open_records_text(items, "a-template-since-removed").splitlines() == [
-        "- You: Send the quote (due Friday)",
-        "- Decision: Hire two contractors.",
-        "- Open question: Can the limit go to 500?",
-    ]
-
-
 def test_a_brief_shares_the_busy_rule_with_asking(tmp_path: Path) -> None:
     f = Folder(tmp_path)
     slot = JobSlot()
@@ -389,13 +372,3 @@ def test_a_note_job_begun_between_the_checks_and_the_take_goes_first(tmp_path: P
     service = f.service(provider, note_busy=lambda: next(writing), slot=slot)
     assert service.write_brief(f.priya.id) == {"ok": False, "reason": "note"}
     assert not slot.busy() and provider.calls == []
-
-
-def test_a_task_is_led_once_by_who_owes_it_and_says_its_due_date_once() -> None:
-    """A note's open task as the brief reads it (A13 v3's only source of promises)."""
-    assert owed("Send the quote", "You", "by Friday") == "You: Send the quote (due by Friday)"
-    assert owed("Them: tell marketing", "Them", None) == "Them: tell marketing"
-    assert owed("you : book the room by Monday", "You", "by Monday") == (
-        "You: book the room by Monday"
-    )
-    assert owed("Share the deck", None, "soon") == "Share the deck (due soon)"  # no one took it

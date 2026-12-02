@@ -42,7 +42,7 @@ BriefState = Literal["written", "unchecked"]
 _MARKER = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 _LEAD = re.compile(r"^([^:\n]{1,60}):[*_]*\s+")
 _LEAD_WORDS = 4  # or the person's name's words, when it has more
-# A task among a note's records, led by its stored owner (`services.people.owed`), and the due
+# A task among a note's records, led by its stored owner (`notes.brief_sources.owed`), and the due
 # date `owed` adds, which is not what the task is about.
 _TASK = re.compile(r"^- (You|Them): (.+)$", re.MULTILINE)
 _DUE = re.compile(r"\s*\(due [^)]*\)\s*$", re.IGNORECASE)
@@ -71,6 +71,10 @@ class BriefResult:
     model: str
     prompt_version: str
     seconds: float
+    dropped: int = 0  # the points the check removed
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cached_tokens: int = 0
 
 
 def brief_settings(llm: LlmSettings) -> LlmSettings:
@@ -207,4 +211,15 @@ def write_brief(
         meetings=len(sources),
         seconds=round(reply.seconds, 1),
     )
-    return BriefResult(state, tuple(kept), tuple(sources), model, version, reply.seconds)
+    return BriefResult(
+        state,
+        tuple(kept),
+        tuple(sources),
+        model,
+        version,
+        reply.seconds,
+        dropped=sum(dropped.values()),
+        tokens_in=reply.tokens_in,
+        tokens_out=reply.tokens_out,
+        cached_tokens=reply.cached_tokens,
+    )

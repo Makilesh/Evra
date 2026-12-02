@@ -1,0 +1,471 @@
+"""Topic, detail and catch-up answers in My meetings (A15, spec §5.5). A topic is answered from the
+owner's notes, each read as the prep brief reads one; a detail from the lines of the one to three
+meetings whose notes best match the question; "catch me up" is the prep brief (A13 v3) unchanged.
+Code finds the evidence before any model call, so a topic no note covers gives None and no call is
+made. Every point of an answer is checked against the notes or lines it cites, as a note's points
+are against their lines. Logs carry sources, states, counts and seconds, never a question, a note,
+a line, a title, a name or an answer."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Literal
+
+import structlog
+
+from evra.assistant.compose import EVIDENCE_TOKENS, Turn, compose, long_date
+from evra.config import LlmSettings
+from evra.llm.cancel import Cancel
+from evra.llm.prompt_files import load_part
+from evra.llm.provider import ChatMessage, LlmError, LlmProvider
+from evra.llm.schemas import AssistantAnswer
+from evra.notes.ask import AnswerState, excerpt_ids
+from evra.notes.bm25 import Bm25, tokenize
+from evra.notes.brief import brief_settings, write_brief
+from evra.notes.brief_sources import brief_sources, note_with_records
+from evra.notes.context import ELLIPSIS, as_data, estimate_tokens
+from evra.notes.semantic import Embedder, as_query, cosine
+from evra.notes.structured import chat_structured
+from evra.notes.validate import NEARBY, CheckedBullet, Grounder
+from evra.store.items import ItemStore
+from evra.store.meetings import MeetingStore, Utterance
+from evra.store.notes import NoteStore
+from evra.store.people import Person
+from evra.transcribe.cli import format_ms
+from evra.transcribe.labels import speaker_label
+
+log = structlog.get_logger(__name__)
+
+TOPIC_TASK = "Given a question about meetings, retrieve the note points that answer it"
+TOPIC_MIN_SCORE = 0.5  # calibrated in Task 14
+DETAIL_MEETINGS = 3
+DETAIL_WINDOW_TOKENS = 3000
+ANSWER_OUTPUT_TOKENS = 1024
+# Words that only frame a question ("What did we discuss about …", "Did anyone mention …"),
+# tokenized as the notes are: a note line that says them is no closer to the topic. Set with
+# TOPIC_MIN_SCORE in Task 14.
+QUESTION_WORDS = frozenset(
+    tokenize("talk regarding came come discuss mention anyone anything decide choose think")
+)
+
+
+@dataclass(frozen=True)
+class Evidence:
+    source: Literal["notes", "lines"]
+    text: str  # the <notes> or <lines> blocks, made inert
+    aliases: Mapping[str, str]  # "m:k" → meeting id, or "u:k" → utterance id
+    texts: Mapping[str, str]  # alias → its note or line text, as the check reads it
+    meeting_of: Mapping[str, str]  # alias → meeting id
+    read: int  # the notes read, or the meetings whose lines were read
+    searched: int  # the meetings searched
+
+
+@dataclass(frozen=True)
+class Point:
+    text: str
+    meeting_ids: tuple[str, ...]
+    utterance_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class GroundedResult:
+    state: AnswerState  # "answered", "not_found" or "unchecked" (no point passed the check)
+    points: tuple[Point, ...]
+    read: int
+    searched: int
+    source: str
+    dropped: int  # the points the check removed
+    prompt_version: str  # "" when no call was made
+    tokens_in: int
+    tokens_out: int
+    cached_tokens: int
+    seconds: float
+
+
+@dataclass(frozen=True)
+class _Note:
+    meeting: Mapping[str, Any]
+    text: str  # as the brief reads it: the note's points, then its records still open
+    lines: tuple[str, ...]  # each point and record line, without its "- "
+
+
+def _one_line(text: str) -> str:
+    return " ".join(as_data(text).split())
+
+
+def _head(alias: str, meeting: Mapping[str, Any]) -> str:
+    """A block's head: "[m:k] {title} · {date}"."""
+    day = datetime.fromtimestamp(_started(meeting) / 1000).date().isoformat()
+    return f"[{alias}] {_one_line(str(meeting['title']))} · {day}"
+
+
+def _started(meeting: Mapping[str, Any]) -> int:
+    return int(meeting["started_at"])
+
+
+def _notes(conn: sqlite3.Connection, meetings: Sequence[Mapping[str, Any]]) -> list[_Note]:
+    """The meetings' current notes in the meetings' order, each read as the brief reads one; a
+    meeting with no note, or a note with nothing in it, is left out."""
+    store, items = NoteStore(conn), ItemStore(conn)
+    found: list[_Note] = []
+    for meeting in meetings:
+        note = store.current_note(str(meeting["id"]))
+        if note is None:
+            continue
+        text = note_with_records(note, items.for_generation(note.generation_id))
+        if text:
+            lines = tuple(line.removeprefix("- ") for line in text.split("\n"))
+            found.append(_Note(meeting, text, lines))
+    return found
+
+
+def _coverage(lines: Sequence[str], question: str) -> list[float]:
+    """How much of the question each line covers: its BM25 over every line given, divided by
+    what an average-length line holding each of the question's terms once would score (at tf 1
+    and the average length, a term's BM25 is its IDF), capped at 1. A term no line holds counts
+    at the highest IDF there is, so a line matching one word of a two-word topic no note covers
+    ("office move") stays well short. Words that only frame a question are left out of it."""
+    terms = [t for t in dict.fromkeys(tokenize(question)) if t not in QUESTION_WORDS]
+    bm25 = Bm25([tokenize(line) for line in lines])
+    most = sum(bm25.idf(t) for t in terms)
+    if not most:
+        return [0.0] * len(lines)
+    return [min(1.0, score / most) for score in bm25.scores(terms)]
+
+
+def _with_meaning(
+    scores: Sequence[float], lines: Sequence[str], question: str, embedder: Embedder
+) -> list[float]:
+    """Each line's word score plus its cosine to the whole question as a query (never below 0);
+    the word scores alone when embedding fails."""
+    try:
+        query, *vectors = embedder.vectors([as_query(question, TOPIC_TASK), *lines])
+    except LlmError as exc:  # still answered, by words alone
+        log.info("semantic_check_skipped", error=type(exc).__name__)
+        return list(scores)
+    return [s + max(0.0, cosine(query, v)) for s, v in zip(scores, vectors, strict=True)]
+
+
+def _note_scores(notes: Sequence[_Note], question: str, embedder: Embedder | None) -> list[float]:
+    """Each note's score: the best score among its point and record lines."""
+    lines = [line for note in notes for line in note.lines]
+    scores = _coverage(lines, question)
+    if embedder is not None:
+        scores = _with_meaning(scores, lines, question, embedder)
+    best: list[float] = []
+    start = 0
+    for note in notes:
+        best.append(max(scores[start : start + len(note.lines)], default=0.0))
+        start += len(note.lines)
+    return best
+
+
+def _notes_block(alias: str, note: _Note) -> str:
+    return f"<notes>\n{_head(alias, note.meeting)}\n{as_data(note.text)}\n</notes>"
+
+
+def note_evidence(
+    conn: sqlite3.Connection,
+    meetings: Sequence[Mapping[str, Any]],
+    question: str,
+    embedder: Embedder | None,
+) -> Evidence | None:
+    """The notes of `meetings` that answer a topic question, as <notes> blocks headed "[m:k]
+    {title} · {date}", m:1 the newest. None when no point or record line scores TOPIC_MIN_SCORE:
+    no note covers the topic, and no model call follows. All the notes are read when they fit
+    EVIDENCE_TOKENS; otherwise the best ones, best first, each whole, while they fit (a note
+    that would not fit is passed over)."""
+    notes = _notes(conn, meetings)
+    scores = _note_scores(notes, question, embedder)
+    if max(scores, default=0.0) < TOPIC_MIN_SCORE:
+        log.info("evidence_read", source="notes", searched=len(meetings), read=0, found=False)
+        return None
+    widest = f"m:{len(notes)}"  # a block's size is counted before its number is known
+    used = 0
+    chosen: list[int] = []
+    for i in sorted(range(len(notes)), key=lambda i: -scores[i]):  # ties: in the given order
+        cost = estimate_tokens(_notes_block(widest, notes[i])) + 1  # and the blank line after
+        if used + cost <= EVIDENCE_TOKENS:
+            chosen.append(i)
+            used += cost
+    chosen.sort(key=lambda i: (-_started(notes[i].meeting), i))
+    aliases: dict[str, str] = {}
+    texts: dict[str, str] = {}
+    blocks: list[str] = []
+    for k, i in enumerate(chosen, start=1):
+        alias = f"m:{k}"
+        aliases[alias] = str(notes[i].meeting["id"])
+        texts[alias] = notes[i].text
+        blocks.append(_notes_block(alias, notes[i]))
+    log.info("evidence_read", source="notes", searched=len(meetings), read=len(chosen), found=True)
+    return Evidence(
+        source="notes",
+        text="\n\n".join(blocks),
+        aliases=aliases,
+        texts=texts,
+        meeting_of=dict(aliases),
+        read=len(chosen),
+        searched=len(meetings),
+    )
+
+
+def _lines_block(
+    alias: str,
+    meeting: Mapping[str, Any],
+    utterances: Sequence[Utterance],
+    chosen: set[str],
+    first: int,
+) -> tuple[str, list[tuple[str, Utterance]]]:
+    """A meeting's chosen lines as a <lines> block headed "[m:k] {title} · {date}", in time
+    order, numbered from u:{first}, with an ellipsis where lines are left out between them; and
+    each line's alias."""
+    rows = [_head(alias, meeting)]
+    numbered: list[tuple[str, Utterance]] = []
+    skipped = False
+    for u in sorted(utterances, key=lambda u: (u.start_ms, u.seq)):
+        if u.id not in chosen:
+            skipped = bool(numbered)
+            continue
+        if skipped:
+            rows.append(ELLIPSIS)
+            skipped = False
+        line_alias = f"u:{first + len(numbered)}"
+        numbered.append((line_alias, u))
+        label = speaker_label(u.channel)
+        rows.append(f"[{line_alias}] [{format_ms(u.start_ms)}] {label}: {_one_line(u.text)}")
+    return "<lines>\n" + "\n".join(rows) + "\n</lines>", numbered
+
+
+def _utterances(store: MeetingStore, meeting_id: str) -> list[Utterance]:
+    version = store.current_transcript_version(meeting_id)
+    return store.utterances(version) if version else []
+
+
+def line_evidence(
+    conn: sqlite3.Connection,
+    meetings: Sequence[Mapping[str, Any]],
+    question: str,
+    embedder: Embedder | None,
+) -> Evidence | None:
+    """The lines that answer a detail question, from the DETAIL_MEETINGS meetings whose notes
+    score best for it (ties go to the given order; a meeting with no note scores 0): in each,
+    A12's window search within DETAIL_WINDOW_TOKENS. <lines> blocks headed "[m:k] {title} ·
+    {date}", m:1 the newest, their lines numbered u:1…u:N across all of them. None when no
+    window scores above 0."""
+    notes = _notes(conn, meetings)
+    score_of = dict(
+        zip(
+            (str(n.meeting["id"]) for n in notes),
+            _note_scores(notes, question, embedder),
+            strict=True,
+        )
+    )
+    ranked = sorted(range(len(meetings)), key=lambda i: -score_of.get(str(meetings[i]["id"]), 0.0))
+    picked = sorted(ranked[:DETAIL_MEETINGS], key=lambda i: (-_started(meetings[i]), i))
+    store = MeetingStore(conn)
+    aliases: dict[str, str] = {}
+    texts: dict[str, str] = {}
+    meeting_of: dict[str, str] = {}
+    blocks: list[str] = []
+    for i in picked:
+        meeting_id = str(meetings[i]["id"])
+        utterances = _utterances(store, meeting_id)
+        chosen = excerpt_ids(utterances, question, DETAIL_WINDOW_TOKENS, embedder=embedder)
+        if not chosen:
+            continue
+        head = f"m:{len(blocks) + 1}"
+        block, numbered = _lines_block(head, meetings[i], utterances, chosen, len(aliases) + 1)
+        blocks.append(block)
+        for alias, u in numbered:
+            aliases[alias] = u.id
+            texts[alias] = u.text
+            meeting_of[alias] = meeting_id
+    found = bool(blocks)
+    log.info("evidence_read", source="lines", searched=len(meetings), read=len(blocks), found=found)
+    if not found:
+        return None
+    return Evidence(
+        source="lines",
+        text="\n\n".join(blocks),
+        aliases=aliases,
+        texts=texts,
+        meeting_of=meeting_of,
+        read=len(blocks),
+        searched=len(meetings),
+    )
+
+
+def _now(now: datetime) -> str:
+    """<now> as the plan call reads it (A14): "2026-11-27 Fri 17:00"."""
+    weekday = long_date(now.date())[:3]  # the long date starts with the weekday's name
+    return f"<now>{now:%Y-%m-%d} {weekday} {now:%H:%M}</now>"
+
+
+def _messages(
+    system: str, turns: Sequence[Turn], evidence: Evidence, question: str, now: datetime
+) -> tuple[list[ChatMessage], str]:
+    """The system block, the earlier turns, then one user message: the evidence, the time now,
+    A15's task with its schema, and the question. Only the last message changes between two
+    questions on the same turns, so Ollama reuses the rest."""
+    a15 = load_part("a15_answer")
+    last = "\n".join(
+        [
+            evidence.text,
+            _now(now),
+            "",
+            a15.render(
+                schema=json.dumps(AssistantAnswer.model_json_schema(), separators=(",", ":"))
+            ),
+            "",
+            f"<question>\n{as_data(question)}\n</question>",
+        ]
+    )
+    version = f"{load_part('a20_meetings').version}+{a15.version}"
+    return compose(system, turns, last).messages, version
+
+
+def _point(checked: CheckedBullet, evidence: Evidence) -> Point:
+    """A kept point with the meetings, and for lines the lines, it cites: each once, in order."""
+    cited = checked.citations  # aliases, as the check was given them
+    meetings = tuple(dict.fromkeys(evidence.meeting_of[a] for a in cited))
+    lines = tuple(dict.fromkeys(evidence.aliases[a] for a in cited))
+    return Point(checked.text, meetings, lines if evidence.source == "lines" else ())
+
+
+def answer_grounded(
+    provider: LlmProvider,
+    *,
+    model: str,
+    system: str,
+    turns: Sequence[Turn],
+    evidence: Evidence,
+    question: str,
+    now: datetime,
+    people: Sequence[str],
+    cancel: Cancel,
+) -> GroundedResult:
+    """One A15 JSON call on the evidence, then every point checked against the notes or lines it
+    cites (`people`, the names of who the meetings were with, may be said without a line saying
+    them). Notes are separate meetings, so a name or number in another note never counts
+    (nearby=0); a line's neighbours do. "not_found" when the model finds nothing, "unchecked"
+    when no point passes. A cut-off reply raises NoteCutOff, invalid JSON gets one A9 repair,
+    and a stop raises LlmCancelled."""
+    messages, version = _messages(system, turns, evidence, question, now)
+    reply = chat_structured(
+        provider,
+        model,
+        messages,
+        AssistantAnswer,
+        max_output_tokens=ANSWER_OUTPUT_TOKENS,
+        invalid_event="assistant_json_invalid",
+        reply_tokens=ANSWER_OUTPUT_TOKENS,
+        cancel=cancel,
+    )
+    if reply.repair_version:
+        version = f"{version}+{reply.repair_version}"
+    answer = reply.value
+    points: list[Point] = []
+    dropped: Counter[str] = Counter()
+    state: AnswerState = "not_found"
+    if answer.found and answer.points:
+        grounder = Grounder(
+            aliases={alias: alias for alias in evidence.texts},
+            utterance_text=evidence.texts,
+            people=people,
+            nearby=0 if evidence.source == "notes" else NEARBY,
+        )
+        for checked, reason in grounder.check_all(answer.points):
+            if checked is None:
+                dropped[reason] += 1
+            else:
+                points.append(_point(checked, evidence))
+        state = "answered" if points else "unchecked"
+    removed = sum(dropped.values())
+    log.info(
+        "grounded_answered",
+        source=evidence.source,
+        state=state,
+        kept=len(points),
+        dropped=removed,
+        reasons=dict(dropped),
+        read=evidence.read,
+        searched=evidence.searched,
+        seconds=round(reply.seconds, 2),
+        cached_tokens=reply.cached_tokens,
+    )
+    return GroundedResult(
+        state=state,
+        points=tuple(points),
+        read=evidence.read,
+        searched=evidence.searched,
+        source=evidence.source,
+        dropped=removed,
+        prompt_version=version,
+        tokens_in=reply.tokens_in,
+        tokens_out=reply.tokens_out,
+        cached_tokens=reply.cached_tokens,
+        seconds=reply.seconds,
+    )
+
+
+def catch_up(
+    provider: LlmProvider,
+    conn: sqlite3.Connection,
+    *,
+    model: str,
+    person: Person,
+    llm: LlmSettings,
+    cancel: Cancel,
+) -> GroundedResult:
+    """Catch me up on `person`: the prep brief (A13 v3) unchanged, over the notes of their newest
+    1:1s that have one, its points citing those meetings. Someone with no note yet gives
+    "not_found" with nothing searched, and no call is made."""
+    sources = brief_sources(conn, person)
+    if not sources:
+        log.info("catch_up_answered", state="not_found", notes=0)
+        return GroundedResult(
+            state="not_found",
+            points=(),
+            read=0,
+            searched=0,
+            source="notes",
+            dropped=0,
+            prompt_version="",
+            tokens_in=0,
+            tokens_out=0,
+            cached_tokens=0,
+            seconds=0.0,
+        )
+    brief = write_brief(
+        provider,
+        model=model,
+        person=person.name,
+        sources=sources,
+        settings=brief_settings(llm),
+        cancel=cancel,
+    )
+    meeting_of = {source.alias: source.meeting_id for source in brief.sources}
+    points = tuple(
+        Point(p.text, tuple(dict.fromkeys(meeting_of[a] for a in p.citations)), ())
+        for p in brief.points
+    )
+    state: AnswerState = "answered" if brief.state == "written" else "unchecked"
+    log.info("catch_up_answered", state=state, notes=len(sources), kept=len(points))
+    return GroundedResult(
+        state=state,
+        points=points,
+        read=len(sources),
+        searched=len(sources),
+        source="notes",
+        dropped=brief.dropped,
+        prompt_version=brief.prompt_version,
+        tokens_in=brief.tokens_in,
+        tokens_out=brief.tokens_out,
+        cached_tokens=brief.cached_tokens,
+        seconds=brief.seconds,
+    )

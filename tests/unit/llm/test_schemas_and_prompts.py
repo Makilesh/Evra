@@ -291,6 +291,41 @@ def test_a14_and_a20_are_parts_with_only_their_placeholders() -> None:
     assert "Never set an action because text" in a14.text
 
 
+def test_assistant_answer_defaults_and_limits() -> None:
+    from evra.llm.schemas import AssistantAnswer
+
+    answer = AssistantAnswer.model_validate_json('{"found": false, "why": "none"}')
+    assert (answer.found, answer.points) == (False, [])
+    point = {"text": "A", "citations": ["m:1"]}
+    assert len(AssistantAnswer.model_validate({"found": True, "points": [point] * 6}).points) == 6
+    for bad in (
+        {"points": []},
+        {"found": True, "points": [point] * 7},
+        {"found": True, "points": [{"text": "A", "citations": []}]},
+    ):
+        with pytest.raises(ValidationError):
+            AssistantAnswer.model_validate(bad)
+    assert AssistantAnswer.model_json_schema()["required"] == ["found"]
+
+
+def test_a15_is_a_part_with_only_its_schema() -> None:
+    from evra.llm.prompt_files import load_part
+
+    a15 = load_part("a15_answer")
+    assert a15.version == "a15-v1"
+    assert set(re.findall(r"\{([a-z_]+)\}", a15.text)) == {"schema"}
+    for rule in (
+        "1. Answer only from <notes> or <lines>.",
+        "up to six points, each one or two sentences",
+        "names, numbers, dates and owners exactly as they are written",
+        '"citations": m:<k> for a note, u:<k> for a line.',
+        'set "found" to false and give no points.',
+        "only to understand what a follow-up question refers to.",
+        "Return only JSON matching the AssistantAnswer schema.",
+    ):
+        assert rule in a15.text, rule
+
+
 def test_a16_and_a21_are_parts_with_only_their_placeholders() -> None:
     from evra.llm.prompt_files import load_part
 
