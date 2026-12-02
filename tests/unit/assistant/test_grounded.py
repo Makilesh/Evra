@@ -150,7 +150,8 @@ def test_all_notes_read_when_they_fit(loaded: Loaded) -> None:
     assert evidence.text.count("<notes>\n") == evidence.text.count("\n</notes>") == 8
     m2 = alias_of(evidence, ids["m2"])
     title = MeetingStore(conn).get_meeting(ids["m2"])["title"]
-    assert f"<notes>\n[{m2}] {title} · 2026-11-05\n- Agreed to freeze" in evidence.text
+    head = f"[{m2}] {title} · 2026-11-05 · with Sam Okafor"
+    assert f"<notes>\n{head}\n- Agreed to freeze" in evidence.text
     # each note read as the brief reads one: its points, then its records still open
     note = evidence.texts[m2]
     assert "- The payments API handles 1,200 requests per second at peak" in note

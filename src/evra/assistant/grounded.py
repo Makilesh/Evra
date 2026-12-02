@@ -99,9 +99,12 @@ def _one_line(text: str) -> str:
 
 
 def _head(alias: str, meeting: Mapping[str, Any]) -> str:
-    """A block's head: "[m:k] {title} · {date}"."""
+    """A block's head: "[m:k] {title} · {date}", then " · with {name}" when the owner has said
+    who the meeting was with, so a "Them: …" line in one of several 1:1s has a name."""
     day = datetime.fromtimestamp(_started(meeting) / 1000).date().isoformat()
-    return f"[{alias}] {_one_line(str(meeting['title']))} · {day}"
+    head = f"[{alias}] {_one_line(str(meeting['title']))} · {day}"
+    name = meeting.get("with_name")
+    return f"{head} · with {_one_line(str(name))}" if name else head
 
 
 def _started(meeting: Mapping[str, Any]) -> int:
@@ -176,10 +179,10 @@ def note_evidence(
     embedder: Embedder | None,
 ) -> Evidence | None:
     """The notes of `meetings` that answer a topic question, as <notes> blocks headed "[m:k]
-    {title} · {date}", m:1 the newest. None when no point or record line scores TOPIC_MIN_SCORE:
-    no note covers the topic, and no model call follows. All the notes are read when they fit
-    EVIDENCE_TOKENS; otherwise the best ones, best first, each whole, while they fit (a note
-    that would not fit is passed over)."""
+    {title} · {date} · with {name}" (`_head`), m:1 the newest. None when no point or record line
+    scores TOPIC_MIN_SCORE: no note covers the topic, and no model call follows. All the notes
+    are read when they fit EVIDENCE_TOKENS; otherwise the best ones, best first, each whole,
+    while they fit (a note that would not fit is passed over)."""
     notes = _notes(conn, meetings)
     scores = _note_scores(notes, question, embedder)
     if max(scores, default=0.0) < TOPIC_MIN_SCORE:
@@ -221,9 +224,9 @@ def _lines_block(
     chosen: set[str],
     first: int,
 ) -> tuple[str, list[tuple[str, Utterance]]]:
-    """A meeting's chosen lines as a <lines> block headed "[m:k] {title} · {date}", in time
-    order, numbered from u:{first}, with an ellipsis where lines are left out between them; and
-    each line's alias."""
+    """A meeting's chosen lines as a <lines> block under its head (`_head`), in time order,
+    numbered from u:{first}, with an ellipsis where lines are left out between them; and each
+    line's alias."""
     rows = [_head(alias, meeting)]
     numbered: list[tuple[str, Utterance]] = []
     skipped = False
@@ -254,8 +257,8 @@ def line_evidence(
 ) -> Evidence | None:
     """The lines that answer a detail question, from the DETAIL_MEETINGS meetings whose notes
     score best for it (ties go to the given order; a meeting with no note scores 0): in each,
-    A12's window search within DETAIL_WINDOW_TOKENS. <lines> blocks headed "[m:k] {title} ·
-    {date}", m:1 the newest, their lines numbered u:1…u:N across all of them. None when no
+    A12's window search within DETAIL_WINDOW_TOKENS. <lines> blocks headed as notes are
+    (`_head`), m:1 the newest, their lines numbered u:1…u:N across all of them. None when no
     window scores above 0."""
     notes = _notes(conn, meetings)
     score_of = dict(
