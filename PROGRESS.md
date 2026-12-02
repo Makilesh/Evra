@@ -2,6 +2,12 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-03 — The Assistant page, step 1: the page drawn (branch `assistant-page`)
+
+- **DESIGN.md:** a new Assistant section settles the page before any window code: the rail item (Ctrl J), the head with its title and Chats list, the thread on the note sheet (questions as band rows, list answers as the rows themselves, grounded points with their meetings or lines, General answers labelled and streamed), the box with its switch, `/` picker and Don't save, the empty thread's starters, and every honest state. People and a person's page leave it; the "with" control gains Rename everywhere and Remove from all meetings, asked first in place.
+- **The Chats list's width:** a column from a 68rem page (a window about 1,350px wide), a panel below that, so the thread keeps the sheet's three columns with a point cell of about 300px beside the column, and the default 1100px window keeps the whole sheet.
+- **Mockups:** twelve states (A1–A12) in light and dark, at 1100×720 and 720×480, with the column at 1440×900, drawn from the built tokens on the assistant test set's synthetic meetings and looked at in a headless browser. Published as a private artifact for the owner to look at, outside the repository.
+
 ## 2026-12-01 — The Assistant page: design approved; step 0 (branch `assistant-page`, from `develop`)
 
 - **Merged:** `small-window-fixes` into `develop` (`69287c7`). `main` stays at `a86c9c8`.
