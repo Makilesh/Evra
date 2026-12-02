@@ -1,6 +1,6 @@
-"""One question or brief at a time (BUILD.md §8.3): the slot asking and the prep brief share, and
-the one a note job waits for before its first model call. Its own module, since all three
-services use it and the meeting service can't import asking's."""
+"""One question or assistant reply at a time (BUILD.md §8.3): the slot asking and the Assistant
+share, and the one a note job waits for before its first model call. Its own module, since all
+three services use it and the meeting service can't import asking's."""
 
 from __future__ import annotations
 
@@ -12,16 +12,16 @@ import structlog
 
 log = structlog.get_logger(__name__)
 
-# Why a wait for the slot ended: no question or brief holds it, the app is closing (no job runs
+# Why a wait for the slot ended: no question or reply holds it, the app is closing (no job runs
 # from then on), or one still held it when the time ran out.
 WaitEnd = Literal["free", "closing", "timeout"]
 
 
 class JobSlot:
-    """One question or brief at a time (BUILD.md §8.3). A job takes the slot before its thread
-    starts and gives it back once its result is stored; while the slot is taken, or once the app
-    is closing, the next job is refused as "busy". A note job takes nothing: it waits for the slot
-    to be free (`wait_free`), and no question or brief starts while a note is being written."""
+    """One question or assistant reply at a time (BUILD.md §8.3). A job takes the slot before its
+    thread starts and gives it back once its result is stored; while the slot is taken, or once
+    the app is closing, the next job is refused as "busy". A note job takes nothing: it waits for
+    the slot to be free (`wait_free`), and no question or reply starts while a note is written."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -46,7 +46,7 @@ class JobSlot:
             return self._taken or self._closing
 
     def wait_free(self, timeout: float) -> WaitEnd:
-        """Wait up to `timeout` seconds until no question or brief holds the slot, and say why the
+        """Wait up to `timeout` seconds until no question or reply holds the slot, and say why the
         wait ended (`WaitEnd`). Waiting takes nothing; a wait that had to wait is logged."""
         started = time.monotonic()
         with self._lock:

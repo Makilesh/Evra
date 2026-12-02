@@ -1,7 +1,7 @@
 """One reply of the Assistant on its own thread (Task 9, RULING 20). It runs `run_reply` and sends
 each stage to the window as it starts. Its text goes out in batches every BATCH_S, and is kept,
-so a chat opened meanwhile shows it. The outcome is stored, then sent. After a chat's first
-answer, a title is proposed (A19).
+so a chat opened meanwhile shows it. The outcome is stored with the stages it took (RULING 22),
+then sent. After a chat's first answer, a title is proposed (A19).
 
 A watcher ends the reply once a recording starts. The owner's Stop shows "Stopped" at once. A
 question that arrives while the title is written takes the slot from it. Logs carry the mode,
@@ -167,13 +167,13 @@ class Reply:
 
     def view(self, conn: sqlite3.Connection, message: Message) -> dict[str, Any]:
         """The answer as it is now: while it is written, its state, its text so far and its
-        stage; once stored, as stored, with the steps it took and the CPU notice."""
+        stage; once stored, as stored (its steps kept with it) with the CPU notice."""
         with self._lock:
             live = self._live() if self._phase == "reply" else None
-            stages, cpu = list(self._stages), self._cpu
+            cpu = self._cpu
         if live is not None:
             return self._live_view(conn, live)
-        return message_view(conn, message, stages=stages, cpu=cpu)
+        return message_view(conn, message, cpu=cpu)
 
     # --- the reply's own thread ----------------------------------------------------------------
 
@@ -284,14 +284,18 @@ class Reply:
             self._thinking.append(thinking)
 
     def _store(self, conn: sqlite3.Connection, chats: Chats, outcome: Outcome) -> Message | None:
-        """Send the text still waiting, store the outcome, then send it. None when it was not
+        """Send the text still waiting, store the outcome with the steps it took in its answer
+        (RULING 22; one that took none is stored as it is), then send it. None when it was not
         stored: the chat is gone, or the database refused (the window still hears)."""
         with self._sending:
             with self._lock:
                 self._phase = "stored"
                 self._stage = None
+                stages = [dict(s) for s in self._stages]
             self._send_waiting()
         fields = _fields(outcome)
+        if stages:
+            fields["answer"] = {**(outcome.answer or {}), "stages": stages}
         try:
             stored = chats.update(self.answer_id, **fields)
         except KeyError:  # deleted meanwhile

@@ -52,7 +52,7 @@ _MODES: dict[str, ChatMode] = {"meetings": "meetings", "general": "general"}
 _PRESETS: dict[str, Preset] = {name: name for name in get_args(Preset)}
 _STEERS: dict[str, Steer] = {name: name for name in get_args(Steer)}
 _PICKS = ("choice", "chip")
-# a General answer given again starts over: everything its outcome sets goes back to nothing
+# a General answer given again starts over: all its outcome set goes, the stages in its answer too
 _ANEW: dict[str, Any] = {
     "state": "asking", "text": "", "answer": None, "coverage": None, "action": None,
     "reason": None, "model": None, "prompt_version": None, "tokens_in": None,

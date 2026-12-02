@@ -64,7 +64,7 @@ def title_settings(llm: LlmSettings) -> LlmSettings:
 
 def as_lines(texts: Iterable[str], limit: int) -> str:
     """Texts as "- " lines, whole lines only, at most `limit` characters: how a note is read
-    into a prompt (the title here, a person's brief in `services.people`)."""
+    into a prompt (the title here; the brief's notes and records in `notes.brief_sources`)."""
     lines: list[str] = []
     used = 0
     for text in texts:

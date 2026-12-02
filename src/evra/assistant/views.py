@@ -1,7 +1,8 @@
-"""What the window shows of the Assistant (Task 9; RULINGs 5, 10, 16): a chat as the chats list
-shows it, and a message as the thread shows it. A My meetings answer's points, lists, ask-back,
-chips and offer are read from its stored answer exactly as `evra.assistant.answer_json` wrote
-them. The meetings and lines a point cites, and a list's records and meetings, are read from the
+"""What the window shows of the Assistant (Task 9; RULINGs 5, 10, 16, 22): a chat as the chats
+list shows it, and a message as the thread shows it. A My meetings answer's points, lists,
+ask-back, chips and offer are read from its stored answer exactly as `evra.assistant.answer_json`
+wrote them, and an answer's stages as the reply kept them there. The meetings and lines a point
+cites, and a list's records and meetings, are read from the
 database as the view is built, under their names today; one deleted since is left out. Promise
 rows go out as ids: the window shows them from its one list of promises (RC7). Everything here
 is the owner's content, for their window only: nothing logs."""
@@ -44,14 +45,16 @@ def message_view(
     *,
     live_text: str | None = None,
     stage: Stage | None = None,
-    stages: Sequence[Mapping[str, Any]] = (),
+    stages: Sequence[Mapping[str, Any]] | None = None,
     cpu: bool = False,
 ) -> dict[str, Any]:
     """A question or an answer as the thread shows it. While an answer is written, `live_text` is
-    its text so far and `stage` the step it is on; `stages` are the steps it took ({"stage",
-    "count"}) and `cpu` the notice that the model is partly on the CPU (spec §5.9). A My meetings
-    answer's own text is "": the window draws it from the points and lists."""
+    its text so far, `stage` the step it is on and `stages` the steps taken so far ({"stage",
+    "count"}); once it is stored, its stages are the ones kept in its answer (RULING 22). `cpu`
+    is the notice that the model is partly on the CPU (spec §5.9), shown live only. A My
+    meetings answer's own text is "": the window draws it from the points and lists."""
     answer = message.answer or {}
+    taken = answer.get("stages") if stages is None else stages
     return {
         "id": message.id,
         "chat_id": message.chat_id,
@@ -63,7 +66,7 @@ def message_view(
         "created_at": message.created_at,
         "reason": message.reason,
         "stage": stage,
-        "stages": [dict(s) for s in stages],
+        "stages": [dict(s) for s in taken or []],
         "coverage": message.coverage,
         "points": _points(conn, answer.get("points") or []),
         "lists": _lists(conn, answer.get("lists") or []),
