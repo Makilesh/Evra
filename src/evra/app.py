@@ -17,8 +17,8 @@ from evra.constants import APP_NAME
 from evra.logging_setup import LOG_FILE_NAME, configure_logging
 from evra.paths import AppPaths, resolve_paths
 from evra.services.ask import AskService
+from evra.services.assistant import AssistantService
 from evra.services.meetings import MeetingService
-from evra.services.people import PeopleService
 from evra.services.slot import JobSlot
 from evra.store.db import connect
 from evra.store.items import ItemStore
@@ -52,7 +52,7 @@ class App:
     debug: bool
     service: MeetingService
     asker: AskService
-    people: PeopleService
+    assistant: AssistantService
 
 
 def build_app(paths: AppPaths, *, debug: bool) -> App:
@@ -67,17 +67,17 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
     finally:
         conn.close()
     bus = EventBus()
-    slot = JobSlot()  # one question or brief at a time (BUILD.md §8.3); a note job waits for it
+    slot = JobSlot()  # one question or reply at a time (BUILD.md §8.3); a note job waits for it
     service = MeetingService(
         paths=paths, settings=settings, emit=bus.emit, kit=RecordingKit(paths), slot=slot
     )
 
     def recording_busy() -> bool:
-        """A recording loads, runs or stops: no question or brief calls the model meanwhile."""
+        """A recording loads, runs or stops: no question or reply calls the model meanwhile."""
         return service.state()["state"] in ("loading", "recording", "stopping")
 
     def note_busy() -> bool:
-        """The note job runs (speakers, linking, the note, its lists): a question or a brief
+        """The note job runs (speakers, linking, the note, its lists): a question or a reply
         waits for it, as diarization and the model never share the GPU (BUILD.md §8.3). The
         title call after the note does not count, since the note is on screen by then."""
         state: str = service.state()["state"]
@@ -92,7 +92,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         slot=slot,
     )
     asker.recover()
-    people = PeopleService(
+    assistant = AssistantService(
         paths=paths,
         llm=lambda: service.settings.llm,
         emit=bus.emit,
@@ -100,13 +100,14 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         note_busy=note_busy,
         slot=slot,
     )
+    assistant.recover()  # an answer a closed app left being written did not finish
     api = BridgeApi(
         app_name=APP_NAME,
         version=__version__,
         bus=bus,
         control=service,
         asker=asker,
-        people=people,
+        assistant=assistant,
         db_path=paths.db_path,
         mic_lister=service.list_mics,
     )
@@ -119,7 +120,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         debug=debug,
         service=service,
         asker=asker,
-        people=people,
+        assistant=assistant,
     )
 
 
@@ -151,6 +152,7 @@ def run_app(
         finally:  # the window is closed: save a running recording, stop the workers
             app.bus.detach()
             app.asker.shutdown()
+            app.assistant.shutdown()
             app.service.shutdown()
     except Exception as exc:
         # Log the details (redacted per §9.1) and give the user one readable line.
