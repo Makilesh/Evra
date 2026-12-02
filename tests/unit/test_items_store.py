@@ -343,3 +343,33 @@ def test_set_aside_promises_are_listed_apart(
     assert items.set_status(quote2.id, "open")
     assert [p.id for p in items.set_aside_promises()] == [fix2.id]
     assert [p.id for p in items.open_promises()] == [quote2.id]
+
+
+def test_current_records(conn: sqlite3.Connection) -> None:
+    first, vid1 = _meeting(conn)
+    second, vid2 = _meeting(conn)
+    _set_day(conn, first, datetime(2026, 11, 2, 10))
+    _set_day(conn, second, datetime(2026, 11, 9, 10))
+    decision = CheckedItem("decision", "Go with the annual plan.", ("u1",), None, None, None)
+    asked = CheckedItem("open_question", "Who owns the review?", ("u2",), "Them", None, None)
+    _save(conn, first, vid1, [decision, asked])
+    _save(conn, second, vid2, [action("Send the quote", ["u1"])])
+    _save(
+        conn,
+        second,
+        vid2,
+        [
+            CheckedItem("decision", "Keep the old vendor.", ("u1",), None, None, None),
+            CheckedItem("decision", "Pay monthly.", ("u2",), None, None, None),
+        ],
+    )
+    store = ItemStore(conn)
+    assert [r.text for r in store.current_records("decision")] == [
+        "Keep the old vendor.",
+        "Pay monthly.",
+        "Go with the annual plan.",
+    ]
+    assert [(r.kind, r.text, r.meeting_id) for r in store.current_records("open_question")] == [
+        ("open_question", "Who owns the review?", first)
+    ]
+    assert store.current_records("decision")[0].person is None

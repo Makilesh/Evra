@@ -59,6 +59,19 @@ class Promise:
 
 
 @dataclass(frozen=True)
+class Record:
+    id: str
+    kind: ItemKind
+    text: str
+    meeting_id: str
+    meeting_title: str
+    started_at: int
+    person: Person | None
+    utterance_id: str | None
+    start_ms: int | None
+
+
+@dataclass(frozen=True)
 class _Earlier:
     text: str
     citations: tuple[str, ...]
@@ -237,6 +250,36 @@ class ItemStore:
                 )
             )
         return promises
+
+    def current_records(self, kind: Literal["decision", "open_question"]) -> list[Record]:
+        """Every decision or open question from each meeting's current note only, newest meeting
+        first and in the note's order, each with the first transcript line it cites."""
+        table = _TABLES[kind][0]
+        rows = self._conn.execute(
+            f"SELECT a.id, a.text, a.citations_json, m.id AS meeting_id, m.title, m.started_at"
+            f" FROM {table} a JOIN generation g ON g.id = a.generation_id AND g.is_current = 1"
+            f" JOIN meeting m ON m.id = a.meeting_id ORDER BY {_NOTE_ORDER}"
+        ).fetchall()
+        cited = {r["id"]: json.loads(r["citations_json"]) for r in rows}
+        starts = self._line_starts([c for ids in cited.values() for c in ids])
+        people = SpeakerStore(self._conn).people_by_meeting()
+        records: list[Record] = []
+        for r in rows:
+            line = next((c for c in cited[r["id"]] if c in starts), None)
+            records.append(
+                Record(
+                    r["id"],
+                    kind,
+                    r["text"],
+                    r["meeting_id"],
+                    r["title"],
+                    r["started_at"],
+                    people.get(r["meeting_id"]),
+                    line,
+                    None if line is None else starts[line],
+                )
+            )
+        return records
 
     def _line_starts(self, cited: Sequence[str]) -> dict[str, int]:
         """When each cited line starts, for lines in their meeting's current transcript (a
