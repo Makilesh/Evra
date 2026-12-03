@@ -264,7 +264,7 @@ def test_detail_cites_lines_of_their_meeting(loaded: Loaded) -> None:
     assert evidence is not None
     assert evidence.source == "lines" and evidence.searched == 8
     assert 1 <= evidence.read <= DETAIL_MEETINGS
-    # <lines> blocks headed [m:k], the lines numbered u:1…u:N across all of them
+    # <lines> blocks headed [m:k], the lines numbered from u:1 across all of them
     blocks = evidence.text.split("\n\n")
     assert len(blocks) == evidence.read
     seen: list[str] = []
@@ -273,7 +273,7 @@ def test_detail_cites_lines_of_their_meeting(loaded: Loaded) -> None:
         aliases = re.findall(r"^\[(u:\d+)\] \[\d\d:\d\d\] (?:You|Them): ", block, re.MULTILINE)
         assert aliases and len({evidence.meeting_of[a] for a in aliases}) == 1
         seen += aliases
-    assert seen == list(evidence.aliases) == [f"u:{n}" for n in range(1, len(seen) + 1)]
+    assert seen == list(evidence.aliases) and seen[0] == "u:1"  # gaps: test_grounded_gaps.py
     version = MeetingStore(conn).current_transcript_version(ids["m5"])
     assert version is not None
     said = next(u for u in MeetingStore(conn).utterances(version) if "47 minutes" in u.text)

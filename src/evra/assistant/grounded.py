@@ -42,15 +42,20 @@ from evra.transcribe.labels import speaker_label
 log = structlog.get_logger(__name__)
 
 TOPIC_TASK = "Given a question about meetings, retrieve the note points that answer it"
-TOPIC_MIN_SCORE = 0.5  # calibrated in Task 14
+# A note line's score is the share of the question its words cover, plus its cosine to the question
+# when the embedder runs (DECISIONS "The Assistant, step 1 measured"): on the fixture, over each
+# plan's scope, absent topics scored at most 0.81 and present ones at least 0.87. Words alone
+# (embedding failed) keep 0.5.
+TOPIC_MIN_SCORE = 0.85
+TOPIC_MIN_WORDS = 0.5
 DETAIL_MEETINGS = 3
 DETAIL_WINDOW_TOKENS = 3000
 ANSWER_OUTPUT_TOKENS = 1024
 # Words that only frame a question ("What did we discuss about …", "Did anyone mention …"),
-# tokenized as the notes are: a note line that says them is no closer to the topic. Set with
-# TOPIC_MIN_SCORE in Task 14.
+# tokenized as the notes are: a note line that says them is no closer to the topic. "owner" is
+# how the plan's standalone question says "I" (A14).
 QUESTION_WORDS = frozenset(
-    tokenize("talk regarding came come discuss mention anyone anything decide choose think")
+    tokenize("talk regarding came come discuss mention anyone anything decide choose think owner")
 )
 
 
@@ -143,29 +148,33 @@ def _coverage(lines: Sequence[str], question: str) -> list[float]:
 
 def _with_meaning(
     scores: Sequence[float], lines: Sequence[str], question: str, embedder: Embedder
-) -> list[float]:
+) -> list[float] | None:
     """Each line's word score plus its cosine to the whole question as a query (never below 0);
-    the word scores alone when embedding fails."""
+    None when embedding fails."""
     try:
         query, *vectors = embedder.vectors([as_query(question, TOPIC_TASK), *lines])
     except LlmError as exc:  # still answered, by words alone
         log.info("semantic_check_skipped", error=type(exc).__name__)
-        return list(scores)
+        return None
     return [s + max(0.0, cosine(query, v)) for s, v in zip(scores, vectors, strict=True)]
 
 
-def _note_scores(notes: Sequence[_Note], question: str, embedder: Embedder | None) -> list[float]:
-    """Each note's score: the best score among its point and record lines."""
+def _note_scores(
+    notes: Sequence[_Note], question: str, embedder: Embedder | None
+) -> tuple[list[float], float]:
+    """Each note's score, the best among its point and record lines, and the bar a topic's must
+    reach: TOPIC_MIN_SCORE with the meaning added, TOPIC_MIN_WORDS by words alone."""
     lines = [line for note in notes for line in note.lines]
-    scores = _coverage(lines, question)
-    if embedder is not None:
-        scores = _with_meaning(scores, lines, question, embedder)
+    scores, bar = _coverage(lines, question), TOPIC_MIN_WORDS
+    meant = None if embedder is None else _with_meaning(scores, lines, question, embedder)
+    if meant is not None:
+        scores, bar = meant, TOPIC_MIN_SCORE
     best: list[float] = []
     start = 0
     for note in notes:
         best.append(max(scores[start : start + len(note.lines)], default=0.0))
         start += len(note.lines)
-    return best
+    return best, bar
 
 
 def _notes_block(alias: str, note: _Note) -> str:
@@ -180,12 +189,12 @@ def note_evidence(
 ) -> Evidence | None:
     """The notes of `meetings` that answer a topic question, as <notes> blocks headed "[m:k]
     {title} · {date} · with {name}" (`_head`), m:1 the newest. None when no point or record line
-    scores TOPIC_MIN_SCORE: no note covers the topic, and no model call follows. All the notes
-    are read when they fit EVIDENCE_TOKENS; otherwise the best ones, best first, each whole,
-    while they fit (a note that would not fit is passed over)."""
+    reaches its bar (`_note_scores`): no note covers the topic, and no model call follows. All
+    the notes are read when they fit EVIDENCE_TOKENS; otherwise the best ones, best first, each
+    whole, while they fit (a note that would not fit is passed over)."""
     notes = _notes(conn, meetings)
-    scores = _note_scores(notes, question, embedder)
-    if max(scores, default=0.0) < TOPIC_MIN_SCORE:
+    scores, bar = _note_scores(notes, question, embedder)
+    if max(scores, default=0.0) < bar:
         log.info("evidence_read", source="notes", searched=len(meetings), read=0, found=False)
         return None
     widest = f"m:{len(notes)}"  # a block's size is counted before its number is known
@@ -226,10 +235,12 @@ def _lines_block(
 ) -> tuple[str, list[tuple[str, Utterance]]]:
     """A meeting's chosen lines as a <lines> block under its head (`_head`), in time order,
     numbered from u:{first}, with an ellipsis where lines are left out between them; and each
-    line's alias."""
+    line's alias. The numbering skips NEARBY at each ellipsis, so the nearby check, which goes by
+    number, never reaches across left-out lines."""
     rows = [_head(alias, meeting)]
     numbered: list[tuple[str, Utterance]] = []
     skipped = False
+    number = first
     for u in sorted(utterances, key=lambda u: (u.start_ms, u.seq)):
         if u.id not in chosen:
             skipped = bool(numbered)
@@ -237,7 +248,9 @@ def _lines_block(
         if skipped:
             rows.append(ELLIPSIS)
             skipped = False
-        line_alias = f"u:{first + len(numbered)}"
+            number += NEARBY
+        line_alias = f"u:{number}"
+        number += 1
         numbered.append((line_alias, u))
         label = speaker_label(u.channel)
         rows.append(f"[{line_alias}] [{format_ms(u.start_ms)}] {label}: {_one_line(u.text)}")
@@ -258,13 +271,13 @@ def line_evidence(
     """The lines that answer a detail question, from the DETAIL_MEETINGS meetings whose notes
     score best for it (ties go to the given order; a meeting with no note scores 0): in each,
     A12's window search within DETAIL_WINDOW_TOKENS. <lines> blocks headed as notes are
-    (`_head`), m:1 the newest, their lines numbered u:1…u:N across all of them. None when no
-    window scores above 0."""
+    (`_head`), m:1 the newest, their lines numbered from u:1 across all of them, skipping NEARBY
+    at each ellipsis and each new block (`_lines_block`). None when no window scores above 0."""
     notes = _notes(conn, meetings)
     score_of = dict(
         zip(
             (str(n.meeting["id"]) for n in notes),
-            _note_scores(notes, question, embedder),
+            _note_scores(notes, question, embedder)[0],
             strict=True,
         )
     )
@@ -275,6 +288,7 @@ def line_evidence(
     texts: dict[str, str] = {}
     meeting_of: dict[str, str] = {}
     blocks: list[str] = []
+    first = 1
     for i in picked:
         meeting_id = str(meetings[i]["id"])
         utterances = _utterances(store, meeting_id)
@@ -282,7 +296,8 @@ def line_evidence(
         if not chosen:
             continue
         head = f"m:{len(blocks) + 1}"
-        block, numbered = _lines_block(head, meetings[i], utterances, chosen, len(aliases) + 1)
+        block, numbered = _lines_block(head, meetings[i], utterances, chosen, first)
+        first = int(numbered[-1][0][2:]) + 1 + NEARBY
         blocks.append(block)
         for alias, u in numbered:
             aliases[alias] = u.id
