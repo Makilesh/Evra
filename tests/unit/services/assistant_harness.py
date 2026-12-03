@@ -42,7 +42,7 @@ LLM = LlmSettings(model="fake:1b")
 VIEW_KEYS = {
     "id", "chat_id", "role", "mode", "kind", "state", "text", "created_at", "reason", "stage",
     "stages", "coverage", "points", "lists", "ask", "choices", "chips", "offer", "dropped",
-    "cpu", "model",
+    "cpu", "model", "seq",
 }  # fmt: skip
 CHAT_KEYS = {"id", "title", "updated_at", "mode", "saved", "replying"}
 INVALID = {"ok": False, "reason": "invalid"}
@@ -272,6 +272,19 @@ class Harness:
 
     def streamed(self, message_id: str) -> str:
         return "".join(d["text"] for d in self.deltas(message_id))
+
+    def counted(self, message_id: str) -> list[tuple[str, Any]]:
+        """Each event sent for the message, in order, with the count it carries: ("delta", seq),
+        or an `assistant.updated` view's (state, seq)."""
+        with self._cond:
+            return [
+                ("delta", p.get("seq"))
+                if name == "assistant.delta"
+                else (p["message"]["state"], p["message"].get("seq"))
+                for name, p in self.events
+                if (name == "assistant.delta" and p["message_id"] == message_id)
+                or (name == "assistant.updated" and p["message"]["id"] == message_id)
+            ]
 
     # --- the data ------------------------------------------------------------------------------
 

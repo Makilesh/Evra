@@ -200,6 +200,7 @@ def test_stop_while_streaming_keeps_the_text(h: Harness) -> None:
     reply = service.ask(None, "general", "Count to four")
     chat_id, answer_id = reply["chat"]["id"], reply["answer"]["id"]
     assert provider.held.wait(WAIT_S)
+    h.wait(lambda: h.streamed(answer_id) == "One two th", "the text so far sent")
     opened = service.open_chat(chat_id)  # the text so far, kept in memory
     assert opened is not None and opened["chat"]["replying"] is True
     live = opened["messages"][1]
@@ -215,6 +216,56 @@ def test_stop_while_streaming_keeps_the_text(h: Harness) -> None:
     assert (final["state"], final["reason"], final["text"]) == ("stopped", "stopped", "One two th")
     assert h.message(answer_id).text == "One two th"
     assert provider.title_calls == []  # a stopped first answer names nothing
+
+
+def test_live_events_carry_one_count(h: Harness) -> None:
+    text = "".join(f"w{n:03d} " for n in range(40))
+    reply = h.service(Fake(streams=[text], gpu=None)).ask(None, "general", "Say forty words")
+    h.ended()
+    answer_id = reply["answer"]["id"]
+    *live, stored = h.counted(answer_id)
+    assert [kind for kind, _ in live[:2]] == ["asking", "streaming"]  # "loading", then "writing"
+    assert [kind for kind, _ in live[2:]] == ["delta"] * (len(live) - 2) != []
+    assert [seq for _, seq in live] == list(range(1, len(live) + 1))  # in the order sent, no gap
+    assert stored == ("answered", 0)  # a stored answer counts nothing
+    assert reply["answer"]["seq"] == 0  # built before the reply started
+
+
+def test_a_view_read_while_text_waits_shows_only_the_text_sent(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(assistant_reply, "BATCH_S", WAIT_S * 10)  # no batch goes out by itself
+    provider = Fake(streams=["One two three four"], hold_at=2)  # "One t", "wo th", then held
+    service = h.service(provider)
+    reply = service.ask(None, "general", "Count to four")
+    chat_id, answer_id = reply["chat"]["id"], reply["answer"]["id"]
+    assert provider.held.wait(WAIT_S)  # "One two th" waits for its batch
+    opened = service.open_chat(chat_id)
+    assert opened is not None
+    live = opened["messages"][1]
+    last = h.counted(answer_id)[-1]  # the "writing" stage: no text has gone out
+    assert (live["state"], live["text"], live.get("seq")) == ("streaming", "", last[1])
+    provider.release()
+    h.ended()
+    deltas = h.deltas(answer_id)
+    assert [d.get("seq") for d in deltas] == [live["seq"] + n for n in range(1, len(deltas) + 1)]
+    assert live["text"] + h.streamed(answer_id) == "One two three four"  # nothing twice
+
+
+def test_a_stopped_view_keeps_the_text_waiting(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(assistant_reply, "BATCH_S", WAIT_S * 10)  # no batch goes out by itself
+    provider = Fake(streams=["One two three four"], hold_at=2)
+    service = h.service(provider)
+    reply = service.ask(None, "general", "Count to four")
+    answer_id = reply["answer"]["id"]
+    assert provider.held.wait(WAIT_S)  # "One two th" waits for its batch
+    writing = h.last(answer_id)
+    assert service.stop(answer_id) == {"ok": True}
+    stopped = h.last(answer_id)
+    assert (stopped["state"], stopped["text"]) == ("stopped", "One two th")
+    assert stopped.get("seq") == writing.get("seq", -1) + 1  # Stop is the next live event
+    h.ended()
+    assert h.deltas(answer_id) == []  # no batch follows Stop: its view has the text
 
 
 def test_recording_stops_the_reply(h: Harness) -> None:

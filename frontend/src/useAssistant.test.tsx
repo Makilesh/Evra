@@ -19,8 +19,8 @@ afterEach(() => {
 });
 
 const QUESTION = chatMessage({ id: "q1", role: "user", state: "sent", text: "Explain rank fusion" });
-/** Chat c1's answer, part written. */
-const STREAMING = chatMessage({ id: "a1", kind: "answer", state: "streaming", stage: "writing", text: "Reciprocal" });
+/** Chat c1's answer, part written: the "writing" stage (seq 1), then "Reciprocal" (seq 2). */
+const STREAMING = chatMessage({ id: "a1", kind: "answer", state: "streaming", stage: "writing", text: "Reciprocal", seq: 2 });
 const OPEN: OpenChat = { chat: CHAT, messages: [QUESTION, STREAMING], meter: null };
 
 /** A bridge call that waits until the test answers it. */
@@ -55,8 +55,8 @@ async function opened(overrides: Partial<EvraApi> = {}) {
 }
 
 const shown = (result: Hook, id = "a1") => result.current.open?.messages.find((m) => m.id === id);
-const delta = (text: string, message_id = "a1", chat_id = "c1") =>
-  emit("assistant.delta", { chat_id, message_id, text, thinking: "" });
+const delta = (seq: number, text: string, message_id = "a1", chat_id = "c1") =>
+  emit("assistant.delta", { chat_id, message_id, seq, text, thinking: "" });
 const updated = (message: ChatMessage) => emit("assistant.updated", { chat_id: message.chat_id, message });
 const asked = (chat: ChatSummary, question: ChatMessage, answer: ChatMessage): AssistantReply => ({
   ok: true,
@@ -68,19 +68,19 @@ const asked = (chat: ChatSummary, question: ChatMessage, answer: ChatMessage): A
 it("a delta appends to its message", async () => {
   const { result } = await opened();
   act(() => {
-    delta(" rank");
-    delta(" fusion");
+    delta(3, " rank");
+    delta(4, " fusion");
   });
-  expect(shown(result)).toEqual({ ...STREAMING, text: "Reciprocal rank fusion" });
+  expect(shown(result)).toEqual({ ...STREAMING, text: "Reciprocal rank fusion", seq: 4 });
 });
 
 it("deltas for another chat leave the open one alone", async () => {
   const { result } = await opened();
   const before = result.current.open;
   act(() => {
-    updated(chatMessage({ id: "b1", chat_id: "c2", state: "streaming", text: "Else" }));
-    delta("where", "b1", "c2");
-    delta("Unheard", "b2", "c2");
+    updated(chatMessage({ id: "b1", chat_id: "c2", state: "streaming", text: "Else", seq: 2 }));
+    delta(3, "where", "b1", "c2");
+    delta(1, "Unheard", "b2", "c2");
   });
   expect(result.current.open).toBe(before);
 });
@@ -94,8 +94,8 @@ it("an early delta waits for its message", async () => {
     asking = result.current.ask("Explain rank fusion", { mode: "general", save: true });
   });
   act(() => {
-    delta("Reciprocal");
-    delta(" rank");
+    delta(1, "Reciprocal");
+    delta(2, " rank");
   });
   await act(async () => {
     reply.answer(asked({ ...CHAT, replying: true }, QUESTION, chatMessage({ id: "a1" })));
@@ -129,8 +129,8 @@ it("an answer heard before its ask reply keeps what it heard", async () => {
     asking = result.current.ask("Explain rank fusion", { mode: "general", save: false });
   });
   act(() => {
-    updated({ ...STREAMING, text: "" }); // Python sends the stage first, then the text
-    delta("Reciprocal");
+    updated({ ...STREAMING, text: "", seq: 1 }); // Python sends the stage first, then the text
+    delta(2, "Reciprocal");
   });
   await act(async () => {
     reply.answer(asked({ ...CHAT, replying: true }, QUESTION, chatMessage({ id: "a1" })));
@@ -141,11 +141,11 @@ it("an answer heard before its ask reply keeps what it heard", async () => {
 
 it("a settled copy beats a streaming one", async () => {
   const { result } = await opened();
-  const answered = { ...STREAMING, state: "answered" as const, stage: null, text: "Reciprocal rank fusion.", model: "gemma4:12b" };
+  const answered = { ...STREAMING, state: "answered" as const, stage: null, text: "Reciprocal rank fusion.", model: "gemma4:12b", seq: 0 };
   act(() => updated(answered));
   act(() => {
-    updated({ ...STREAMING, text: "Reciprocal rank" }); // sent before the outcome, heard after it
-    delta(" fus"); // late: the answer is over
+    updated({ ...STREAMING, text: "Reciprocal rank", seq: 3 }); // sent before the outcome, heard after it
+    delta(4, " fus"); // late: the answer is over
   });
   expect(shown(result)).toEqual(answered);
 });
@@ -158,13 +158,87 @@ it("a final event beats a later stale snapshot", async () => {
   act(() => {
     opening = result.current.openChat("c1");
   });
-  const answered = { ...STREAMING, state: "answered" as const, stage: null, text: "Reciprocal rank fusion." };
+  const answered = { ...STREAMING, state: "answered" as const, stage: null, text: "Reciprocal rank fusion.", seq: 0 };
   act(() => updated(answered));
   await act(async () => {
     snapshot.answer(OPEN); // read just before the outcome was stored
     await opening;
   });
   expect(result.current.open).toEqual({ ...OPEN, messages: [QUESTION, answered] });
+});
+
+it("a snapshot read while text waits shows each piece once", async () => {
+  const read = { ...STREAMING, text: "Hello", seq: 2 };
+  const { result } = await opened({ open_chat: vi.fn(async () => ({ ...OPEN, messages: [QUESTION, read] })) });
+  act(() => {
+    delta(2, "Hello"); // sent before Python read the chat, heard after it
+    delta(3, " world");
+  });
+  expect(shown(result)).toEqual({ ...read, text: "Hello world", seq: 3 });
+});
+
+it("a piece heard before its snapshot follows it", async () => {
+  const snapshot = held<OpenChat | null>();
+  const { result } = mounted({ open_chat: vi.fn(() => snapshot.promise) });
+  await settled(result);
+  let opening: Promise<void> = Promise.resolve();
+  act(() => {
+    opening = result.current.openChat("c1");
+  });
+  act(() => delta(3, " world")); // sent after Python read the chat, heard before its snapshot
+  const read = { ...STREAMING, text: "Hello", seq: 2 };
+  await act(async () => {
+    snapshot.answer({ ...OPEN, messages: [QUESTION, read] });
+    await opening;
+  });
+  expect(shown(result)).toEqual({ ...read, text: "Hello world", seq: 3 });
+});
+
+it("a stale snapshot leaves a newer copy", async () => {
+  const stale = held<OpenChat | null>();
+  const open_chat = vi.fn().mockResolvedValueOnce(OPEN).mockReturnValueOnce(stale.promise);
+  const { result } = await opened({ open_chat });
+  let opening: Promise<void> = Promise.resolve();
+  act(() => {
+    opening = result.current.openChat("c1"); // read again: Python reads it at seq 2
+  });
+  act(() => delta(3, " rank"));
+  await act(async () => {
+    stale.answer(OPEN);
+    await opening;
+  });
+  expect(shown(result)).toEqual({ ...STREAMING, text: "Reciprocal rank", seq: 3 });
+  // a "writing" view survives a snapshot read before it
+  const before = held<OpenChat | null>();
+  open_chat.mockReturnValueOnce(before.promise);
+  act(() => {
+    opening = result.current.openChat("c2");
+  });
+  const writing = chatMessage({ id: "b1", chat_id: "c2", state: "streaming", stage: "writing", seq: 1 });
+  act(() => updated(writing));
+  await act(async () => {
+    const read = chatMessage({ id: "b1", chat_id: "c2", stage: "reading", seq: 0 });
+    before.answer({ chat: { ...CHAT, id: "c2" }, messages: [read], meter: null });
+    await opening;
+  });
+  expect(result.current.open?.messages).toEqual([writing]);
+});
+
+it("a snapshot at the same count brings what changed without an event", async () => {
+  const slow = { ...STREAMING, cpu: true }; // the CPU notice is set with no event of its own
+  const open_chat = vi.fn().mockResolvedValueOnce(OPEN).mockResolvedValueOnce({ ...OPEN, messages: [QUESTION, slow] });
+  const { result } = await opened({ open_chat });
+  await act(() => result.current.openChat("c1"));
+  expect(shown(result)).toEqual(slow);
+});
+
+it("a piece ahead of its turn waits for the one before it", async () => {
+  const writing = { ...STREAMING, text: "", seq: 1 };
+  const { result } = await opened({ open_chat: vi.fn(async () => ({ ...OPEN, messages: [QUESTION, writing] })) });
+  act(() => delta(3, " world"));
+  expect(shown(result)).toEqual(writing); // it waits for seq 2
+  act(() => delta(2, "Hello"));
+  expect(shown(result)).toEqual({ ...writing, text: "Hello world", seq: 3 });
 });
 
 it("a snapshot read before a question keeps it", async () => {
@@ -251,7 +325,7 @@ it("stop marks the answer stopped at once", async () => {
   expect(shown(result)).toEqual({ ...STREAMING, state: "stopped", reason: "stopped", stage: null });
   await waitFor(() => expect(stop_reply).toHaveBeenCalledWith("a1"));
   // Stop came as the answer was stored: the stored copy settles it, and Stop leaves it be
-  const answered = { ...STREAMING, state: "answered" as const, stage: null, text: "Reciprocal rank fusion." };
+  const answered = { ...STREAMING, state: "answered" as const, stage: null, text: "Reciprocal rank fusion.", seq: 0 };
   act(() => updated(answered));
   expect(shown(result)).toEqual(answered);
   act(() => result.current.stop("a1"));
@@ -259,7 +333,7 @@ it("stop marks the answer stopped at once", async () => {
 });
 
 it("regenerate writes the answer anew in its place; a refusal leaves it as it was", async () => {
-  const answered = { ...STREAMING, state: "answered" as const, stage: null, text: "A long answer." };
+  const answered = { ...STREAMING, state: "answered" as const, stage: null, text: "A long answer.", seq: 0 };
   const reply = held<AssistantReply>();
   const regenerate = vi.fn().mockReturnValueOnce(reply.promise).mockResolvedValueOnce({ ok: false, reason: "busy" });
   const { result } = await opened({ open_chat: vi.fn(async () => ({ ...OPEN, messages: [QUESTION, answered] })), regenerate });
@@ -269,8 +343,8 @@ it("regenerate writes the answer anew in its place; a refusal leaves it as it wa
   });
   expect(shown(result)).toMatchObject({ state: "asking", text: "", stage: null }); // at once
   act(() => {
-    updated({ ...answered, state: "streaming", stage: "writing", text: "" }); // before the reply lands
-    delta("Short.");
+    updated({ ...answered, state: "streaming", stage: "writing", text: "", seq: 1 }); // before the reply lands
+    delta(2, "Short.");
   });
   await act(async () => {
     reply.answer(asked({ ...CHAT, replying: true }, QUESTION, { ...answered, state: "asking", text: "" }));

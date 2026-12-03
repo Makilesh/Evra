@@ -330,6 +330,9 @@ export interface ChatMessage {
   dropped: number;
   cpu: boolean;
   model: string | null;
+  /** The reply's live events this copy reflects (each stage, Stop and delta, counted from 1);
+   *  0 once stored. A live copy's text is only what those events sent. */
+  seq: number;
 }
 
 /** A chat with its messages, and its summary's share of its room once that nears full. */
@@ -371,6 +374,8 @@ export interface ContinueReply extends AssistantOk {
 export interface AssistantDelta {
   chat_id: string;
   message_id: string;
+  /** This event's place in its reply's count: it follows the copy whose seq is one less. */
+  seq: number;
   text: string;
   /** Always empty in this step: thinking is off. */
   thinking: string;

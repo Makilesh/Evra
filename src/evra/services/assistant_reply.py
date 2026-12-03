@@ -1,7 +1,8 @@
 """One reply of the Assistant on its own thread (Task 9, RULING 20). It runs `run_reply` and sends
 each stage to the window as it starts. Its text goes out in batches every BATCH_S, and is kept,
-so a chat opened meanwhile shows it. The outcome is stored with the stages it took (RULING 22),
-then sent. After a chat's first answer, a title is proposed (A19).
+so a chat opened meanwhile shows the text sent so far; each live event carries the next count
+(`seq`), so the window adds every later batch once. The outcome is stored with the stages it
+took (RULING 22), then sent. After a chat's first answer, a title is proposed (A19).
 
 A watcher ends the reply once a recording starts. The owner's Stop shows "Stopped" at once. A
 question that arrives while the title is written takes the slot from it. Logs carry the mode,
@@ -86,11 +87,17 @@ class _Live:
     stage: Stage | None
     stages: tuple[dict[str, Any], ...]
     cpu: bool
+    seq: int  # the live events sent so far: the view reflects them all
 
 
 class Reply:
     """One reply while it runs. Its state is under `_lock`; its events go out one at a time and
-    in order under `_sending`, which is always taken first."""
+    in order under `_sending`, which is always taken first.
+
+    Every live event (a stage's or Stop's `assistant.updated`, each `assistant.delta`) carries the
+    next `seq`, taken under `_lock` with the change it sends. A view of the answer while it is
+    written shows the seq of the last event sent and only the text already sent, so the window
+    adds each later piece once, in order, whenever it read the view."""
 
     def __init__(self, job: Job, env: Env) -> None:
         self.job = job
@@ -104,6 +111,8 @@ class Reply:
         self._streaming = False
         self._text: list[str] = []
         self._pending: list[str] = []  # text not sent yet
+        self._sent: list[str] = []  # text sent in a delta
+        self._seq = 0  # the live events sent
         self._thinking: list[str] = []
         self._stage: Stage | None = None
         self._stages: list[dict[str, Any]] = []
@@ -141,6 +150,7 @@ class Reply:
                 if self._stopped:
                     return True
                 self._stopped = True
+                self._seq += 1
                 live = self._live()
             self._cancel.set("stopped")
             with closing(self._env.connect()) as conn:
@@ -274,6 +284,7 @@ class Reply:
                 self._stages.append({"stage": stage, "count": count})
                 if self._stopped:  # the window has it stopped already
                     return
+                self._seq += 1
                 live = self._live()
             self._send(self._live_view(conn, live))
 
@@ -355,8 +366,9 @@ class Reply:
     # --- events ---------------------------------------------------------------------------------
 
     def _send_waiting(self) -> None:
-        """One `assistant.delta` with the text waiting, unless the owner stopped it (the caller
-        holds `_sending`)."""
+        """One `assistant.delta` with the text waiting and the next seq, unless the owner stopped
+        it or nothing waits: a seq is only ever taken by an event sent (the caller holds
+        `_sending`)."""
         with self._lock:
             text, thinking = "".join(self._pending), "".join(self._thinking)
             self._pending.clear()
@@ -364,18 +376,23 @@ class Reply:
             if self._stopped or not (text or thinking):
                 return
             self._deltas += 1
+            self._seq += 1
+            seq = self._seq
+            self._sent.append(text)
         self._env.emit(
             "assistant.delta",
             {
                 "chat_id": self.chat_id,
                 "message_id": self.answer_id,
+                "seq": seq,
                 "text": text,
                 "thinking": thinking,
             },
         )
 
     def _live(self) -> _Live:
-        """The answer now (the caller holds `_lock`)."""
+        """The answer now (the caller holds `_lock`): while it is written, only the text already
+        sent, as the next delta carries the rest; once stopped, all of it, as no batch follows."""
         state: MessageState = "asking"
         if self._stopped:
             state = "stopped"
@@ -383,17 +400,24 @@ class Reply:
             state = "streaming"
         return _Live(
             state,
-            "".join(self._text),
+            "".join(self._text if self._stopped else self._sent),
             None if self._stopped else self._stage,
             tuple(dict(s) for s in self._stages),
             self._cpu,
+            self._seq,
         )
 
     def _live_view(self, conn: sqlite3.Connection, live: _Live) -> dict[str, Any]:
         reason = "stopped" if live.state == "stopped" else None
         answer = dataclasses.replace(self.job.answer, state=live.state, reason=reason)
         return message_view(
-            conn, answer, live_text=live.text, stage=live.stage, stages=live.stages, cpu=live.cpu
+            conn,
+            answer,
+            live_text=live.text,
+            stage=live.stage,
+            stages=live.stages,
+            cpu=live.cpu,
+            seq=live.seq,
         )
 
     def _send(self, view: dict[str, Any]) -> None:

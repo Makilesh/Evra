@@ -1,10 +1,11 @@
 // The Assistant page's state (Task 12): the chats, the open chat and the starters. Python writes
 // an answer as events: `assistant.delta` adds the next piece of a General answer's text,
 // `assistant.updated` gives the whole message (a stage, Stop, the stored outcome), and
-// `chats.changed` follows once the reply is over. Neither events nor `open_chat` carry an ordering
-// token, so the hook keeps the newest copy of every message it has heard of: a final copy beats a
-// later live one, a piece of text for an answer that is over is dropped, and pieces that come
-// before the reply to `ask` wait for their message.
+// `chats.changed` follows once the reply is over. Every live event carries the next count of its
+// reply (`seq`), and a live copy says how many it reflects, so the hook keeps the newest copy of
+// every message it has heard of: a final copy beats a live one, of two live copies the one further
+// on wins, and a piece of text lands only as the next count: one already in the copy is dropped,
+// one ahead of its turn (or for a message not heard of yet) waits.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getApi,
@@ -47,9 +48,31 @@ export interface AskOptions {
   personId?: string;
 }
 
-/** For one message: a final copy beats a later live one (as `later` in questions.ts). */
+/** For one message: a final copy beats a live one, and of two finals the incoming wins; of two
+ *  live copies, the one that reflects more of the reply's events, a tie to the incoming. */
 function later(known: ChatMessage, incoming: ChatMessage): ChatMessage {
-  return isFinal(known) && !isFinal(incoming) ? known : incoming;
+  if (isFinal(incoming)) return incoming;
+  if (isFinal(known)) return known;
+  return incoming.seq >= known.seq ? incoming : known;
+}
+
+/** A delta's text, waiting for its turn: the copy it follows has the seq one less. */
+interface Piece {
+  seq: number;
+  text: string;
+}
+
+/** `copy` with the pieces that follow it added in turn, and the pieces left waiting. A live copy
+ *  drops the pieces it already reflects; a final one keeps none, as no piece follows it. */
+function caughtUp(copy: ChatMessage, pieces: Piece[]): [ChatMessage, Piece[]] {
+  if (isFinal(copy)) return [copy, []];
+  let next = copy;
+  const left: Piece[] = [];
+  for (const piece of [...pieces].sort((a, b) => a.seq - b.seq)) {
+    if (piece.seq === next.seq + 1) next = { ...next, seq: piece.seq, text: next.text + piece.text };
+    else if (piece.seq > next.seq) left.push(piece);
+  }
+  return [next, left];
 }
 
 /** The messages with `message` in its place, or after them when they don't have it yet. */
@@ -59,10 +82,12 @@ function placed(messages: ChatMessage[], message: ChatMessage): ChatMessage[] {
     : [...messages, message];
 }
 
-/** An answer about to be written again, as Python resets it: asking, with nothing of the last. */
+/** An answer about to be written again, as Python resets it: asking, with nothing of the last,
+ *  its count back at 0 for the new reply. */
 function anew(answer: ChatMessage): ChatMessage {
   return {
     ...answer,
+    seq: 0,
     state: "asking",
     text: "",
     reason: null,
@@ -102,8 +127,8 @@ export function useAssistant() {
   const opens = useRef(0);
   /** The newest copy of every message this window has heard of. */
   const copies = useRef(new Map<string, ChatMessage>());
-  /** Text for answers not heard of yet: pieces that came before the reply to asking. */
-  const early = useRef(new Map<string, string>());
+  /** Pieces of text waiting for their turn, by message: ahead of the copy, or before any copy. */
+  const waiting = useRef(new Map<string, Piece[]>());
   /** Listings of the chats asked for, and the newest one shown: an older one answers late. */
   const listingsAsked = useRef(0);
   const listingShown = useRef(0);
@@ -118,28 +143,48 @@ export function useAssistant() {
     );
   }, []);
 
-  /** A message as Python sent it: its text has every piece sent before it. */
-  const hear = useCallback(
-    (incoming: ChatMessage) => {
-      early.current.delete(incoming.id);
+  /** A copy chosen for its message, with the pieces waiting for it added in turn. */
+  const settled = useCallback((copy: ChatMessage): ChatMessage => {
+    const [next, left] = caughtUp(copy, waiting.current.get(copy.id) ?? []);
+    if (left.length > 0) waiting.current.set(copy.id, left);
+    else waiting.current.delete(copy.id);
+    copies.current.set(next.id, next);
+    return next;
+  }, []);
+
+  /** A message as a view gave it (an event, a reply to asking, a snapshot): chosen against the
+   *  copy known, then caught up. A reply's copy counts 0, as Python built it before the reply. */
+  const land = useCallback(
+    (incoming: ChatMessage): ChatMessage => {
       const known = copies.current.get(incoming.id);
-      const next = known ? later(known, incoming) : incoming;
-      if (next !== known) put(next);
+      return settled(known ? later(known, incoming) : incoming);
     },
-    [put],
+    [settled],
   );
 
-  /** A message as a reply to asking gave it. Python built it before its answer started, so a
-   *  copy heard since wins, and pieces heard before it follow its text. */
-  const adopt = useCallback((message: ChatMessage): ChatMessage => {
-    const known = copies.current.get(message.id);
-    if (known) return known;
-    const text = early.current.get(message.id) ?? "";
-    early.current.delete(message.id);
-    const adopted = text ? { ...message, text: message.text + text } : message;
-    copies.current.set(adopted.id, adopted);
-    return adopted;
-  }, []);
+  /** A message as Python sent it in an event. */
+  const hear = useCallback(
+    (incoming: ChatMessage) => {
+      const known = copies.current.get(incoming.id);
+      const next = land(incoming);
+      if (next !== known) put(next);
+    },
+    [land, put],
+  );
+
+  /** A delta: it lands as the copy's next count. One the copy has, or for an answer that is
+   *  over, is dropped; one ahead of its turn, or for a message not heard of yet, waits. */
+  const append = useCallback(
+    ({ message_id, seq, text }: AssistantDelta) => {
+      const known = copies.current.get(message_id);
+      if (known && (isFinal(known) || seq <= known.seq)) return;
+      waiting.current.set(message_id, [...(waiting.current.get(message_id) ?? []), { seq, text }]);
+      if (!known) return;
+      const next = settled(known);
+      if (next !== known) put(next);
+    },
+    [settled, put],
+  );
 
   const refreshChats = useCallback(async () => {
     const read = ++listingsAsked.current;
@@ -165,8 +210,8 @@ export function useAssistant() {
     (reply: AssistantReply, askedIn: string | null): AssistantRefused | null => {
       const { chat, question, answer } = reply;
       if (!reply.ok || !chat || !question || !answer) return refusal(reply);
-      const shownQuestion = adopt(question);
-      const shownAnswer = adopt(answer);
+      const shownQuestion = land(question);
+      const shownAnswer = land(answer);
       if (openId.current === askedIn) {
         openId.current = chat.id;
         setOpen((o) => {
@@ -178,7 +223,7 @@ export function useAssistant() {
       void refreshChats(); // the chat now leads the list, writing
       return null;
     },
-    [adopt, refreshChats],
+    [land, refreshChats],
   );
 
   const ask = useCallback(
@@ -211,12 +256,14 @@ export function useAssistant() {
   );
 
   // The chat's last General answer, written again in its place under the same id. It shows anew
-  // at once, so what Python sends of the new answer lands (a final copy would hold it back); a
-  // refusal leaves it as it was.
+  // at once, counting from 0 for the new reply with no piece of the old one waiting, so what
+  // Python sends of the new answer lands (a final copy would hold it back); a refusal leaves it
+  // as it was.
   const regenerate = useCallback(
     async (messageId: string, steer: Steer) => {
       const old = copies.current.get(messageId);
       const fresh = old && anew(old);
+      waiting.current.delete(messageId);
       if (fresh) put(fresh);
       let reply = UNASKED;
       try {
@@ -230,23 +277,24 @@ export function useAssistant() {
     [put, landed],
   );
 
-  // Stop shows at once: the answer stopped, with the text it has. Python's stored copy replaces
-  // it when it lands; a refusal (the answer was being stored) leaves that copy to settle it.
+  // Stop shows at once: the answer stopped, with the text and the count it has. Python's stopped
+  // view replaces it when it lands; a refusal (the answer was being stored) leaves the stored copy
+  // to settle it.
   const stop = useCallback(
     (messageId: string) => {
       const known = copies.current.get(messageId);
-      if (known && !isFinal(known)) put({ ...known, state: "stopped", reason: "stopped", stage: null });
+      if (known && !isFinal(known)) put(settled({ ...known, state: "stopped", reason: "stopped", stage: null }));
       getApi()
         .then((api) => api.stop_reply(messageId))
         .catch(() => {
           // the next event settles it
         });
     },
-    [put],
+    [settled, put],
   );
 
-  // A chat as Python reads it now (null: a new chat). The copies heard meanwhile are laid over it,
-  // and a question asked since Python read it stays.
+  // A chat as Python reads it now (null: a new chat). Each message lands against the copy heard
+  // meanwhile, its waiting pieces after it, and a question asked since Python read the chat stays.
   const openChat = useCallback(
     async (id: string | null) => {
       const asked = ++opens.current;
@@ -269,13 +317,7 @@ export function useAssistant() {
         return;
       }
       const { chat, meter } = snapshot;
-      const messages = snapshot.messages.map((message) => {
-        early.current.delete(message.id);
-        const known = copies.current.get(message.id);
-        const next = known ? later(known, message) : message;
-        copies.current.set(next.id, next);
-        return next;
-      });
+      const messages = snapshot.messages.map(land);
       openId.current = chat.id;
       setOpen((o) => {
         const read = new Set(messages.map((m) => m.id));
@@ -283,7 +325,7 @@ export function useAssistant() {
         return { chat, messages: [...messages, ...since], meter };
       });
     },
-    [refreshChats],
+    [land, refreshChats],
   );
 
   const rename = useCallback(
@@ -380,12 +422,7 @@ export function useAssistant() {
   useEffect(() => {
     const timers = holds.current;
     const offs = [
-      onEvent("assistant.delta", (payload) => {
-        const { message_id, text } = payload as AssistantDelta;
-        const known = copies.current.get(message_id);
-        if (!known) early.current.set(message_id, (early.current.get(message_id) ?? "") + text);
-        else if (!isFinal(known)) put({ ...known, text: known.text + text }); // else late: dropped
-      }),
+      onEvent("assistant.delta", (payload) => append(payload as AssistantDelta)),
       onEvent("assistant.updated", (payload) => hear((payload as AssistantUpdated).message)),
       onEvent("chats.changed", () => void refreshChats()),
     ];
@@ -396,7 +433,7 @@ export function useAssistant() {
       timers.forEach((timer) => window.clearTimeout(timer));
       timers.clear();
     };
-  }, [put, hear, refreshChats, readStarters]);
+  }, [append, hear, refreshChats, readStarters]);
 
   return {
     /** Null until Python has listed them. */

@@ -73,6 +73,7 @@ export function chatMessage(fields: Partial<ChatMessage> & { id: string }): Chat
     dropped: 0,
     cpu: false,
     model: null,
+    seq: 0,
     ...fields,
   };
 }

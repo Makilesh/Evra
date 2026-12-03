@@ -47,12 +47,15 @@ def message_view(
     stage: Stage | None = None,
     stages: Sequence[Mapping[str, Any]] | None = None,
     cpu: bool = False,
+    seq: int = 0,
 ) -> dict[str, Any]:
     """A question or an answer as the thread shows it. While an answer is written, `live_text` is
-    its text so far, `stage` the step it is on and `stages` the steps taken so far ({"stage",
-    "count"}); once it is stored, its stages are the ones kept in its answer (RULING 22). `cpu`
-    is the notice that the model is partly on the CPU (spec §5.9), shown live only. A My
-    meetings answer's own text is "": the window draws it from the points and lists."""
+    its text sent so far, `stage` the step it is on and `stages` the steps taken so far
+    ({"stage", "count"}); once it is stored, its stages are the ones kept in its answer (RULING
+    22). `cpu` is the notice that the model is partly on the CPU (spec §5.9), shown live only.
+    `seq` counts the reply's live events the view reflects, so the window adds each later delta
+    once; anything stored is 0. A My meetings answer's own text is "": the window draws it from
+    the points and lists."""
     answer = message.answer or {}
     taken = answer.get("stages") if stages is None else stages
     return {
@@ -77,6 +80,7 @@ def message_view(
         "dropped": message.dropped,
         "cpu": cpu,
         "model": message.model,
+        "seq": seq,
     }
 
 
