@@ -90,6 +90,18 @@ def test_an_answer_keeps_the_stages_it_took(h: Harness) -> None:
     assert kept is not None and set(kept) == {"lists", "plan", "chips"}
 
 
+def test_a_detail_answer_says_it_reads_lines_while_it_reads(h: Harness) -> None:
+    """Task 13's C3: the page words a live stage by the answer's kind ("detail" reads lines), so
+    the live view carries the kind once the plan has picked it, not only once it is stored."""
+    outage = "How long did the outage last?"
+    plan = plan_reply(kind="detail", standalone=outage, lookups=["lines"])
+    service = h.service(Fake([plan, points_reply(found=False)]))
+    answer_id = service.ask(None, "meetings", outage)["answer"]["id"]
+    h.ended()
+    live = {view["stage"]: view["kind"] for view in h.views(answer_id) if view["stage"]}
+    assert live == {"planning": None, "reading": "detail", "checking": "detail"}
+
+
 def _bare(message: Message) -> Message:
     """The message as it was stored before an answer kept its stages."""
     if message.answer is None:

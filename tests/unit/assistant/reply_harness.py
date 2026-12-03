@@ -67,7 +67,7 @@ def run(
         chat or a_chat(request.mode),
         history,
         request,
-        on_stage=lambda stage, n: seen.stages.append((stage, n)),
+        on_stage=lambda stage, n, kind: seen.stages.append((stage, n)),
         on_delta=lambda text, thinking: seen.deltas.append(text),
         on_fold=lambda summary, upto: seen.folds.append((summary, upto)),
         cancel=cancel or Cancel(),

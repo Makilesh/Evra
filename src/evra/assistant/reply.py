@@ -113,13 +113,14 @@ def run_reply(
     history: Sequence[Message],
     request: Request,
     *,
-    on_stage: Callable[[Stage, int | None], None],
+    on_stage: Callable[[Stage, int | None, AnswerKind | None], None],
     on_delta: Callable[[str, str], None],
     on_fold: Callable[[str, int], None],
     cancel: Cancel,
 ) -> Outcome:
     """Answer `request` in `chat`, whose earlier messages are `history`. Reports each stage as it
-    starts with its count (`on_stage`), a General answer's pieces as they come (`on_delta`), and
+    starts with its count and, once the plan has picked it, the answer's kind (`on_stage`;
+    the window words "reading" by it), a General answer's pieces as they come (`on_delta`), and
     a new summary with the position it runs to (`on_fold`). An LlmError or NoteError ends it
     "failed" with its reason's code; a stop ends it "stopped" with the stop's reason, a General
     answer keeping what it had written."""
@@ -148,15 +149,18 @@ class _Reply:
         deps: Deps,
         request: Request,
         *,
-        on_stage: Callable[[Stage, int | None], None],
+        on_stage: Callable[[Stage, int | None, AnswerKind | None], None],
         cancel: Cancel,
     ) -> None:
         self.deps = deps
         self.request = request
-        self.on_stage = on_stage
+        self.on_stage: Callable[[Stage, int | None], None] = lambda stage, n: on_stage(
+            stage, n, self.planned
+        )
         self.cancel = cancel
         self.now = deps.now()
         self.kind: AnswerKind = "answer" if request.mode == "general" else "topic"  # till planned
+        self.planned: AnswerKind | None = None  # the kind the plan picked, once it has
         self.calls: list[_Call] = []
 
     def run(
@@ -216,7 +220,7 @@ class _Reply:
     ) -> Outcome:
         """General (A16), streamed, with "writing" at the first piece; "Ask My meetings instead"
         when the question sounds like the meetings (RULING 16)."""
-        self.kind = "answer"
+        self.kind = self.planned = "answer"
         writing = False
 
         def delta(text: str, thinking: str) -> None:
@@ -283,7 +287,7 @@ class _Reply:
                 cancel=self.cancel,
             )
             self.calls.append(plan)
-        self.kind = _KINDS.get(plan.kind, "topic")
+        self.kind = self.planned = _KINDS.get(plan.kind, "topic")
         outcome = self._by_kind(conn, plan, people, system, turns)
         if plan.action == "none":
             return outcome

@@ -24,7 +24,7 @@ import structlog
 
 from evra.assistant.compose import general_system, history_turns
 from evra.assistant.plan import meetings_system
-from evra.assistant.reply import Deps, Outcome, Request, Stage, run_reply
+from evra.assistant.reply import AnswerKind, Deps, Outcome, Request, Stage, run_reply
 from evra.assistant.title import propose_title
 from evra.assistant.views import message_view
 from evra.config import LlmSettings
@@ -88,6 +88,7 @@ class _Live:
     stages: tuple[dict[str, Any], ...]
     cpu: bool
     seq: int  # the live events sent so far: the view reflects them all
+    kind: AnswerKind | None  # once the plan has picked it ("detail" reads lines)
 
 
 class Reply:
@@ -116,6 +117,7 @@ class Reply:
         self._thinking: list[str] = []
         self._stage: Stage | None = None
         self._stages: list[dict[str, Any]] = []
+        self._kind: AnswerKind | None = None
         self._cpu = False
         self._deltas = 0
         self._over = threading.Event()  # the reply's thread is done: the watcher ends
@@ -232,7 +234,7 @@ class Reply:
                 self.job.chat,
                 self.job.history,
                 self.job.request,
-                on_stage=lambda stage, count: self._on_stage(conn, chats, stage, count),
+                on_stage=lambda stage, n, kind: self._on_stage(conn, chats, stage, n, kind),
                 on_delta=self._on_delta,
                 on_fold=lambda summary, upto: chats.fold(self.chat_id, summary, upto),
                 cancel=self._cancel,
@@ -273,7 +275,12 @@ class Reply:
                 self._cpu = True
 
     def _on_stage(
-        self, conn: sqlite3.Connection, chats: Chats, stage: Stage, count: int | None
+        self,
+        conn: sqlite3.Connection,
+        chats: Chats,
+        stage: Stage,
+        count: int | None,
+        kind: AnswerKind | None = None,
     ) -> None:
         if stage == "writing" and not self._streaming:
             chats.update(self.answer_id, state="streaming")  # so a restart sees it unfinished
@@ -281,6 +288,7 @@ class Reply:
             with self._lock:
                 self._streaming = self._streaming or stage == "writing"
                 self._stage = stage
+                self._kind = kind or self._kind
                 self._stages.append({"stage": stage, "count": count})
                 if self._stopped:  # the window has it stopped already
                     return
@@ -405,11 +413,13 @@ class Reply:
             tuple(dict(s) for s in self._stages),
             self._cpu,
             self._seq,
+            self._kind,
         )
 
     def _live_view(self, conn: sqlite3.Connection, live: _Live) -> dict[str, Any]:
         reason = "stopped" if live.state == "stopped" else None
-        answer = dataclasses.replace(self.job.answer, state=live.state, reason=reason)
+        kind = live.kind or self.job.answer.kind
+        answer = dataclasses.replace(self.job.answer, state=live.state, reason=reason, kind=kind)
         return message_view(
             conn,
             answer,
