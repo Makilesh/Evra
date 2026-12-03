@@ -25,7 +25,7 @@ Evra: local-first Windows meeting-notes app (Python app process + model workers 
 - Compare asking: `uv run python tools/bakeoff_ask.py gemma4:12b qwen3.5:9b [--show]` (needs Ollama)
 - Regenerate the 60-minute test call: `uv run python tools/make_long_fixture.py gemma4:12b` (needs Ollama)
 - Make the assistant's test meetings: `uv run python tools/make_assistant_fixture.py gemma4:12b [--only m3 m5]` (needs Ollama)
-- Assistant bake-off: `uv run python tools/bakeoff_assistant.py --check` · `uv run python tools/bakeoff_assistant.py gemma4:12b [--show]` (needs Ollama)
+- Assistant bake-off: `uv run python tools/bakeoff_assistant.py gemma4:12b [--plans] [--questions] [--show]` (needs Ollama) · `uv run python tools/bakeoff_assistant.py --check` (no Ollama)
 
 ## Rules (full list: BUILD.md §11)
 - Work milestone by milestone (BUILD.md §10); plans live in `docs/superpowers/plans/`.
