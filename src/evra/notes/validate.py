@@ -38,8 +38,8 @@ _NOTE_LABEL = r"(?:n|user)[.:]\d+"
 _NOTE_CITATION = re.compile(rf"^{_NOTE_LABEL}$")
 _CITED = rf"(?:u:[\w-]+|m:\d+|{_NOTE_LABEL}|user)"
 _CITED_LIST = rf"{_CITED}(?:\s*,\s*{_CITED})*"
-# A citation written in the text, "[u:3]" or "(m:2)" (gemma4 writes both): moved out of it.
-_INLINE = re.compile(rf"\s*(?:\[({_CITED_LIST})\]|\(({_CITED_LIST})\))")
+# "[u:3]" or "(m:2)" in the text moves out; round brackets hold m: only, so "(user)" stays text
+_INLINE = re.compile(rf"\s*(?:\[({_CITED_LIST})\]|\((m:\d+(?:\s*,\s*m:\d+)*)\))")
 _WORD = re.compile(rf"[A-Za-z0-9]+(?:['{_RSQUO}][A-Za-z]+)?")
 _NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
 _CAPITALISED = re.compile(r"\b[A-Z][A-Za-z]+\b")

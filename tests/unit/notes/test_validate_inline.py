@@ -28,3 +28,23 @@ def test_round_bracket_citations_are_moved_out_of_the_text() -> None:
         [NoteBullet(text="Review the error codes (the codes)", citations=["m:2"])]
     )
     assert kept is not None and kept.text == "Review the error codes (the codes)"
+
+
+def test_a_note_keeps_user_and_line_words_in_round_brackets() -> None:
+    """Only m: citations move out of round brackets (gemma4 wrote those): on a meeting's note,
+    "(user)" or "(u:2)" is text, never a citation that grounds a point in the typed notes."""
+    lines = {"u:1": "We ship the beta on Friday", "u:2": "Friday works for the beta"}
+    grounder = Grounder(
+        aliases={"u:1": "a1", "u:2": "a2"},
+        utterance_text={"a1": lines["u:1"], "a2": lines["u:2"]},
+        user_notes="ship the beta friday",
+    )
+    [(kept, _)] = grounder.check_all(
+        [NoteBullet(text="We ship the beta on Friday (user)", citations=["u:1"])]
+    )
+    assert kept is not None
+    assert (kept.text, kept.citations) == ("We ship the beta on Friday (user)", ("a1",))
+    # "(u:2)" is text too: its "2" is a number no cited line says, so the point goes
+    assert grounder.check_all(
+        [NoteBullet(text="We ship the beta on Friday (u:2)", citations=["u:1"])]
+    ) == [(None, "number_not_cited")]
