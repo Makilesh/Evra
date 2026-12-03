@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { EvraApi, MeetingDetail, MeetingSummary } from "@/bridge";
+import type { ChatMessage, ChatSummary, EvraApi, MeetingDetail, MeetingSummary, Starters } from "@/bridge";
 
 export const MEETING: MeetingSummary = {
   id: "m1",
@@ -37,6 +37,53 @@ export const DETAIL: MeetingDetail = {
   questions: [],
   notes: [],
   with: null,
+};
+
+/** A kept chat, as `list_chats` and the Assistant's replies give it. */
+export const CHAT: ChatSummary = {
+  id: "c1",
+  title: "Explain rank fusion",
+  updated_at: new Date(2026, 10, 30, 16, 40).getTime(),
+  mode: "general",
+  saved: true,
+  replying: false,
+};
+
+/** A message as Python's view gives it: an answer in chat c1 being prepared, unless `fields` say
+ *  otherwise. Every field is there, as in the real view. */
+export function chatMessage(fields: Partial<ChatMessage> & { id: string }): ChatMessage {
+  return {
+    chat_id: "c1",
+    role: "assistant",
+    mode: "general",
+    kind: null,
+    state: "asking",
+    text: "",
+    created_at: CHAT.updated_at,
+    reason: null,
+    stage: null,
+    stages: [],
+    coverage: null,
+    points: [],
+    lists: [],
+    ask: null,
+    choices: [],
+    chips: [],
+    offer: null,
+    dropped: 0,
+    cpu: false,
+    model: null,
+    ...fields,
+  };
+}
+
+/** Every starter has something to show; the two about a person name Priya. */
+export const STARTERS: Starters = {
+  promised_this_week: true,
+  overdue: true,
+  decided_last_week: true,
+  catch_up: { id: "p1", name: "Priya" },
+  open_from_last: { id: "p1", name: "Priya" },
 };
 
 export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
@@ -82,6 +129,23 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     })),
     rename_person: vi.fn(async () => ({ ok: true })),
     remove_person: vi.fn(async () => ({ ok: true })),
+    list_chats: vi.fn(async () => []),
+    open_chat: vi.fn(async () => null),
+    assistant_starters: vi.fn(async () => STARTERS),
+    // A question asked starts its reply: in a new chat (c1) unless one is named.
+    ask_assistant: vi.fn(async (chatId: string | null, mode: ChatMessage["mode"], text: string) => ({
+      ok: true,
+      chat: { ...CHAT, id: chatId ?? CHAT.id, mode, replying: true },
+      question: chatMessage({ id: "q1", chat_id: chatId ?? CHAT.id, role: "user", mode, state: "sent", text }),
+      answer: chatMessage({ id: "a1", chat_id: chatId ?? CHAT.id, mode }),
+    })),
+    stop_reply: vi.fn(async () => ({ ok: true })),
+    regenerate: vi.fn(async () => ({ ok: false, reason: "unknown" as const })),
+    choose: vi.fn(async () => ({ ok: false, reason: "unknown" as const })),
+    rename_chat: vi.fn(async () => ({ ok: true })),
+    delete_chat: vi.fn(async () => ({ ok: true })),
+    continue_chat: vi.fn(async () => ({ ok: false, reason: "unknown" as const })),
+    prepare_assistant: vi.fn(async () => ({ ok: true })),
     ...overrides,
   };
 }

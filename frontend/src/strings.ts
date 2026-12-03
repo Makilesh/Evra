@@ -61,6 +61,8 @@ export const strings = {
   writtenHere: "Written on this PC",
   pointsChecked: (n: number) => `${n} ${n === 1 ? "point" : "points"} checked against the transcript`,
   copyMarkdown: "Copy as Markdown",
+  /** A code block's own Copy, in an Assistant answer. */
+  copy: "Copy",
   copied: "Copied",
   copyFailed: "Couldn't copy",
   noTranscript: "Nothing has been transcribed yet.",

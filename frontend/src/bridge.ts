@@ -231,6 +231,156 @@ export interface QuestionUpdated {
   question: Question;
 }
 
+// --- The Assistant (Task 9's views, field for field). A chat's answer is written as events:
+// `assistant.delta` pieces of a General answer's text, `assistant.updated` the whole message
+// (a stage, Stop, the stored outcome), then `chats.changed` once its reply is over.
+
+export type ChatMode = "meetings" | "general";
+/** Final: answered, not_found, unchecked, stopped, failed, removed. Live: sent, asking, streaming. */
+export type MessageState =
+  | "sent"
+  | "asking"
+  | "streaming"
+  | "answered"
+  | "not_found"
+  | "unchecked"
+  | "stopped"
+  | "failed"
+  | "removed";
+export type AnswerKind = "list" | "topic" | "detail" | "catchup" | "general" | "ask_back" | "decline" | "answer";
+/** Why Python did not take a question: bad input, a recording or a note being written, another
+ *  reply (`busy_chat` names its chat; none when the Ask tab's question holds the slot), no such
+ *  chat or message. */
+export type AssistantRefusal = "invalid" | "recording" | "note" | "busy" | "unknown";
+export type Stage = "loading" | "folding" | "planning" | "reading" | "checking" | "writing";
+export type Preset = "promised_this_week" | "overdue" | "decided_last_week" | "catch_up" | "open_from_last";
+export type Steer = "again" | "shorter" | "longer";
+
+/** A chat as the Chats list shows it; `replying` while its answer is being written. */
+export interface ChatSummary {
+  id: string;
+  title: string;
+  updated_at: number;
+  mode: ChatMode;
+  saved: boolean;
+  replying: boolean;
+}
+
+/** A decision or an open question in a list answer. */
+export interface RecordRow {
+  id: string;
+  kind: "decision" | "open_question";
+  text: string;
+  meeting_id: string;
+  meeting_title: string;
+  started_at: number;
+  person: Person | null;
+  utterance_id: string | null;
+  start_ms: number | null;
+}
+
+/** One list of a list answer. Its rows by `what`: promise ids (drawn from the window's one list
+ *  of promises), records, or meetings. `from` and `to` are ISO dates. */
+export interface AnswerList {
+  what: "promises" | "decisions" | "open_questions" | "meetings";
+  count: number;
+  meetings: number;
+  side: "you" | "them" | "both";
+  overdue: boolean;
+  from: string | null;
+  to: string | null;
+  rows: string[] | RecordRow[] | MeetingSummary[];
+}
+
+/** A checked point of a topic, detail or catch-up answer, with the meetings and lines it cites. */
+export interface AnswerPoint {
+  text: string;
+  meetings: { id: string; title: string; started_at: number }[];
+  lines: { utterance_id: string; meeting_id: string; start_ms: number; speaker: string; text: string }[];
+}
+
+export type Choice =
+  | { kind: "person"; person_id: string; name: string }
+  | { kind: "dates"; when: "this_week" | "last_week" | "this_month" }
+  | { kind: "meeting"; meeting_id: string; title: string; started_at: number };
+
+export type Chip = { chip: "only_overdue" | "theirs_only" | "mine_only" } | { chip: "catch_up"; person_id: string; name: string };
+
+/** A question or an answer as the thread shows it. A My meetings answer's `text` is "": the window
+ *  draws it from its points and lists. */
+export interface ChatMessage {
+  id: string;
+  chat_id: string;
+  role: "user" | "assistant";
+  mode: ChatMode;
+  kind: AnswerKind | null;
+  state: MessageState;
+  text: string;
+  created_at: number;
+  reason: string | null;
+  stage: Stage | null;
+  stages: { stage: Stage; count: number | null }[];
+  coverage: { searched: number; read: number; from: string | null; to: string | null; source: "notes" | "lines" } | null;
+  points: AnswerPoint[];
+  lists: AnswerList[];
+  ask: "who" | "when" | "which_meeting" | null;
+  choices: Choice[];
+  chips: Chip[];
+  offer: ChatMode | null;
+  dropped: number;
+  cpu: boolean;
+  model: string | null;
+}
+
+/** A chat with its messages, and its summary's share of its room once that nears full. */
+export interface OpenChat {
+  chat: ChatSummary;
+  messages: ChatMessage[];
+  meter: number | null;
+}
+
+/** Which starter questions have something to show, and whom the two about a person name. */
+export interface Starters {
+  promised_this_week: boolean;
+  overdue: boolean;
+  decided_last_week: boolean;
+  catch_up: Person | null;
+  open_from_last: Person | null;
+}
+
+/** Asked (a new question and its answer, stored at once), or refused. */
+export interface AssistantReply {
+  ok: boolean;
+  reason?: AssistantRefusal;
+  busy_chat?: { id: string; title: string };
+  chat?: ChatSummary;
+  question?: ChatMessage;
+  answer?: ChatMessage;
+}
+
+export interface AssistantOk {
+  ok: boolean;
+  reason?: AssistantRefusal;
+}
+
+export interface ContinueReply extends AssistantOk {
+  /** Only when ok: the new chat, which carries this one's summary. */
+  chat?: ChatSummary;
+}
+
+export interface AssistantDelta {
+  chat_id: string;
+  message_id: string;
+  text: string;
+  /** Always empty in this step: thinking is off. */
+  thinking: string;
+}
+
+export interface AssistantUpdated {
+  chat_id: string;
+  message: ChatMessage;
+}
+
 export interface RecordingFinished {
   meeting_id: string;
   utterances: number;
@@ -297,6 +447,33 @@ export interface EvraApi {
   rename_person(personId: string, name: string): Promise<NameReply>;
   /** Remove a person from all meetings: they say "Them" again. */
   remove_person(personId: string): Promise<OkReply>;
+  /** Every chat, kept or not, the one changed last first. */
+  list_chats(): Promise<ChatSummary[]>;
+  /** A chat as it is now, an answer being written included; null for no such chat. */
+  open_chat(chatId: string): Promise<OpenChat | null>;
+  /** {} when Python has no Assistant (tests): no starters. */
+  assistant_starters(): Promise<Starters | Record<string, never>>;
+  /** Ask in a chat, or in a new one (`chatId` null, kept unless `save` is false). */
+  ask_assistant(
+    chatId: string | null,
+    mode: ChatMode,
+    text: string,
+    save: boolean,
+    preset: Preset | null,
+    personId: string | null,
+  ): Promise<AssistantReply>;
+  /** Refused "unknown" once the answer is no longer being written. */
+  stop_reply(messageId: string): Promise<AssistantOk>;
+  /** The chat's last General answer, written again in its place. */
+  regenerate(messageId: string, steer: Steer): Promise<AssistantReply>;
+  /** An answer's choice or chip, by its place there, asked as a new question worded `label`. */
+  choose(messageId: string, what: "choice" | "chip", index: number, label: string): Promise<AssistantReply>;
+  rename_chat(chatId: string, title: string): Promise<AssistantOk>;
+  /** For good, a reply running in it stopped first (Python waits up to 2 s for it). */
+  delete_chat(chatId: string): Promise<AssistantOk>;
+  continue_chat(chatId: string): Promise<ContinueReply>;
+  /** Warms the model for the mode as the page opens; the reply says nothing useful. */
+  prepare_assistant(mode: ChatMode): Promise<OkReply>;
   get_settings(): Promise<SettingsInfo>;
   set_theme(theme: Theme): Promise<OkReply>;
   set_note_model(model: string): Promise<OkReply>;

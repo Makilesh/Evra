@@ -28,6 +28,7 @@ import { NOTES_SAVE_MS } from "@/notepad";
 import { hear, withHeard, withQuestion, type Heard } from "@/questions";
 import { strings } from "@/strings";
 import { applyTheme } from "@/theme";
+import { useAssistant } from "@/useAssistant";
 import { noteItem, useItemStatus, withItemStatus } from "@/useItemStatus";
 import { spokenBy, usePeople, withMeetingPerson } from "@/usePeople";
 
@@ -203,6 +204,7 @@ export function useEvra() {
   }, [refreshMeetings, loadDetail]);
   const people = usePeople(linked, peopleChanged); // the people list, who a 1:1 was with, renaming, the promises
   const { promiseStatus, showPromiseStatus, refreshPromises } = people;
+  const assistant = useAssistant(); // the Assistant page's chats, open chat and starters
 
   const select = useCallback(
     (id: string) => {
@@ -443,6 +445,7 @@ export function useEvra() {
   return {
     state,
     ...people,
+    assistant,
     select,
     startRecording,
     stopRecording,
