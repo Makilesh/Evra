@@ -34,6 +34,13 @@ it("lays the Assistant out by the room its page, head, box and sheet have", () =
   expect(css).toMatch(/@container \(width < 600px\)\s*\{[^@]*\.jump-label\s*\{[^}]*clip-path:\s*inset\(50%\);/);
 });
 
+// The band leaves a settling answer with the row's 140ms fill change, unless motion is reduced.
+it("fades an Assistant answer's band as it settles", () => {
+  expect(css).toMatch(
+    /@media \(prefers-reduced-motion: no-preference\)\s*\{[^@]*\.answer-fill\s*\{\s*transition:\s*background-color 140ms var\(--ease-out\);/,
+  );
+});
+
 // Tailwind's transition-colors animates outline-color too, so a ring whose colour arrived with
 // the focus faded in. Every element holds the ring's colour at rest; focus only turns it on.
 it("gives every element the ring's colour at rest, so a focus ring never fades in", () => {

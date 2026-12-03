@@ -75,6 +75,21 @@ it("a General answer that lands stays with its end, as it was followed", async (
   expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
 });
 
+it("an answer settles in the block it was written in, so the band leaves it as a fill change", async () => {
+  const question = chatMessage({ id: "q1", role: "user", mode: "meetings", state: "sent", text: "What did we decide?" });
+  const asking = chatMessage({ id: "a1", mode: "meetings", state: "asking", stage: "planning", seq: 1 });
+  await openChat({ chat: { ...CHAT, mode: "meetings", replying: true }, messages: [question, asking], meter: null });
+  const fill = exchange(question.text).querySelector(".answer-fill");
+  expect(fill).toHaveAttribute("data-joined");
+  expect(fill).toHaveClass("bg-band");
+  const points = [{ text: "Launch moves to October 14.", meetings: [], lines: [] }];
+  updated(chatMessage({ id: "a1", mode: "meetings", kind: "topic", state: "answered", points, seq: 2 }));
+  expect(exchange(question.text).querySelector(".answer-fill")).toBe(fill); // the same element
+  expect(fill).not.toHaveAttribute("data-joined");
+  expect(fill).not.toHaveClass("bg-band");
+  expect(fill).toHaveTextContent("Launch moves to October 14.");
+});
+
 it("Stop shows Stopped at once", async () => {
   const stop_reply = vi.fn(() => new Promise<AssistantOk>(() => {})); // Python has not answered yet
   await openChat(WRITING, { stop_reply });

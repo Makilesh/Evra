@@ -74,13 +74,32 @@ function Line({ className, children }: { className?: string; children: ReactNode
   );
 }
 
-// An answer's rows by its state and kind. One being written, or one that ended without rows,
-// points or text, joins its question's band as one block (`data-joined`: index.css squares the
-// corners where they meet); one with rows, points or text settles onto the pad.
-export function AnswerRows({ message, question, last, actions }: AnswerRowsProps) {
+/** The fill an answer's block takes: its question's band while it is written or when it ended
+ *  without rows, points or text (band-deep for a failure); none once it settles onto the pad. */
+type Fill = "band" | "deep" | null;
+
+// An answer's rows in one block that stays as the answer changes, so the band leaves a settling
+// answer with the row's 140ms fill change (index.css). A joined block (`data-joined`) holds its
+// question's band as one: index.css squares the corners where they meet.
+export function AnswerRows(props: AnswerRowsProps) {
+  const { fill, rows } = answerRows(props);
+  return (
+    <div
+      data-joined={fill ? "" : undefined}
+      className={cn("answer-fill rounded-b-[8px]", fill === "band" && "bg-band", fill === "deep" && "bg-band-deep")}
+    >
+      {rows}
+    </div>
+  );
+}
+
+/** An answer's rows by its state and kind, with the fill its block takes. */
+function answerRows({ message, question, last, actions }: AnswerRowsProps): { fill: Fill; rows: ReactNode } {
   const source = sourceOf(message);
-  if (!isFinal(message)) return <Live message={message} source={source} />;
+  if (!isFinal(message)) return { fill: "band", rows: <Live message={message} source={source} /> };
   const steps = { stages: message.stages, source };
+  const ended = (props: EndedProps) => ({ fill: props.deep ? ("deep" as const) : ("band" as const), rows: <Ended {...props} /> });
+  const settled = (rows: ReactNode) => ({ fill: null, rows });
   const toGeneral = message.offer === "general" && question && (
     <button type="button" disabled={actions.writing} onClick={() => actions.onAsk(question.text, "general")} className={SMALL_PRIMARY}>
       {strings.askInGeneral}
@@ -94,30 +113,30 @@ export function AnswerRows({ message, question, last, actions }: AnswerRowsProps
           {strings.askAgain}
         </button>
       );
-      return <Ended deep title={strings.notAnswered} text={askFailureText(reason)} {...steps} action={again} />;
+      return ended({ deep: true, title: strings.notAnswered, text: askFailureText(reason), ...steps, action: again });
     }
     case "removed":
-      return <Ended text={strings.answerRemoved} stages={[]} source={source} />;
+      return ended({ text: strings.answerRemoved, stages: [], source });
     case "not_found":
-      return <Ended text={searched(message)} {...steps} action={toGeneral} />;
+      return ended({ text: searched(message), ...steps, action: toGeneral });
     case "unchecked": // no point held
-      return <Ended text={message.dropped > 0 ? strings.pointsRemoved(message.dropped, source) : searched(message)} {...steps} />;
+      return ended({ text: message.dropped > 0 ? strings.pointsRemoved(message.dropped, source) : searched(message), ...steps });
     case "stopped":
       if (message.mode === "general" && message.text) break; // it keeps its text
-      return <Ended text={stoppedText(message)} {...steps} />;
+      return ended({ text: stoppedText(message), ...steps });
   }
-  if (message.mode === "general") return <General message={message} question={question} last={last} actions={actions} />;
+  if (message.mode === "general") return settled(<General message={message} question={question} last={last} actions={actions} />);
   switch (message.kind) {
     case "decline":
-      return <Ended text={message.reason === "mood" ? strings.declineMood : strings.declinePerformance} {...steps} />;
+      return ended({ text: message.reason === "mood" ? strings.declineMood : strings.declinePerformance, ...steps });
     case "general": // My meetings' "This isn't in your meetings"
-      return <Ended text={strings.notInMeetings} {...steps} action={toGeneral} />;
+      return ended({ text: strings.notInMeetings, ...steps, action: toGeneral });
     case "ask_back":
-      return <AskBack message={message} actions={actions} />;
+      return settled(<AskBack message={message} actions={actions} />);
     case "list":
-      return <Lists message={message} actions={actions} />;
+      return settled(<Lists message={message} actions={actions} />);
     default: // a topic, a detail or a catch-up
-      return <Points message={message} source={source} actions={actions} />;
+      return settled(<Points message={message} source={source} actions={actions} />);
   }
 }
 
@@ -137,7 +156,7 @@ function Live({ message, source }: { message: ChatMessage; source: Source }) {
   const stage = message.stage;
   const count = stage === null ? null : (message.stages.findLast((s) => s.stage === stage)?.count ?? null);
   return (
-    <div data-joined className="sheet-row rounded-t-none bg-band">
+    <div className="sheet-row">
       <div className="sheet-point pt-0 pb-3">
         {general && <p className={META}>{strings.generalLabel}</p>}
         {general && message.text ? (
@@ -173,7 +192,7 @@ function Ended({ text, stages, source, action, title, deep = false }: EndedProps
   const record = stepsRecord(stages, source);
   const ink = deep && "text-ink/80"; // muted is too faint on band-deep
   return (
-    <div data-joined className={cn("sheet-row rounded-t-none", deep ? "bg-band-deep" : "bg-band")}>
+    <div className="sheet-row">
       <div className={cn("sheet-point pb-3", deep ? "pt-[11px]" : "pt-0.5")}>
         {title && <p className="caps text-[15px] leading-[18px] text-rule-ink">{title}</p>}
         <p className={cn(title && "mt-1.5")}>{text}</p>
