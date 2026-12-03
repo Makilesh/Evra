@@ -1,17 +1,25 @@
+import json
 from datetime import date
+from pathlib import Path
 
 import pytest
 
 from evra.notes.due import resolve_due
+from evra.store.db import connect
+from evra.store.migrate import migrate
+from tools.assistant_fixture import FIXTURE, load_fixture
 
 
 def _d(text: str) -> date:
     return date.fromisoformat(text)
 
 
+FIXTURE_CASES = 19  # the first CASES are the fixture's, in its order
+
 # (phrase, the meeting's local day, the date it names)
 CASES: list[tuple[str | None, str, str | None]] = [
     # every due phrase of the assistant's test meetings, with the dates step 0 wrote by hand
+    # (FIXTURE_CASES; test_the_fixture_saves_the_hand_checked_dates holds the fixture to them)
     ("by Friday", "2026-11-02", "2026-11-06"),
     ("next week", "2026-11-02", "2026-11-13"),
     ("tomorrow", "2026-11-05", "2026-11-06"),
@@ -59,3 +67,18 @@ CASES: list[tuple[str | None, str, str | None]] = [
 def test_resolve_due(phrase: str | None, day: str, expected: str | None) -> None:
     got = resolve_due(phrase, _d(day))
     assert (None if got is None else got.isoformat()) == expected
+
+
+def test_the_fixture_saves_the_hand_checked_dates(tmp_path: Path) -> None:
+    """Spec §9's step-1 acceptance: every due date the parser resolves matches a hand-checked
+    list. Each due phrase of the assistant's test meetings, saved through the stores as a note's
+    items are (`due_on`), is the hand-checked case for that phrase and meeting day."""
+    conn = connect(tmp_path / "evra.db")
+    migrate(conn)
+    load_fixture(conn, json.loads(FIXTURE.read_text(encoding="utf-8")))
+    saved = conn.execute(
+        "SELECT a.due, a.due_on FROM action_item a JOIN meeting m ON m.id = a.meeting_id"
+        " WHERE a.due IS NOT NULL ORDER BY m.started_at, a.rowid"
+    ).fetchall()
+    conn.close()
+    assert [tuple(row) for row in saved] == [(p, want) for p, _, want in CASES[:FIXTURE_CASES]]

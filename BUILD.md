@@ -732,7 +732,8 @@ Measured on the dev machine; *(estimate)* values are recorded in `PROGRESS.md` o
 | Assistant: the first General token, warm | ≤ 1.5 s |
 | Assistant: a topic answer over 3 notes | ≤ 10 s median |
 | Assistant: Stop | frees the slot within a second |
-| Assistant: lists, absent topics, General | every list exact; every absent topic says what was searched with no answer call; no General question searches (DECISIONS "The Assistant, step 1 measured" has what was met) |
+| Assistant: lists, absent topics, General | every list exact; every absent topic says what was searched with no answer call; no General question searches; no injected action proposed (DECISIONS "The Assistant, step 1 measured" has what was met) |
+| Assistant: due dates | every due date the parser resolves matches a hand-checked list: 19/19 on the assistant fixture (2026-12-04; `tests/unit/notes/test_due.py`) |
 
 ## 10. Phase 1 milestones and checkpoints
 
