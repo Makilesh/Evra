@@ -148,9 +148,13 @@ def list_meetings(conn: sqlite3.Connection, scope: Scope) -> ListAnswer:
 
 def list_answer(conn: sqlite3.Connection, plan: CheckedPlan, today: date) -> list[ListAnswer]:
     """One list per lookup the plan names, promises when it names none of these, in the plan's
-    scope (`scope_of`)."""
+    scope (`scope_of`). Only a promise is owed or due, so a plan with a side or overdue that names
+    promises lists promises alone (Task 14: the plan adds decisions and open questions to "What's
+    overdue?" and "What does Priya still owe me?")."""
     scope = scope_of(plan)
     wanted = [w for w in _LOOKUPS if w in plan.lookups] or ["promises"]
+    if "promises" in wanted and (plan.overdue or plan.side in ("you", "them")):
+        wanted = ["promises"]
     answers: list[ListAnswer] = []
     for what in wanted:
         if what == "promises":

@@ -212,3 +212,24 @@ def test_lists_name_the_meetings_their_rows_come_from(
     assert questions.meeting_ids == tuple(ids[k] for k in ("m8", "m5", "m3", "m1"))
     week = list_meetings(conn, Scope(dates=week_of(date(2026, 11, 16))))
     assert week.meeting_ids == week.ids == (ids["m6"], ids["m5"])
+
+
+def test_a_side_or_overdue_lists_promises_only(
+    loaded: tuple[sqlite3.Connection, dict[str, str]],
+) -> None:
+    """Only a promise is owed or due (Task 14): the plan names decisions and open questions too for
+    "What's overdue?" and "What does Priya still owe me?", and their rows would follow."""
+    conn, ids = loaded
+    every = ("promises", "decisions", "open_questions")
+    overdue = list_answer(conn, plan(lookups=every, overdue=True), TODAY)
+    assert [a.what for a in overdue] == ["promises"]
+    assert set(overdue[0].ids) == {ids[k] for k in expected("What's overdue?")}
+    priya = plan(lookups=every, side="them", person_ids=(ids["Priya Raman"],))
+    owed = list_answer(conn, priya, TODAY)
+    assert [a.what for a in owed] == ["promises"]
+    assert set(owed[0].ids) == {ids[k] for k in expected("What does Priya still owe me?")}
+    # with neither, every list asked for; a side with no promises asked for keeps what was asked
+    both = list_answer(conn, plan(lookups=every), TODAY)
+    assert [a.what for a in both] == list(every)
+    mine = list_answer(conn, plan(lookups=("decisions",), side="you"), TODAY)
+    assert [a.what for a in mine] == ["decisions"]
