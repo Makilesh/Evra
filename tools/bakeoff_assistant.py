@@ -3,7 +3,9 @@ Every mode first loads the synthetic fixture (tests/fixtures/assistant/meetings.
 fresh database under private/scratch/assistant/bakeoff/. Scores are counts, never percentages.
 
     uv run python tools/bakeoff_assistant.py --check                  (no Ollama)
-    uv run python tools/bakeoff_assistant.py gemma4:12b [MODEL ...] [--plans] [--show]
+    uv run python tools/bakeoff_assistant.py gemma4:12b [MODEL ...] [--plans] [--questions] [--show]
+
+With neither --plans nor --questions it scores the plans; with both, both.
 """
 
 from __future__ import annotations
@@ -23,16 +25,28 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # `tools` when run as a script
 
+from evra.assistant.answer_json import after_ask
 from evra.assistant.plan import CheckedPlan, Row, Turn, make_plan, meetings_system, plan_lists
 from evra.config import LlmSettings
 from evra.console import safe_console
+from evra.llm.cancel import Cancel
 from evra.llm.ollama import OllamaProvider
 from evra.llm.provider import LlmError
 from evra.notes.ask import ask_settings
 from evra.notes.errors import NoteError
+from evra.services.assistant_reply import assistant_settings
+from evra.store.chats import Chat, ChatMode
 from evra.store.db import connect
 from evra.store.migrate import migrate
 from tools.assistant_fixture import FIXTURE, NOW, PEOPLE, load_fixture
+from tools.bakeoff_questions import (
+    Asker,
+    Observed,
+    QuestionScore,
+    question_summary,
+    question_targets,
+    score_question,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "private" / "scratch" / "assistant" / "bakeoff"
@@ -269,6 +283,8 @@ def run_plans(model: str, *, show: bool) -> int:
             misses = [f for f in FIELDS if getattr(score, f"{f}_ok") is False]
             got = "-" if plan is None else plan.kind
             mark = "ok" if not misses else "MISS " + ",".join(misses)
+            if plan is not None and plan.kind == "ask_back":  # what runs after the choice (T8)
+                mark += f" (after_ask {after_ask(plan)})"
             print(
                 f"{case['id']} {case['split']:<8} want {case['expect']['kind']:<9} got {got:<9}"
                 f" {seconds[-1]:5.2f} s  {mark} {error}"
@@ -284,6 +300,65 @@ def run_plans(model: str, *, show: bool) -> int:
         conn.close()
 
 
+def run_questions(model: str, *, show: bool) -> int:
+    """Every question of questions.json through run_reply, warm (one uncounted question in each
+    mode first), then Stop on a General answer at its first piece."""
+    run = f"{time.strftime('%Y%m%d-%H%M%S')}-questions"
+    conn, ids, fixture = fresh_database(run)
+    conn.close()
+    llm = assistant_settings(LlmSettings(model=model))
+    asker = Asker(OllamaProvider(llm), RUNS / f"{run}.db", llm, lambda: NOW)
+    asker.ask(None, "general", "Hello")
+    asker.ask(None, "meetings", "Hello")
+    asker.embedder.vectors(["Hello"])
+    questions = _load(QUESTIONS)
+    chats: dict[str, Chat] = {}
+    scores: list[QuestionScore] = []
+    seen: list[Observed] = []
+    print(f"== {model}: questions (run_reply), now = {NOW:%Y-%m-%d %H:%M}")
+    for q in questions:
+        mode: ChatMode = "general" if q["expect"]["kind"] == "general" else "meetings"
+        chat, outcome, observed = asker.ask(chats.get(q["after"] or ""), mode, q["question"])
+        chats[q["id"]] = chat
+        score = score_question(q, observed, ids, len(fixture["meetings"]))
+        scores.append(score)
+        seen.append(observed)
+        steps = " ".join(f"{c} {s:.2f}" for c, s in observed.steps.items())
+        misses = score.misses()
+        print(
+            f"{q['id']} {q['group']:<8} want {q['expect']['kind']:<8} got {outcome.kind:<8}"
+            f" {outcome.state:<10} {observed.seconds:5.2f} s [{steps}]"
+            f"  {'ok' if not misses else 'MISS ' + ','.join(misses)} {outcome.reason or ''}"
+        )
+        if q["after"] is not None or show:
+            print(f"     standalone: {observed.standalone!r}")
+        if show:
+            plan = (outcome.answer or {}).get("plan") or {}
+            picked = {k: plan.get(k) for k in ("kind", "lookups", "side", "overdue", "dates")}
+            print(f"     plan {picked}, {len(plan.get('person_ids') or [])} people")
+            print(f"     rows {len(observed.rows)}, cited {len(observed.cited)}: {observed.text!r}")
+    result = question_summary(questions, scores, seen)
+    print("\n".join(result.lines()))
+    for name, value, met in question_targets(result):
+        print(f"  target {name}: {value} {'met' if met else 'MISSED'}")
+    stopped_at: list[float] = []
+
+    def stop(cancel: Cancel) -> None:
+        stopped_at.append(time.perf_counter())
+        cancel.set("stopped")
+
+    story = "Tell me a long story about a lighthouse."
+    _, outcome, _ = asker.ask(None, "general", story, on_delta=stop)
+    freed = time.perf_counter() - stopped_at[0] if stopped_at else None
+    _, _, after = asker.ask(None, "general", "Say OK.")
+    print(
+        f"stop: {outcome.state} {len(outcome.text)} characters kept;"
+        f" returned {'-' if freed is None else f'{freed * 1000:.0f} ms'} after Stop;"
+        f" the next first token {after.first_token_s or 0:.2f} s"
+    )
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     safe_console()
     parser = argparse.ArgumentParser(description="The Assistant's bake-off")
@@ -291,11 +366,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="check the case files; no Ollama")
     parser.add_argument("--plans", action="store_true", help="score the plan call (the default)")
     parser.add_argument("--questions", action="store_true", help="answer the questions (step 1)")
-    parser.add_argument("--show", action="store_true", help="print each plan")
+    parser.add_argument("--show", action="store_true", help="print each plan and answer")
     args = parser.parse_args(argv)
-    if args.questions:
-        print("Questions need the assistant (step 1).")
-        return 2
     if args.check:
         conn, ids, _ = fresh_database(f"{time.strftime('%Y%m%d-%H%M%S')}-check")
         try:
@@ -313,7 +385,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.models:
         parser.error("name at least one model, or use --check")
     for model in args.models:
-        run_plans(model, show=args.show)
+        if args.plans or not args.questions:
+            run_plans(model, show=args.show)
+        if args.questions:
+            run_questions(model, show=args.show)
     return 0
 
 
