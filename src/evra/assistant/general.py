@@ -31,9 +31,12 @@ GENERAL_SAMPLING: Sampling = GEMMA_SAMPLING  # spike Q4: no reload, so no JSON s
 GENERAL_OUTPUT_TOKENS = ANSWER_TOKENS  # spike Q3: Stop frees Ollama, so the full room stays
 MEETING_WORDS = (
     "promise",
+    "promises",
     "promised",
+    "decide",
     "decided",
     "decision",
+    "decisions",
     "meeting",
     "meetings",
     "last week",

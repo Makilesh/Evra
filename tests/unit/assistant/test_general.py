@@ -163,6 +163,10 @@ def test_a_failing_consumer_closes_the_stream() -> None:
         ("Overpromised budgets", [], False),
         ("What is a monad?", ["Priya Raman"], False),
         ("Tell me about meetings", [], True),
+        ("What promises are still open?", [], True),
+        ("Any decisions yesterday?", [], True),
+        ("What did we decide about hiring?", [], True),
+        ("Undecided voters", [], False),
     ],
 )
 def test_sounds_like_meetings(question: str, labels: list[str], expected: bool) -> None:
