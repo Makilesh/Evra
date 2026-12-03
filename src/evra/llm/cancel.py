@@ -1,8 +1,8 @@
 """Stop for one reply (the Assistant). Its calls run one at a time on the reply thread, and any
 other thread may stop them: the owner's Stop, a recording that starts, a question asked during
-the title call. A set Cancel shuts the socket of the call in progress (`evra.llm.stream`), so its
-blocked read returns at once (DECISIONS "The Assistant spike", Q3), and every call after it raises
-LlmCancelled before it sends anything."""
+the title call. A set Cancel shuts down and closes the socket of the call in progress
+(`evra.llm.stream`), so its blocked read returns at once (DECISIONS "The Assistant spike", Q3),
+and every call after it raises LlmCancelled before it sends anything."""
 
 from __future__ import annotations
 

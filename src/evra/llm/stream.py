@@ -60,8 +60,10 @@ def _shutter(sock: socket.socket) -> Callable[[], None]:
     spike's 1 ms). On Windows a shutdown alone does not wake a read whose peer stays silent (a
     hung Ollama: measured 4.7 s, until it wrote), so the socket's handle is closed too, which
     does. `sock.close()` would not: the reply's file keeps the handle open. Detached, the socket
-    object holds no handle, so the reader's next call on it fails and never reaches another
-    socket."""
+    object holds no handle, so the reader's next call on it fails at once. A reader already inside
+    recv or send when the handle closes holds the old handle value for that call only (a window
+    under a microsecond): were Windows to reuse the value just then, that one call could reach
+    another socket (DECISIONS "The Assistant, step 1 measured")."""
 
     def shut() -> None:
         with contextlib.suppress(OSError):  # already shut or closed: the call is over anyway
