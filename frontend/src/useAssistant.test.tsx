@@ -109,6 +109,17 @@ it("an early delta waits for its message", async () => {
   ]);
 });
 
+it("a question carries its preset and person, and its new chat then leads the list", async () => {
+  const list_chats = vi.fn(async (): Promise<ChatSummary[]> => []);
+  const { api, result } = mounted({ list_chats });
+  await settled(result);
+  list_chats.mockResolvedValue([{ ...CHAT, replying: true }]);
+  const options = { mode: "meetings" as const, save: false, preset: "catch_up" as const, personId: "p1" };
+  await act(async () => void (await result.current.ask("Catch me up on Priya", options)));
+  expect(api.ask_assistant).toHaveBeenCalledWith(null, "meetings", "Catch me up on Priya", false, "catch_up", "p1");
+  await waitFor(() => expect(result.current.chats).toEqual([{ ...CHAT, replying: true }]));
+});
+
 it("an answer heard before its ask reply keeps what it heard", async () => {
   const reply = held<AssistantReply>();
   const { result } = mounted({ ask_assistant: vi.fn(() => reply.promise) });
@@ -171,6 +182,31 @@ it("a snapshot read before a question keeps it", async () => {
     await opening;
   });
   expect(result.current.open?.messages.map((m) => m.id)).toEqual(["q1", "a1"]);
+});
+
+it("of two chats opened, the later stays when the earlier answers last", async () => {
+  const earlier = held<OpenChat | null>();
+  const later: OpenChat = { chat: { ...CHAT, id: "c2", title: "Launch plan" }, messages: [], meter: null };
+  const { result } = mounted({ open_chat: vi.fn().mockReturnValueOnce(earlier.promise).mockResolvedValueOnce(later) });
+  await settled(result);
+  let opening: Promise<void> = Promise.resolve();
+  act(() => {
+    opening = result.current.openChat("c1");
+  });
+  await act(() => result.current.openChat("c2"));
+  await act(async () => {
+    earlier.answer(OPEN);
+    await opening;
+  });
+  expect(result.current.open).toEqual(later);
+});
+
+it("a chat that is gone opens as a new chat", async () => {
+  const { api, result } = await opened({ open_chat: vi.fn().mockResolvedValueOnce(OPEN).mockResolvedValueOnce(null) });
+  await act(() => result.current.openChat("c9"));
+  expect(result.current.open).toBeNull();
+  await act(async () => void (await result.current.ask("Hello", { mode: "general", save: true })));
+  expect(api.ask_assistant).toHaveBeenLastCalledWith(null, "general", "Hello", true, null, null);
 });
 
 it("an ask reply for a chat left meanwhile stays out of the one shown", async () => {
@@ -259,7 +295,7 @@ it("a choice asks a new question in its chat", async () => {
   const q2 = chatMessage({ id: "q2", role: "user", mode: "meetings", state: "sent", text: "Priya" });
   const a2 = chatMessage({ id: "a2", mode: "meetings" });
   const choose = vi.fn(async () => asked({ ...CHAT, mode: "meetings", replying: true }, q2, a2));
-  const { result } = await opened({ choose });
+  const { result } = await opened({ choose, open_chat: vi.fn(async () => ({ ...OPEN, meter: 0.8 })) });
   let refused: unknown = "not yet";
   await act(async () => {
     refused = await result.current.choose("a1", "choice", 0, "Priya");
@@ -268,6 +304,7 @@ it("a choice asks a new question in its chat", async () => {
   expect(choose).toHaveBeenCalledWith("a1", "choice", 0, "Priya");
   expect(result.current.open?.messages.map((m) => m.id)).toEqual(["q1", "a1", "q2", "a2"]);
   expect(result.current.open?.chat.mode).toBe("meetings");
+  expect(result.current.open?.meter).toBe(0.8); // the chat's summary is as long as it was
 });
 
 it("a proposed title reaches the open chat", async () => {
@@ -319,7 +356,10 @@ it("remove holds five seconds, then deletes; Undo keeps it", async () => {
   });
   const { result } = await opened({ list_chats: vi.fn(async () => listed), delete_chat });
   expect(result.current.chats).toEqual([CHAT, other]);
-  act(() => result.current.remove("c2"));
+  act(() => {
+    result.current.remove("c2");
+    result.current.remove("c2"); // a second press holds it once
+  });
   expect(result.current.removing).toEqual(["c2"]);
   await act(() => vi.advanceTimersByTimeAsync(4_900));
   act(() => result.current.undoRemove("c2"));

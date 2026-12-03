@@ -33,6 +33,13 @@ it("draws bold, italic and code inline", () => {
   );
 });
 
+it("keeps escaped marks as text", () => {
+  const box = show("\\*not em\\* and \\`not code\\`");
+  expect(box.querySelector("em")).toBeNull();
+  expect(box.querySelector("code")).toBeNull();
+  expect(box.textContent).toBe("*not em* and `not code`");
+});
+
 it("draws fenced code, each block with its own Copy", async () => {
   const writeText = vi.fn(async (_text: string) => {});
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -95,6 +102,10 @@ it("makes no img for ![x](http://a/b.png) and no a for [a](http://x)", () => {
     "x",
     "See a (http://x), or https://example.com as it is.",
   ]);
+});
+
+it("shows a link that is its own address once", () => {
+  expect(show("At [https://x.org](https://x.org).").textContent).toBe("At https://x.org.");
 });
 
 it("draws an unclosed fence as code to the end, as it streams", () => {
