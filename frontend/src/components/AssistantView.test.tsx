@@ -171,3 +171,18 @@ it("starts a new chat from the head, the focus in the box", async () => {
   expect(await screen.findByRole("heading", { level: 1, name: "New chat" })).toBeInTheDocument();
   expect(field()).toHaveFocus();
 });
+
+it("New chat on a new chat moves the focus to the box once, not at a later render", async () => {
+  await openAssistant();
+  const toggle = within(head()).getByRole("button", { name: "Chats" });
+  await userEvent.click(within(head()).getByRole("button", { name: "New chat" }));
+  await userEvent.click(toggle); // the panel opens on its New chat: there is no open chat's row
+  expect(within(chatList()).getByRole("button", { name: "New chat" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  expect(toggle).toHaveFocus();
+  // and New chat from the panel, on a new chat, still puts the focus in the box
+  await userEvent.click(toggle);
+  await userEvent.click(within(chatList()).getByRole("button", { name: "New chat" }));
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(field()).toHaveFocus();
+});

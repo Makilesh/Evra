@@ -57,6 +57,7 @@ export function AssistantBox({ field, mode, onMode, writing, fresh, dontSave, on
   function type(value: string) {
     setDraft(value);
     setActive(0);
+    setClosedOn(null); // Escape closes the picker on one draft: any change may open it again
   }
 
   function pick(command: string) {

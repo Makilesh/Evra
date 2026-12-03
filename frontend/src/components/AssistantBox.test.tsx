@@ -112,6 +112,16 @@ it("the slash picker lists step one's commands", async () => {
   expect(field()).toHaveFocus();
 });
 
+it("the slash picker opens again after Escape closed it", async () => {
+  await openAssistant();
+  await userEvent.type(field(), "/");
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("listbox", { name: "Commands" })).toBeNull();
+  await userEvent.clear(field());
+  await userEvent.type(field(), "/");
+  expect(screen.getByRole("listbox", { name: "Commands" })).toBeInTheDocument();
+});
+
 it("don't save shows on an empty chat only", async () => {
   const api = await openAssistant();
   const dontSave = screen.getByRole("checkbox", { name: "Don't save this chat" });

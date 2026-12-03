@@ -57,15 +57,15 @@ export function AssistantView({ assistant, promises, promisesUnread, onStatus, o
   const [panel, setPanel] = useState(false);
   const chatsButton = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  const toField = useRef(false); // a new chat: the focus goes to the box once it shows
+  // Each New chat counts once: the render it causes (even on a chat that is already new) moves the
+  // focus to the box, which shows by then, and no later render moves it again.
+  const [toField, setToField] = useState(0);
 
   // The model warms for the mode as the page opens and as the switch moves.
   useEffect(() => prepare(mode), [prepare, mode]);
   useEffect(() => {
-    if (!toField.current) return;
-    toField.current = false;
-    field.current?.focus();
-  });
+    if (toField > 0) field.current?.focus();
+  }, [toField]);
   // One slot serves every question, so a busy refusal is stale once any reply ends.
   useEffect(() => onEvent("chats.changed", () => setRefused((r) => (r?.reason === "busy" ? null : r))), []);
 
@@ -87,8 +87,8 @@ export function AssistantView({ assistant, promises, promisesUnread, onStatus, o
 
   function newChat() {
     setPanel(false);
-    toField.current = true;
-    void assistant.openChat(null);
+    setToField((n) => n + 1);
+    void assistant.openChat(null); // sets the chat at once, in the same render as the count
   }
 
   const answers: AnswerActions = {
