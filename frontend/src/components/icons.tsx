@@ -105,3 +105,40 @@ export function SearchIcon(props: IconProps) {
     </Icon>
   );
 }
+
+// A speech bubble with two lines inside: the Assistant in the rail, and its Chats.
+export function ChatIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M3.75 2.75h8.5a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H7.5l-2.75 2.5v-2.5h-1a1.5 1.5 0 0 1-1.5-1.5v-5a1.5 1.5 0 0 1 1.5-1.5z" />
+      <path d="M5.25 5.75h5.5M5.25 8h3" />
+    </Icon>
+  );
+}
+
+export function PlusIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M8 3.25v9.5M3.25 8h9.5" />
+    </Icon>
+  );
+}
+
+// A circular arrow: an answer written again.
+export function RegenerateIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12.6 5A5.25 5.25 0 1 0 13.25 8" />
+      <path d="M12.85 1.9V5H9.75" />
+    </Icon>
+  );
+}
+
+// A down arrow, drawn at 12px: Jump to latest.
+export function DownIcon(props: IconProps) {
+  return (
+    <Icon width={12} height={12} {...props}>
+      <path d="M8 3v9.25M4.25 8.5L8 12.25l3.75-3.75" />
+    </Icon>
+  );
+}

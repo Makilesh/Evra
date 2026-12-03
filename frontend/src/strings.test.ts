@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AskFailureReason } from "@/bridge";
+import type { AskFailureReason, Stage } from "@/bridge";
 import {
   askFailureText,
   askRefusalText,
@@ -89,6 +89,44 @@ describe("note stages", () => {
     expect(strings.stages("items")).toBe("Listing action items…");
     expect(strings.stages("part:x:2")).toBeUndefined();
     expect(strings.stages("something new")).toBeUndefined();
+  });
+});
+
+describe("the Assistant's counts", () => {
+  it("agree with their numbers", () => {
+    expect(strings.countLine("promises", 4, 3, "16–22 Nov")).toBe("4 open promises from 3 meetings, 16–22 Nov");
+    expect(strings.countLine("promises", 1, 1, "all dates")).toBe("1 open promise from 1 meeting, all dates");
+    expect(strings.countLine("promises", 0, 0, "16–22 Nov")).toBe("No open promises, 16–22 Nov");
+    expect(strings.countLine("decisions", 2, 1, "9–15 Nov")).toBe("2 decisions from 1 meeting, 9–15 Nov");
+    expect(strings.countLine("open_questions", 1, 2, "all dates")).toBe("1 open question from 2 meetings, all dates");
+    expect(strings.countLine("meetings", 1, 1, "all dates")).toBe("1 meeting, all dates");
+    expect(strings.countLine("meetings", 0, 0, "16–22 Nov")).toBe("No meetings, 16–22 Nov");
+    expect(strings.doneSince(2)).toBe("2 done or set aside since");
+  });
+
+  it("say what was read: notes, or the lines of meetings", () => {
+    expect(strings.coverage(9, "1–30 Nov", 3, "notes")).toBe("Searched 9 meetings · 1–30 Nov · read 3 notes");
+    expect(strings.coverage(1, "all dates", 1, "notes")).toBe("Searched 1 meeting · all dates · read 1 note");
+    expect(strings.coverage(9, "1–30 Nov", 1, "lines")).toBe("Searched 9 meetings · 1–30 Nov · read lines from 1 meeting");
+    expect(strings.notFound(8, "1–30 Nov")).toBe("Searched 8 meetings, 1–30 Nov: nothing on this.");
+    expect(strings.notFound(1, "all dates")).toBe("Searched 1 meeting, all dates: nothing on this.");
+    expect(strings.pointsRemoved(4, "notes")).toBe("4 points removed: not in the notes");
+    expect(strings.pointsRemoved(1, "lines")).toBe("1 point removed: not in what was said");
+  });
+
+  it("name each step of an answer", () => {
+    const step = (stage: Stage, count: number | null, source: "notes" | "lines" = "notes") =>
+      strings.assistantStage(stage, count, source);
+    expect(step("planning", null)).toBe("Planning");
+    expect(step("reading", 3)).toBe("Reading 3 notes");
+    expect(step("reading", 1)).toBe("Reading 1 note");
+    expect(step("reading", null)).toBe("Reading notes"); // a catch-up
+    expect(step("reading", 2, "lines")).toBe("Reading lines from 2 meetings");
+    expect(step("checking", 4)).toBe("Checking 4 points");
+    expect(step("checking", 1)).toBe("Checking 1 point");
+    expect(step("folding", null)).toBe("Folding earlier turns");
+    expect(step("writing", null)).toBe("Writing");
+    expect(step("loading", null)).toBe("Loading the model…");
   });
 });
 

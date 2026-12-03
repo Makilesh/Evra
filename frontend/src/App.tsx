@@ -1,4 +1,5 @@
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { AssistantView } from "@/components/AssistantView";
 import { Banner } from "@/components/Banner";
 import { MeetingList } from "@/components/MeetingList";
 import { MeetingView } from "@/components/MeetingView";
@@ -16,10 +17,11 @@ interface Opened {
 }
 
 // The main window: the green rail on the left; on the pad, the open meeting, the Promises
-// page or Settings.
+// page, the Assistant or Settings.
 export default function App() {
   const {
     state,
+    assistant,
     people,
     setMeetingPerson,
     promises,
@@ -50,12 +52,16 @@ export default function App() {
   const settingsButton = useRef<HTMLButtonElement>(null);
   const beforeSettings = useRef<Page>("meeting"); // the page closing Settings goes back to
 
-  // The Promises page reads them again as it opens: a read that failed has another go.
+  // A page that shows promises (the Promises page, the Assistant's list answers) reads them again
+  // as it opens: a read that failed has another go. The Assistant reads its starters again too;
+  // its open chat needs no reading, as the hook keeps it current.
+  const { readStarters } = assistant;
   const readFor = useCallback(
     (next: Page) => {
-      if (next === "promises") void refreshPromises();
+      if (next === "promises" || next === "assistant") void refreshPromises();
+      if (next === "assistant") readStarters();
     },
-    [refreshPromises],
+    [refreshPromises, readStarters],
   );
 
   const openPage = useCallback(
@@ -86,9 +92,13 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const chord = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
       if ((event.ctrlKey || event.metaKey) && event.key === ",") {
         event.preventDefault();
         openPage("settings");
+      } else if (chord && event.key.toLowerCase() === "j") {
+        event.preventDefault(); // WebView2's own Ctrl+J opens its downloads
+        openPage("assistant");
       } else if (event.key === "Escape" && page === "settings") {
         closeSettings();
       }
@@ -143,7 +153,15 @@ export default function App() {
         />
       </Rail>
       <main className="min-h-0 min-w-0">
-        {page === "promises" ? (
+        {page === "assistant" ? (
+          <AssistantView
+            assistant={assistant}
+            promises={promises}
+            promisesUnread={promisesUnread}
+            onStatus={(itemId, status) => void setItemStatus(itemId, status)}
+            onOpenMeeting={openMeeting}
+          />
+        ) : page === "promises" ? (
           <PromisesView
             promises={promises}
             setAside={promisesSetAside}

@@ -32,8 +32,9 @@ const SPACE = /\s/;
 const PUNCTUATION = /[!-/:-@[-`{-~]/;
 /** Lists nest one level: a list's items at `level` 0 may hold a list, whose items are level 1. */
 const DEEPEST = 1;
-/** The code face (DESIGN.md Typography): the system monospace, the one face not bundled. */
-const CODE_FACE = "[font-family:ui-monospace,'Cascadia_Mono',Consolas,monospace] text-[13px] leading-5";
+/** The code face (DESIGN.md Typography): the system monospace, the one face not bundled
+ *  (`--font-mono` in index.css). */
+const CODE_FACE = "font-mono text-[13px] leading-5";
 
 export function Markdown({ text }: { text: string }) {
   const blocks = useMemo(() => parseBlocks(linesOf(text), 0), [text]);

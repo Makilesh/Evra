@@ -99,6 +99,8 @@
   --color-on-rec: var(--on-rec);
   --font-sans: "Libre Franklin Variable", "Segoe UI", system-ui, sans-serif;
   --font-display: "Sofia Sans Extra Condensed Variable", "Arial Narrow", sans-serif;
+  /* Code in the Assistant's General answers, and nowhere else: Windows has it, nothing is bundled. */
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
 @layer base {
@@ -565,6 +567,162 @@
     height: 28px;
     background: var(--rule);
   }
+
+  /* An Assistant question's band reaches down to hold an answer being written, or one that ended
+     without one, as one block: square corners where they join. */
+  .question-row:has(+ [data-joined]) {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+
+  /* The Assistant page is a size container. Narrower than 68rem of page, the Chats list is a panel
+     the head's Chats lays over the page's right side: as wide as the rail, on the pad's own
+     ground, with a rail-edge line down its left and no shadow. */
+  .assistant {
+    container: assistant / inline-size;
+  }
+
+  .chats {
+    display: none;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .chats:where([data-panel]) {
+    display: flex;
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 2;
+    width: var(--rail-w);
+    padding: 30px 18px 0;
+    background: var(--pad);
+    box-shadow: inset 1px 0 0 var(--chip-edge);
+  }
+
+  /* From 68rem of page the list is a 15rem column at its right, one gutter from the thread, its
+     rows' fills reaching 12px past its words; it starts level with the title, with no fill and no
+     line, and the head's New chat and Chats step aside. */
+  @container assistant (width >= 68rem) {
+    .chats {
+      display: flex;
+      position: static;
+      flex: none;
+      width: calc(15rem + 12px + var(--gutter));
+      padding: 30px var(--gutter) 0 12px;
+      background: none;
+      box-shadow: none;
+    }
+
+    .head-actions {
+      display: none;
+    }
+
+    .chats-close {
+      display: none;
+    }
+  }
+
+  .assistant-head {
+    container: assistant-head / inline-size;
+  }
+
+  /* On a narrow head, New chat and Chats fold to their icons, their words kept as their names. */
+  @container assistant-head (width < 36rem) {
+    .fold-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border-width: 0;
+    }
+
+    .fold-button {
+      width: 40px;
+      justify-content: center;
+      padding-inline: 0;
+    }
+  }
+
+  /* The box: the switch, the field and Send in one row, the / picker directly above the field. */
+  .assistant-box {
+    container: assistant-box / inline-size;
+  }
+
+  .box-grid {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      ". picker ."
+      "switch field send";
+    column-gap: 8px;
+    align-items: end;
+  }
+
+  /* Narrower than 34rem, the switch has its own row above. */
+  @container assistant-box (width < 34rem) {
+    .box-grid {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas:
+        "switch switch"
+        "picker picker"
+        "field send";
+    }
+
+    .box-grid > [role="radiogroup"] {
+      margin-bottom: 8px;
+    }
+  }
+
+  /* Jump to latest sits on the rule at the thread's foot, drawn as a time tab. */
+  .jump-latest {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+    color: var(--rule);
+    background: var(--pad);
+    border: 1px solid color-mix(in oklab, var(--rule) 60%, transparent);
+    border-radius: 4px;
+    padding: 1px 7px 1px 5px;
+    transition:
+      background-color 140ms var(--ease-out),
+      border-color 140ms var(--ease-out),
+      color 140ms var(--ease-out);
+  }
+
+  .jump-latest:hover,
+  .jump-latest:focus-visible {
+    border-color: var(--rule);
+    background: var(--rule);
+    color: var(--pad);
+    outline-offset: 0;
+  }
+
+  /* On a narrow sheet it folds to its arrow, its words kept as its name. */
+  @container (width < 600px) {
+    .jump-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border-width: 0;
+    }
+
+    .jump-latest {
+      padding: 2px;
+    }
+  }
 }
 
 /* Land and settle: what just arrived lands emphasised, then comes to rest. */
@@ -613,7 +771,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* A meeting, Settings or the welcome comes in once, from just below. */
+  /* A meeting, Settings, the Assistant or the welcome comes in once, from just below. */
   .enter {
     animation: enter 260ms var(--ease-out) both;
   }

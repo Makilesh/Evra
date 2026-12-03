@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayLabel, formatClock, formatDuration, formatTime, meetingLine } from "@/format";
+import { chatTime, dateRange, dayLabel, formatClock, formatDuration, formatTime, meetingLine } from "@/format";
 import { MEETING } from "@/test/fakeApi";
 
 describe("formatClock", () => {
@@ -43,5 +43,24 @@ describe("meetingLine", () => {
   it("gives the day, the time and the length", () => {
     expect(meetingLine(MEETING)).toMatch(/^Mon 28 Sept? · 13:51 · 12 min$/);
     expect(meetingLine({ ...MEETING, duration_ms: null })).toMatch(/^Mon 28 Sept? · 13:51$/);
+  });
+});
+
+describe("dateRange", () => {
+  it("says an answer's dates as briefly as they read", () => {
+    expect(dateRange("2026-11-16", "2026-11-22")).toBe("16–22 Nov");
+    expect(dateRange("2026-11-16", "2026-11-16")).toBe("16 Nov");
+    expect(dateRange("2026-11-28", "2026-12-04")).toBe("28 Nov–4 Dec");
+    expect(dateRange("2026-12-28", "2027-01-03")).toBe("28 Dec 2026–3 Jan 2027");
+    expect(dateRange(null, null)).toBe("all dates");
+  });
+});
+
+describe("chatTime", () => {
+  it("says when a chat was last used", () => {
+    const now = new Date(2026, 10, 27, 17, 0).getTime();
+    expect(chatTime(new Date(2026, 10, 27, 16, 40).getTime(), now)).toBe("Today 16:40");
+    expect(chatTime(new Date(2026, 10, 26, 10, 5).getTime(), now)).toBe("Yesterday 10:05");
+    expect(chatTime(new Date(2026, 10, 25, 12, 15).getTime(), now)).toBe("Wed 25 Nov 12:15");
   });
 });

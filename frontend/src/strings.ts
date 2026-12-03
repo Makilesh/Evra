@@ -1,6 +1,14 @@
 // Every user-facing string in one place (BUILD.md §8.4: one i18n layer later).
 // The product's name is read at build from src/evra/constants.py (vite.config.ts).
-import type { AskFailureReason, AskRefusal, NoteFailureReason, Theme } from "@/bridge";
+import type {
+  AnswerList,
+  AskFailureReason,
+  AskRefusal,
+  AssistantRefusal,
+  NoteFailureReason,
+  Stage,
+  Theme,
+} from "@/bridge";
 
 const APP = __APP_NAME__;
 
@@ -10,6 +18,40 @@ const STAGES: Record<string, string> = {
   items: "Listing action items…",
   combining: "Putting the note together…",
 };
+
+/** A count and its noun, which agrees with it: "1 note", "3 notes". */
+const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** What an Assistant answer read: meetings' notes, or their lines (a detail). */
+type Source = "notes" | "lines";
+
+/** What a list answer counts, one and many. */
+const LISTED: Record<AnswerList["what"], [string, string]> = {
+  promises: ["open promise", "open promises"],
+  decisions: ["decision", "decisions"],
+  open_questions: ["open question", "open questions"],
+  meetings: ["meeting", "meetings"],
+};
+
+/** A step of an Assistant answer, with its count when it has one (DESIGN.md, Assistant). Loading
+ *  is a passing line, never kept as a step. */
+function assistantStage(stage: Stage, count: number | null, source: Source): string {
+  switch (stage) {
+    case "loading":
+      return strings.loadingModel;
+    case "folding":
+      return "Folding earlier turns";
+    case "planning":
+      return "Planning";
+    case "reading":
+      if (count === null) return "Reading notes";
+      return source === "lines" ? `Reading lines from ${counted(count, "meeting")}` : `Reading ${counted(count, "note")}`;
+    case "checking":
+      return count === null ? "Checking points" : `Checking ${counted(count, "point")}`;
+    case "writing":
+      return "Writing";
+  }
+}
 
 export const strings = {
   claim: "Everything stays on this PC",
@@ -149,6 +191,98 @@ export const strings = {
   aboutHelp: "No accounts and no analytics: your meetings never leave this PC.",
   appVersion: (name: string, version: string) => `${name} ${version}`,
   settingNotSaved: `Couldn't save that change. It applies until ${APP} closes.`,
+  // --- The Assistant page (DESIGN.md, Assistant) ---
+  assistant: "Assistant",
+  assistantShortcut: "Ctrl J",
+  chats: "Chats",
+  newChat: "New chat",
+  closeChats: "Close chats",
+  noChats: "No chats yet.",
+  renameChat: "Rename chat",
+  chatTitle: "Chat title",
+  deleteChat: "Delete chat",
+  deleted: "Deleted",
+  myMeetings: "My meetings",
+  general: "General",
+  /** The switch between My meetings and General, for screen readers. */
+  askIn: "Ask in",
+  generalLabel: "General · not from your meetings or the web",
+  assistantLabel: "Ask about your meetings, or anything",
+  assistantPlaceholder: "Ask about your meetings, or anything…",
+  send: "Send",
+  regenerate: "Regenerate",
+  shorter: "Shorter",
+  longer: "More detail",
+  dontSave: "Don't save this chat",
+  notSaved: "Not saved",
+  jumpToLatest: "Jump to latest",
+  assistantBusy: (title: string) => `Wait for the answer in "${title}", or stop it.`,
+  /** Busy with no chat to name: a question on a meeting's Ask tab holds the slot. */
+  assistantBusyAsk: "Wait for the answer on the meeting's Ask tab, then ask again.",
+  assistantRecording: "You can ask once the recording ends.",
+  assistantNote: "You can ask once the note is written.",
+  assistantInvalid: "Type a question of up to 2,000 characters.",
+  assistantUnknown: "That chat is gone.",
+  loadingModel: "Loading the model…",
+  writing: "Writing…",
+  answerReady: "Answer ready",
+  assistantStage,
+  steps: "Steps",
+  coverage: (searched: number, range: string, read: number, source: Source) =>
+    source === "lines"
+      ? `Searched ${counted(searched, "meeting")} · ${range} · read lines from ${counted(read, "meeting")}`
+      : `Searched ${counted(searched, "meeting")} · ${range} · read ${counted(read, "note")}`,
+  allDates: "all dates",
+  notFound: (searched: number, range: string) => `Searched ${counted(searched, "meeting")}, ${range}: nothing on this.`,
+  askInGeneral: "Ask in General",
+  askMyMeetings: "Ask My meetings instead",
+  notInMeetings: "This isn't in your meetings.",
+  /** A list's count line: "4 open promises from 3 meetings, 16–22 Nov", "No open promises, 16–22 Nov". */
+  countLine: (what: AnswerList["what"], n: number, meetings: number, range: string) => {
+    const [one, many] = LISTED[what];
+    if (n === 0) return `No ${many}, ${range}`;
+    const from = what === "meetings" ? "" : ` from ${counted(meetings, "meeting")}`;
+    return `${counted(n, one, many)}${from}, ${range}`;
+  },
+  doneSince: (n: number) => `${n} done or set aside since`,
+  chipOnlyOverdue: "Only overdue",
+  chipTheirsOnly: "Theirs only",
+  chipMineOnly: "Mine only",
+  catchUpOn: (name: string) => `Catch me up on ${name}`,
+  askWho: "Who do you mean?",
+  askWhen: "Which dates?",
+  askWhich: "Which meeting?",
+  /** Under an ask-back with nothing to choose. */
+  typeTheAnswer: "Type the answer in the box below.",
+  thisWeek: "This week",
+  lastWeek: "Last week",
+  thisMonth: "This month",
+  declineMood: `${APP} doesn't guess how people felt. Ask what was said, and you'll get their words.`,
+  declinePerformance: `${APP} doesn't build a case about a person from meetings.`,
+  pointsRemoved: (n: number, source: Source) =>
+    `${counted(n, "point")} removed: ${source === "lines" ? "not in what was said" : "not in the notes"}`,
+  answerRemoved: "An answer that used a deleted meeting was removed",
+  cpuSlow: "The model is partly on the CPU, so answers will be slow.",
+  stopped: "Stopped",
+  stoppedRecording: "Stopped: a recording started.",
+  /** A failed answer's caps title. */
+  notAnswered: "Not answered",
+  meterText: `This chat is long, so ${APP} keeps a summary of its start.`,
+  continueChat: "Start a new chat with a summary",
+  starterPromised: "What did I promise this week?",
+  starterOverdue: "What's overdue?",
+  starterDecided: "What did we decide last week?",
+  starterCatchUp: (name: string) => `Catch me up on ${name}`,
+  starterOpenFromLast: (name: string) => `What's still open from my last 1:1 with ${name}?`,
+  generalStarters: ["Draft a short agenda for a 1:1", "Explain something in plain words"],
+  /** The / picker: step one's commands, each with its line. */
+  commands: "Commands",
+  commandLines: [
+    ["/promises", "Your open promises, both ways"],
+    ["/week", "This week's decisions, promises and open questions"],
+    ["/catchup", "Catch me up on someone"],
+    ["/general", "Ask once in General"],
+  ] as const,
 };
 
 export function noteFailureText(reason: NoteFailureReason, model?: string): string {
@@ -223,4 +357,21 @@ const ASK_REFUSALS: Record<AskRefusal, string> = {
 
 export function askRefusalText(reason: AskRefusal): string {
   return ASK_REFUSALS[reason];
+}
+
+/** Why the Assistant didn't take a question. Busy names the chat whose answer holds the slot;
+ *  with none named, a question on a meeting's Ask tab holds it. */
+export function assistantRefusalText(reason: AssistantRefusal, busyChat?: { title: string }): string {
+  switch (reason) {
+    case "busy":
+      return busyChat ? strings.assistantBusy(busyChat.title) : strings.assistantBusyAsk;
+    case "recording":
+      return strings.assistantRecording;
+    case "note":
+      return strings.assistantNote;
+    case "invalid":
+      return strings.assistantInvalid;
+    case "unknown":
+      return strings.assistantUnknown;
+  }
 }

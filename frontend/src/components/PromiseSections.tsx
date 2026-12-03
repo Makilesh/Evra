@@ -13,7 +13,7 @@ interface PromiseSectionsProps {
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
   /** Where the focus goes when a row leaves with it and no row is left to take it. */
   fallback: RefObject<HTMLElement | null>;
-  /** 2: the Promises page's sections; 3: groups under a person's "Open promises". */
+  /** 2: the Promises page's sections; 3: groups in an Assistant list answer, under its question. */
   level?: 2 | 3;
   className?: string;
   now?: () => number;
@@ -31,9 +31,9 @@ interface Focused {
   direction: Direction;
 }
 
-// What you promised, then what they did, as note rows on the sheet: the Promises page and a
-// person's page both show them. A section with no rows is left out. Keep it rendered while the
-// rows come and go, even with none left: it hands the focus on when a row leaves with it.
+// What you promised, then what they did, as note rows on the sheet: the Promises page and the
+// Assistant's list answers both show them. A section with no rows is left out. Keep it rendered
+// while the rows come and go, even with none left: it hands the focus on when a row leaves with it.
 export function PromiseSections({
   promises,
   onStatus,
@@ -132,8 +132,8 @@ export function SectionHead({ id, children }: { id: string; children: ReactNode 
   );
 }
 
-/** A group within a section, named in small muted caps on the rule, with no detent (as "You
- *  promised" under a person's "Open promises"). */
+/** A group within an answer, named in small muted caps on the rule, with no detent (as "You
+ *  promised" in an Assistant list answer, under its question). */
 export function GroupHead({ id, children }: { id: string; children: ReactNode }) {
   return (
     <div className="sheet-row">
