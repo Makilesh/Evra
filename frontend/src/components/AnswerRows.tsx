@@ -1,26 +1,15 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import type {
-  AnswerList,
-  AnswerPoint,
-  AskFailureReason,
-  ChatMessage,
-  ChatMode,
-  Chip,
-  Choice,
-  ItemStatus,
-  MeetingSummary,
-  RecordRow,
-  Steer,
-} from "@/bridge";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import type { AnswerPoint, AskFailureReason, ChatMessage, ChatMode, Chip, Choice, ItemStatus, Steer } from "@/bridge";
 import { copyText } from "@/clipboard";
 import { AlertIcon, CheckIcon, ChevronIcon, CopyIcon, RegenerateIcon } from "@/components/icons";
-import { MeetingLink, PromiseSections } from "@/components/PromiseSections";
-import { dateRange, dayLabel, formatClock, meetingLine } from "@/format";
+import { Line, ListRows, META, MeetingRow, TimeTab } from "@/components/ListRows";
+import { MeetingLink } from "@/components/PromiseSections";
+import { dateRange, dayLabel, meetingLine } from "@/format";
 import { cn } from "@/lib/utils";
 import { Markdown } from "@/markdown";
 import { askFailureText, canAskAgain, strings } from "@/strings";
 import { isFinal } from "@/useAssistant";
-import type { ShownPromise, ShownPromises } from "@/usePeople";
+import type { ShownPromises } from "@/usePeople";
 
 /** What the rows need from the page: the promises, the meetings, and what asks in the chat. */
 export interface AnswerActions {
@@ -46,7 +35,6 @@ const SMALL_PRIMARY =
   "rounded-lg bg-ink px-3 py-1 font-semibold whitespace-nowrap text-pad transition-colors enabled:hover:bg-ink/88 disabled:cursor-not-allowed disabled:bg-ink/40";
 const QUIET =
   "inline-flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-[13px] leading-5 font-semibold text-muted transition-colors enabled:hover:bg-band enabled:hover:text-ink disabled:cursor-not-allowed";
-const META = "text-[13px] leading-5 text-muted tabular-nums";
 
 /** What an answer read: notes, or the lines of meetings (a detail). An answer with no coverage yet
  *  goes by its kind (ruling C4). */
@@ -62,16 +50,6 @@ interface AnswerRowsProps {
   /** The chat's last General answer: it can be written again. */
   last: boolean;
   actions: AnswerActions;
-}
-
-/** A row of the sheet with only its point cell, on the rule. */
-function Line({ className, children }: { className?: string; children: ReactNode }) {
-  return (
-    <div className="sheet-row">
-      <div className={cn("sheet-point", className)}>{children}</div>
-      <span className="sheet-mid on-rule" />
-    </div>
-  );
 }
 
 /** The fill an answer's block takes: its question's band while it is written or when it ended
@@ -399,98 +377,6 @@ function Lists({ message, actions }: { message: ChatMessage; actions: AnswerActi
       ))}
       <Chips message={message} actions={actions} />
     </>
-  );
-}
-
-function ListRows({ list, actions }: { list: AnswerList; actions: AnswerActions }) {
-  const { onOpenMeeting, now } = actions;
-  if (list.what === "promises") return <PromiseRows ids={list.rows as string[]} count={list.count} actions={actions} />;
-  if (list.what === "meetings") {
-    return (
-      <ul>
-        {(list.rows as MeetingSummary[]).map((meeting) => (
-          <MeetingRow key={meeting.id} title={meeting.title} line={meetingLine(meeting)} onOpen={() => onOpenMeeting(meeting.id)} />
-        ))}
-      </ul>
-    );
-  }
-  return (
-    <ul>
-      {(list.rows as RecordRow[]).map((row) => (
-        <Record key={row.id} row={row} onOpenMeeting={onOpenMeeting} now={now} />
-      ))}
-    </ul>
-  );
-}
-
-/** A promise list: the Promises page's rows from the window's one list, filtered to the answer's
- *  ids in their order, so a tick goes through the one queue. Rows done or set aside since have
- *  left the list, and are counted under it. */
-function PromiseRows({ ids, count, actions }: { ids: string[]; count: number; actions: AnswerActions }) {
-  const rows = useRef<HTMLDivElement>(null); // takes the focus when the last row leaves with it
-  const { promises } = actions;
-  if (promises === null) return actions.promisesUnread ? <Line className={cn(META, "pt-2")}>{strings.promisesUnread}</Line> : null;
-  const place = new Map(ids.map((id, n) => [id, n]));
-  const ours = (listed: ShownPromise[]) =>
-    listed.filter((row) => place.has(row.promise.id)).sort((a, b) => (place.get(a.promise.id) ?? 0) - (place.get(b.promise.id) ?? 0));
-  const shown = { you: ours(promises.you), them: ours(promises.them) };
-  const gone = count - shown.you.length - shown.them.length;
-  return (
-    <div ref={rows} tabIndex={-1} className="outline-none">
-      <PromiseSections
-        promises={shown}
-        level={3}
-        onStatus={actions.onStatus}
-        onOpenMeeting={actions.onOpenMeeting}
-        fallback={rows}
-        now={actions.now}
-      />
-      {gone > 0 && <Line className={cn(META, "pt-2.5 pb-0.5")}>{strings.doneSince(gone)}</Line>}
-    </div>
-  );
-}
-
-function TimeTab({ ms, onOpen }: { ms: number; onOpen: () => void }) {
-  return (
-    <button type="button" onClick={onOpen} aria-label={strings.jumpTo(formatClock(ms))} className="time-tab">
-      {formatClock(ms)}
-    </button>
-  );
-}
-
-/** A decision or an open question: the point | the time tab of its line, which opens the
- *  transcript there | its meeting, with who it was with when it names someone. */
-function Record({ row, onOpenMeeting, now }: { row: RecordRow; onOpenMeeting: AnswerActions["onOpenMeeting"]; now: () => number }) {
-  const where = [row.person?.name, row.meeting_title, dayLabel(row.started_at, now())].filter(Boolean).join(" · ");
-  const line = row.utterance_id;
-  return (
-    <li className="group/row sheet-row point-row">
-      <p className="sheet-point">{row.text}</p>
-      <span className="sheet-mid on-rule">
-        {line !== null && row.start_ms !== null && <TimeTab ms={row.start_ms} onOpen={() => onOpenMeeting(row.meeting_id, line)} />}
-      </span>
-      <div className="sheet-quotes">
-        <MeetingLink label={where} onOpen={() => onOpenMeeting(row.meeting_id)} />
-      </div>
-    </li>
-  );
-}
-
-/** A meeting as one button: its title, and its date line on the far side. */
-function MeetingRow({ title, line, onOpen, disabled = false }: { title: string; line: string; onOpen: () => void; disabled?: boolean }) {
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={onOpen}
-        disabled={disabled}
-        className="sheet-row point-row w-full text-left disabled:cursor-not-allowed disabled:text-muted"
-      >
-        <span className="sheet-point font-semibold">{title}</span>
-        <span className="sheet-mid on-rule" />
-        <span className={cn("sheet-quotes", META)}>{line}</span>
-      </button>
-    </li>
   );
 }
 
