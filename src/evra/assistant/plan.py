@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -42,6 +43,16 @@ _ROW_WORDS = {
     "question": "open question",
     "meeting": "meeting",
 }
+# Whose promises, in the owner's own words (final review W1): these say the owner's, these the
+# other side's. Only one of them decides; both or neither leave the plan's side, except "with" a
+# label, which asks for that 1:1's promises both ways.
+_MINE = re.compile(
+    r"\bmy (?:own )?(?:open |overdue )?(?:promises?|commitments?|tasks?|action items?)\b"
+    r"|\bmine\b|\bi(?:'ve| have)? (?:still )?(?:promised|owe|committed)\b"
+    r"|\b(?:did|do) i (?:still )?(?:promise|owe)\b",
+    re.IGNORECASE,
+)
+_THEIRS = re.compile(r"\bowes? me\b|\bpromised me\b|\b(?:they|their|theirs)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -226,6 +237,27 @@ def _kept(numbers: Sequence[int], known: dict[int, str]) -> tuple[tuple[str, ...
     return tuple(kept), dropped
 
 
+def side_in_words(
+    question: str, planned: Literal["you", "them", "both"], names: Sequence[str]
+) -> Literal["you", "them", "both"]:
+    """The side the owner's words give (`_MINE`, `_THEIRS`), else "both" for promises "with"
+    one of `names` (a label, whole or by one of its words), else the plan's."""
+    text = question.replace("\u2019", "'")
+    mine, theirs = bool(_MINE.search(text)), bool(_THEIRS.search(text))
+    if mine != theirs:
+        return "you" if mine else planned
+    if mine:
+        return planned
+    words = {w for name in names for w in [name, *name.split()] if len(w) > 1}
+    if words and re.search(
+        rf"\bwith (?:{'|'.join(map(re.escape, sorted(words, key=len, reverse=True)))})\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return "both"
+    return planned
+
+
 def make_plan(
     provider: LlmProvider,
     *,
@@ -265,7 +297,7 @@ def make_plan(
         person_ids=person_ids,
         meeting_ids=meeting_ids,
         lookups=tuple(dict.fromkeys(plan.lookups)),
-        side=plan.side,
+        side=side_in_words(question, plan.side, [x.name for x in lists.labels]),
         overdue=plan.overdue,
         ask=plan.ask,
         decline=plan.decline,
