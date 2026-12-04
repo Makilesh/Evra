@@ -1,5 +1,7 @@
 """The window's meeting flow (M3c spec §3.1): one recording at a time, then its note
-(BUILD.md §7.3, D16).
+(BUILD.md §7.3, D16), whose stages are announced as it goes: linking the owner's typed notes
+("linking", when there are some), writing, then listing the items; for a long call, reading
+each part ("part:2:6"), then putting the note together ("combining").
 
 Bridge calls arrive on their own threads (pywebview), so the state lives under one lock and
 nothing slow, and no event, runs while holding it. Events carry transcript text only to the
@@ -23,13 +25,16 @@ from evra.llm.ollama import OllamaProvider
 from evra.llm.provider import LlmError, LlmModelMissing, LlmProvider
 from evra.modelstore import ModelError
 from evra.notes.job import failure_reason, write_and_save
+from evra.notes.semantic import Embedder, SemanticCheck
 from evra.notes.templates import load_template
 from evra.notes.title import name_meeting, placeholder_title, title_settings
 from evra.notes.writer import NoteError, NoTranscript
 from evra.paths import AppPaths
+from evra.services.slot import JobSlot
 from evra.services.views import utterance_view
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore, Utterance
+from evra.store.notepad import NotepadStore
 from evra.transcribe.recording import RecordingResult
 from evra.workers.protocol import WorkerCrashed, WorkerError
 
@@ -80,12 +85,14 @@ class MeetingService:
         mic_lister: Callable[[], MicList] = list_mics,
         device_refresher: Callable[[], None] = refresh_devices,
         idle_check_s: float = 60.0,
+        slot: JobSlot | None = None,
     ) -> None:
         self._paths = paths
         self._settings = settings
         self._emit = emit
         self._kit = kit
         self._provider_factory = provider_factory
+        self._slot = slot  # asking's and the Assistant's: a note job waits for it to be free
         self._level_interval = level_interval_s
         self._list_mics = mic_lister
         self._refresh_devices = device_refresher
@@ -204,6 +211,7 @@ class MeetingService:
         if recording is None:
             return {"ok": False}
         self._stop_ticker()
+        self._warm_note_model()
         try:
             result = recording.stop(state="processing")
         except Exception as exc:  # capture failed while closing: the meeting is still kept
@@ -238,6 +246,20 @@ class MeetingService:
 
     # --- notes -----------------------------------------------------------------------------
 
+    def _warm_note_model(self) -> None:
+        """Have Ollama load the note model while the transcript drains: loading is about 20 s
+        of an hour-long call's note. Nothing waits for it; if it fails, the note loads the
+        model itself. Speech recognition runs on the CPU, so the two never share the GPU."""
+        llm = self._settings.llm
+
+        def warm() -> None:
+            try:
+                self._provider_factory(llm).load(llm.model)
+            except Exception as exc:  # Ollama is down or busy: the note says so if it matters
+                log.info("note_model_not_warmed", reason=type(exc).__name__)
+
+        threading.Thread(target=warm, name="note-model-warmup", daemon=True).start()
+
     def write_note(self, meeting_id: str) -> dict[str, Any]:
         with self._lock:
             allowed = self._state == "idle" and not self._closing
@@ -249,17 +271,39 @@ class MeetingService:
         return {"ok": True}
 
     def _start_note_job(self, meeting_id: str) -> None:
-        self._emit("note.stage", {"meeting_id": meeting_id, "stage": "writing"})
+        first = self._first_stage(meeting_id)
+        self._emit("note.stage", {"meeting_id": meeting_id, "stage": first})
         threading.Thread(
-            target=self._note_job, args=(meeting_id,), name="note-writer", daemon=True
+            target=self._note_job, args=(meeting_id, first), name="note-writer", daemon=True
         ).start()
 
-    def _note_job(self, meeting_id: str) -> None:
-        llm = self._settings.llm  # the note and its title use the same model
+    def _first_stage(self, meeting_id: str) -> str:
+        """The job's first stage, shown at once (BUILD.md §7.3): "linking" when the owner typed
+        notes, which are linked before the note's chats (RB35), else "writing"."""
         try:
             conn = connect(self._paths.db_path)
             try:
-                event = self._write(conn, meeting_id, llm)
+                typed = NotepadStore(conn).has_lines(meeting_id)
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:  # e.g. busy: Stop must not fail; the job says it as it goes
+            log.warning("note_stage_not_read", error=type(exc).__name__)
+            return "writing"
+        return "linking" if typed else "writing"
+
+    def _note_job(self, meeting_id: str, first: str) -> None:
+        llm = self._settings.llm  # the note and its title use the same model
+        # A question or a reply started before this job ends first, for at most asking's longest
+        # wait (BUILD.md §8.3); none starts meanwhile, as both refuse while a note is written.
+        if self._slot is not None and self._slot.wait_free(llm.ask_timeout_s) == "closing":
+            log.info("note_not_written", reason="closing")  # as at Stop while the app closes
+            self._finish(meeting_id)
+            self._back_to_idle({})
+            return
+        try:
+            conn = connect(self._paths.db_path)
+            try:
+                event = self._write(conn, meeting_id, llm, first)
                 MeetingStore(conn).finish_meeting(meeting_id, state="ready")
             finally:
                 conn.close()
@@ -271,6 +315,7 @@ class MeetingService:
         self._emit(*event)
         self._announce(payload)
         if event[0] == "note.ready":
+            self._emit("promises.changed", {})  # its action items were saved with it
             self._name(meeting_id, llm)
 
     def _name(self, meeting_id: str, llm: LlmSettings) -> None:
@@ -279,8 +324,11 @@ class MeetingService:
         try:
             conn = connect(self._paths.db_path)
             try:
-                provider = self._provider_factory(title_settings(llm))
-                title = name_meeting(conn, meeting_id, provider=provider, model=llm.model)
+                settings = title_settings(llm)
+                provider = self._provider_factory(settings)
+                title = name_meeting(
+                    conn, meeting_id, provider=provider, model=llm.model, settings=settings
+                )
             finally:
                 conn.close()
         except LlmError as exc:  # Ollama went away or gave up: the placeholder stays
@@ -293,24 +341,36 @@ class MeetingService:
             self._emit("meeting.renamed", {"meeting_id": meeting_id, "title": title})
 
     def _write(
-        self, conn: sqlite3.Connection, meeting_id: str, llm: LlmSettings
+        self, conn: sqlite3.Connection, meeting_id: str, llm: LlmSettings, first: str
     ) -> tuple[str, dict[str, Any]]:
         store = MeetingStore(conn)
         meeting = store.get_meeting(meeting_id)
         version_id = store.current_transcript_version(meeting_id)
         utterances = store.utterances(version_id) if version_id else []
+        shown = [first]  # _start_note_job showed it already
+
+        def on_stage(stage: str) -> None:  # each stage once, in order (D16)
+            if stage != shown[-1]:
+                shown.append(stage)
+                self._emit("note.stage", {"meeting_id": meeting_id, "stage": stage})
+
         try:
             if version_id is None or not utterances:
                 raise NoTranscript("no transcript")
+            provider = self._provider_factory(llm)
             write_and_save(
                 conn,
                 meeting=meeting,
                 version_id=version_id,
                 utterances=utterances,
                 template=load_template(str(meeting["template"])),
-                provider=self._provider_factory(llm),
+                provider=provider,
                 model=llm.model,
                 settings=llm,
+                # the same Ollama embeds: the typed lines' links before the chats (RB35), the
+                # check's batch once every chat call is done (BUILD.md §8.3)
+                semantic=SemanticCheck(Embedder(provider, llm.embedding_model)),
+                on_stage=on_stage,
             )
         except (LlmError, NoteError) as exc:
             reason = failure_reason(exc)

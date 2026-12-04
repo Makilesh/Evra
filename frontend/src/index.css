@@ -23,7 +23,8 @@
     format("woff2-variations");
 }
 
-/* Steno pad: a pale green pad, a tan chipboard rail, a deep green rule, navy ink.
+/* Steno pad, all in one green: a pale pad, a deeper green rail, a deep green rule, green-black
+   ink. Only recording keeps its own colour (red).
    `.light` and `.dark` also scope a subtree, so the theme previews in Settings show both. */
 :root,
 .light {
@@ -31,39 +32,42 @@
   --pad: #e7efdb;
   --band: #d6e4c6;
   --band-deep: #c2d8ae;
-  --chip: #d3c8b3;
-  --chip-edge: #bdb19a;
-  --chip-well: #e2d9c8;
-  --chip-ink: #5a5041;
-  --ink: #1b2433;
+  --chip: #cddcbd;
+  --chip-edge: #b4c7a1;
+  --chip-well: #dde8d1;
+  --chip-ink: #45563f;
+  --ink: #16231a;
   --muted: #536052;
   --rule: #2e6b4b;
   --rule-ink: #24563c;
-  --you: #23407a;
-  --them: #7a4a1e;
+  --you: #1d5a3a;
+  --them: #56611a;
   --rec: #e0352b;
   --rec-fill: #b42a21;
   --on-rec: #fff7f2;
   --rail-w: 264px;
   --gutter: 44px;
+  /* The longest a meeting's content runs on a wide window: rows stay readable across. */
+  --measure: 66rem;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* The same pad at night: the green goes almost black, the chipboard goes brown. */
+/* The same pad at night: the greens go almost black, the rail a step lighter than the pad. */
 .dark {
   color-scheme: dark;
   --pad: #131a15;
   --band: #1e2a21;
   --band-deep: #2a3d2e;
-  --chip: #2a251e;
-  --chip-edge: #3b342a;
-  --chip-well: #352f26;
-  --chip-ink: #bdb29e;
+  --chip: #1b251d;
+  --chip-edge: #2e3c31;
+  --chip-well: #253228;
+  --chip-ink: #adbba7;
   --ink: #e3eadb;
   --muted: #a2ae9b;
   --rule: #74c394;
   --rule-ink: #74c394;
-  --you: #9db8f2;
-  --them: #e0b07e;
+  --you: #86d3a5;
+  --them: #cdd58a;
   --rec: #ff5a4e;
   --rec-fill: #b83026;
   --on-rec: #fff7f2;
@@ -95,6 +99,8 @@
   --color-on-rec: var(--on-rec);
   --font-sans: "Libre Franklin Variable", "Segoe UI", system-ui, sans-serif;
   --font-display: "Sofia Sans Extra Condensed Variable", "Arial Narrow", sans-serif;
+  /* Code in the Assistant's General answers, and nowhere else: Windows has it, nothing is bundled. */
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
 @layer base {
@@ -102,6 +108,22 @@
   body,
   #root {
     height: 100%;
+  }
+
+  /* The window never scrolls as a whole: every page scrolls inside its own scroller, so a
+     time-tab jump (scrollIntoView) moves only the transcript, never the title and the rail. */
+  html,
+  body {
+    overflow: hidden;
+  }
+
+  /* overflow: hidden stops the wheel, not scrollIntoView. An sr-only element (absolute) with no
+     positioned ancestor stretches the page far past the window (the transcript's repeated
+     speaker names), so #root holds and clips every such element: the page has nothing to
+     scroll, and clip, unlike hidden, gives scrollIntoView no scroller to move. */
+  #root {
+    position: relative;
+    overflow: clip;
   }
 
   body {
@@ -121,6 +143,13 @@
     color: var(--ink);
   }
 
+  /* The focus ring's colour is every element's at rest, so focus only turns the ring on
+     (outline-style, which never animates). Tailwind's transition-colors animates outline-color
+     too: a ring whose colour came with the focus faded in over 150ms. */
+  * {
+    outline-color: var(--rule);
+  }
+
   :focus-visible {
     outline: 2px solid var(--rule);
     outline-offset: 2px;
@@ -128,6 +157,20 @@
 
   button:not(:disabled) {
     cursor: pointer;
+  }
+
+  /* Every button answers the press: it gives a pixel, then springs back. In the base layer,
+     so a component's own transition still wins. */
+  @media (prefers-reduced-motion: no-preference) {
+    button {
+      transition-property: color, background-color, border-color, transform;
+      transition-duration: 140ms;
+      transition-timing-function: var(--ease-out);
+    }
+
+    button:not(:disabled):active {
+      transform: translateY(1px);
+    }
   }
 
   input[type="search"]::-webkit-search-cancel-button {
@@ -165,15 +208,73 @@
   }
 
   .tab {
+    position: relative;
     padding-bottom: 10px;
     font-weight: 600;
     color: var(--muted);
     white-space: nowrap;
+    transition: color 140ms var(--ease-out);
+  }
+
+  .tab:hover {
+    color: var(--ink);
+  }
+
+  /* The chosen tab's heavy underline draws out from its middle. */
+  .tab::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 5px;
+    background: var(--ink);
+    transform: scaleX(0);
+    transition: transform 220ms var(--ease-out);
   }
 
   .tab[aria-selected="true"] {
     color: var(--ink);
-    background: linear-gradient(var(--ink), var(--ink)) bottom / 100% 5px no-repeat;
+  }
+
+  .tab[aria-selected="true"]::after {
+    transform: scaleX(1);
+  }
+
+  /* The head above a meeting (title, date line, tabs) is a size container, so a narrow strip
+     makes room in the smallest windows: the tabs close up, then Copy as Markdown folds to its
+     icon. Measured at 150%: the four tabs take 267px and Copy 163px; the smallest window leaves
+     the strip 426px. */
+  .meeting-head {
+    container: meeting-head / inline-size;
+  }
+
+  @container meeting-head (width < 35rem) {
+    .tabs {
+      gap: 20px;
+    }
+  }
+
+  /* Folded, Copy's words are hidden as Tailwind's sr-only hides them: still its name, still read
+     out as they change. Its icon shows the state. */
+  @container meeting-head (width < 33rem) {
+    .copy-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border-width: 0;
+    }
+  }
+
+  .measure {
+    max-width: calc(var(--measure) + 20px);
+  }
+
+  .measure-pad {
+    max-width: calc(var(--measure) + 2 * var(--gutter));
   }
 
   /* The timed centre rule: one 2px line drawn by every row's middle cell. */
@@ -197,17 +298,19 @@
     font-variant-numeric: tabular-nums;
     color: var(--rule);
     background: var(--pad);
-    border: 1.5px solid var(--rule);
+    border: 1px solid color-mix(in oklab, var(--rule) 60%, transparent);
     border-radius: 4px;
-    padding: 2px 7px;
+    padding: 1px 7px;
     transition:
-      background-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
-      color 140ms cubic-bezier(0.16, 1, 0.3, 1);
+      background-color 140ms var(--ease-out),
+      border-color 140ms var(--ease-out),
+      color 140ms var(--ease-out);
   }
 
   /* Focus reads like hover: the tab fills, no second ring. */
   .time-tab:hover,
   .time-tab:focus-visible {
+    border-color: var(--rule);
     background: var(--rule);
     color: var(--pad);
     outline-offset: 0;
@@ -225,7 +328,7 @@
       "mid point"
       "mid quotes";
     border-radius: 8px;
-    transition: background-color 140ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: background-color 140ms var(--ease-out);
   }
 
   .sheet-point {
@@ -285,13 +388,28 @@
     color: var(--ink);
   }
 
+  /* My notes: the row of the line being typed in fills band, besides the field's own focus
+     ring. Hover fills nothing, so the pointer resting on a line never reads as the line being
+     typed in. */
+  .pad-row:focus-within {
+    background: var(--band);
+  }
+
+  .pad-row:focus-within .time-tab:not(:hover, :focus-visible) {
+    background: var(--band);
+  }
+
+  .pad-row:focus-within .quote {
+    color: var(--ink);
+  }
+
   .quote {
     color: var(--muted);
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 4;
     overflow: hidden;
-    transition: color 140ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: color 140ms var(--ease-out);
   }
 
   .quote + .quote {
@@ -302,24 +420,56 @@
     quotes: "\201C" "\201D";
   }
 
-  /* The transcript on the same rule: a detent wherever the speaker changes. */
+  /* The transcript on the same rule: time | speaker | words. The speaker is named once per
+     turn, in its own column, so every wrapped line keeps the same left edge. */
   .line-row {
     display: grid;
-    grid-template-columns: 4.75rem minmax(0, 1fr);
+    grid-template-columns: 4.75rem 4rem minmax(0, 1fr);
     border-radius: 8px;
-  }
-
-  /* A turn's extra space sits inside the cells, so the rule runs through it unbroken. */
-  .line-row[data-turn] .line-body {
-    padding-top: 15px;
+    transition: background-color 140ms var(--ease-out);
   }
 
   .line-mid {
+    grid-column: 1;
+    position: relative;
     display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    padding-top: 4px;
+    justify-content: center;
+    align-items: flex-start;
+    padding-top: 5px;
+  }
+
+  /* A name longer than the column (who the 1:1 was with) wraps inside it, so the words keep
+     their one left edge. */
+  .line-speaker {
+    grid-column: 2;
+    font-size: 14px;
+    line-height: 23px;
+    padding: 2px 0 3px 10px;
+    overflow-wrap: anywhere;
+  }
+
+  .line-body {
+    grid-column: 3;
+    padding: 2px 14px 3px 4px;
+  }
+
+  /* A turn's extra space sits inside the cells, so the rule runs through it unbroken;
+     the detent sits in that space, between the two speakers. */
+  .line-row[data-turn] .line-mid {
+    padding-top: 21px;
+  }
+
+  .line-row[data-turn] .line-speaker,
+  .line-row[data-turn] .line-body {
+    padding-top: 18px;
+  }
+
+  .line-detent {
+    position: absolute;
+    top: 5px;
+    left: calc(50% - 4px);
+    width: 8px;
+    height: 8px;
   }
 
   .line-time {
@@ -330,8 +480,32 @@
     padding: 0 4px;
   }
 
-  .line-body {
-    padding: 2px 14px 3px 10px;
+  .line-row:not([data-highlighted]):hover {
+    background: color-mix(in oklab, var(--band) 55%, transparent);
+  }
+
+  .line-row:not([data-highlighted]):hover .line-time {
+    background: transparent;
+  }
+
+  /* While live: the rule fades out below the last line, where the next one will land. */
+  .listening {
+    min-height: 64px;
+  }
+
+  .listening .line-speaker {
+    grid-column: 2 / -1;
+  }
+
+  .on-rule-fade {
+    background: linear-gradient(var(--rule), transparent) center / 2px 100% no-repeat;
+  }
+
+  .listening-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--rule);
   }
 
   .line-row[data-highlighted] {
@@ -393,6 +567,162 @@
     height: 28px;
     background: var(--rule);
   }
+
+  /* An Assistant question's band reaches down to hold an answer being written, or one that ended
+     without one, as one block: square corners where they join. */
+  .question-row:has(+ [data-joined]) {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+
+  /* The Assistant page is a size container. Narrower than 68rem of page, the Chats list is a panel
+     the head's Chats lays over the page's right side: as wide as the rail, on the pad's own
+     ground, with a rail-edge line down its left and no shadow. */
+  .assistant {
+    container: assistant / inline-size;
+  }
+
+  .chats {
+    display: none;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .chats:where([data-panel]) {
+    display: flex;
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 2;
+    width: var(--rail-w);
+    padding: 30px 18px;
+    background: var(--pad);
+    box-shadow: inset 1px 0 0 var(--chip-edge);
+  }
+
+  /* From 68rem of page the list is a 15rem column at its right, one gutter from the thread, its
+     rows' fills reaching 12px past its words; it starts level with the title, with no fill and no
+     line, and the head's New chat and Chats step aside. */
+  @container assistant (width >= 68rem) {
+    .chats {
+      display: flex;
+      position: static;
+      flex: none;
+      width: calc(15rem + 12px + var(--gutter));
+      padding: 30px var(--gutter) 0 12px;
+      background: none;
+      box-shadow: none;
+    }
+
+    .head-actions {
+      display: none;
+    }
+
+    .chats-close {
+      display: none;
+    }
+  }
+
+  .assistant-head {
+    container: assistant-head / inline-size;
+  }
+
+  /* On a narrow head, New chat and Chats fold to their icons, their words kept as their names. */
+  @container assistant-head (width < 36rem) {
+    .fold-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border-width: 0;
+    }
+
+    .fold-button {
+      width: 40px;
+      justify-content: center;
+      padding-inline: 0;
+    }
+  }
+
+  /* The box: the switch, the field and Send in one row, the / picker directly above the field. */
+  .assistant-box {
+    container: assistant-box / inline-size;
+  }
+
+  .box-grid {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      ". picker ."
+      "switch field send";
+    column-gap: 8px;
+    align-items: end;
+  }
+
+  /* Narrower than 34rem, the switch has its own row above. */
+  @container assistant-box (width < 34rem) {
+    .box-grid {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas:
+        "switch switch"
+        "picker picker"
+        "field send";
+    }
+
+    .box-grid > [role="radiogroup"] {
+      margin-bottom: 8px;
+    }
+  }
+
+  /* Jump to latest sits on the rule at the thread's foot, drawn as a time tab. */
+  .jump-latest {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+    color: var(--rule);
+    background: var(--pad);
+    border: 1px solid color-mix(in oklab, var(--rule) 60%, transparent);
+    border-radius: 4px;
+    padding: 1px 7px 1px 5px;
+    transition:
+      background-color 140ms var(--ease-out),
+      border-color 140ms var(--ease-out),
+      color 140ms var(--ease-out);
+  }
+
+  .jump-latest:hover,
+  .jump-latest:focus-visible {
+    border-color: var(--rule);
+    background: var(--rule);
+    color: var(--pad);
+    outline-offset: 0;
+  }
+
+  /* On a narrow sheet it folds to its arrow, its words kept as its name. */
+  @container (width < 600px) {
+    .jump-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border-width: 0;
+    }
+
+    .jump-latest {
+      padding: 2px;
+    }
+  }
 }
 
 /* Land and settle: what just arrived lands emphasised, then comes to rest. */
@@ -423,17 +753,61 @@
   }
 }
 
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  /* A meeting, Settings, the Assistant or the welcome comes in once, from just below. */
+  .enter {
+    animation: enter 260ms var(--ease-out) both;
+  }
+
+  .welcome-step {
+    animation: enter 420ms var(--ease-out) both;
+    animation-delay: calc(120ms + var(--i, 0) * 90ms);
+  }
+
+  .rec-pulse,
+  .listening-dot {
+    animation: pulse 1600ms ease-in-out infinite;
+  }
+
   .line-row[data-fresh] .line-text {
-    animation: settle 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: settle 900ms var(--ease-out) both;
   }
 
   .line-row[data-highlighted],
   .line-row[data-highlighted] .line-time {
-    animation: land 1400ms cubic-bezier(0.16, 1, 0.3, 1);
+    animation: land 1400ms var(--ease-out);
   }
 
   .progress-mid > span {
     animation: run-down 1600ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  }
+
+  /* An Assistant answer that settles onto the pad: the band leaves it with the row's fill change,
+     and its question's corners round as it goes. */
+  .answer-fill {
+    transition: background-color 140ms var(--ease-out);
+  }
+
+  .question-row {
+    transition:
+      background-color 140ms var(--ease-out),
+      border-radius 140ms var(--ease-out);
   }
 }

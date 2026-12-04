@@ -1,5 +1,5 @@
-// Times and dates as the window shows them.
-import type { MeetingSummary } from "@/bridge";
+// Times and dates as the window shows them (en dash between two dates: "16–22 Nov").
+import type { MeetingSummary, OpenPromise } from "@/bridge";
 import { strings } from "@/strings";
 
 const DAY_MS = 86_400_000;
@@ -41,8 +41,40 @@ export function dayLabel(epochMs: number, now: number): string {
 }
 
 /** "Mon 28 Sept · 13:51 · 12 min" */
-export function meetingLine(meeting: MeetingSummary): string {
+export function meetingLine(meeting: Pick<MeetingSummary, "started_at" | "duration_ms">): string {
   return [formatDay(meeting.started_at), formatTime(meeting.started_at), formatDuration(meeting.duration_ms)]
     .filter(Boolean)
     .join(" · ");
+}
+
+/** When a chat was last used: "Today 16:40", "Yesterday 10:05", "Wed 25 Nov 12:15". */
+export function chatTime(epochMs: number, now: number): string {
+  return `${dayLabel(epochMs, now)} ${formatTime(epochMs)}`;
+}
+
+/** An ISO date ("2026-11-16") as its day, read in the PC's own time. */
+function isoDay(iso: string): Date {
+  const [year, month, day] = iso.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
+const dayMonth = (day: Date) => day.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
+/** An Assistant answer's dates, as briefly as they read: "16–22 Nov", "28 Nov–4 Dec", "16 Nov",
+ *  the years only when they differ; "all dates" for none (Python sends both or neither). */
+export function dateRange(from: string | null, to: string | null): string {
+  if (from === null || to === null) return strings.allDates;
+  const [first, last] = [isoDay(from), isoDay(to)];
+  if (first.getFullYear() !== last.getFullYear()) {
+    const withYear = (day: Date) => day.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    return `${withYear(first)}–${withYear(last)}`;
+  }
+  if (first.getMonth() !== last.getMonth()) return `${dayMonth(first)}–${dayMonth(last)}`;
+  if (first.getDate() === last.getDate()) return dayMonth(first);
+  return `${first.getDate()}–${dayMonth(last)}`;
+}
+
+/** A promise's due date once: a task that says it already needs no second (as the note shows it). */
+export function dueOf(promise: OpenPromise): string | null {
+  return promise.due && !promise.text.toLowerCase().includes(promise.due.toLowerCase()) ? promise.due : null;
 }

@@ -20,6 +20,12 @@ export function pointCount(note: Note): number {
   return note.sections.reduce((sum, section) => sum + section.blocks.length, 0);
 }
 
+/** Action items copy as Markdown task boxes, ticked when done: "- [x] You: …". */
+function bullet(block: NoteBlock): string {
+  if (block.item?.kind !== "action_item") return "- ";
+  return block.item.status === "done" ? "- [x] " : "- [ ] ";
+}
+
 export function noteToMarkdown(title: string, line: string, note: Note): string {
   const out = [`# ${title}`, line];
   for (const section of note.sections) {
@@ -33,16 +39,8 @@ export function noteToMarkdown(title: string, line: string, note: Note): string 
         ids.add(citation.utterance_id);
         times.push(formatClock(citation.start_ms));
       }
-      out.push(`- ${block.text}${times.length > 0 ? ` (${times.join(", ")})` : ""}`);
+      out.push(`${bullet(block)}${block.text}${times.length > 0 ? ` (${times.join(", ")})` : ""}`);
     }
   }
   return `${out.join("\n")}\n`;
-}
-
-const OWNER = /^([^\s:]{1,24}):\s+([\s\S]*)$/;
-
-/** Action items start with their owner ("You: send …"), which the sheet sets in bold. */
-export function splitOwner(text: string): { owner: string | null; rest: string } {
-  const match = OWNER.exec(text);
-  return match ? { owner: match[1], rest: match[2] } : { owner: null, rest: text };
 }

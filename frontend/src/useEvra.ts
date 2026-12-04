@@ -3,6 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getApi,
   onEvent,
+  type AskRefusal,
+  type AskReply,
+  type ItemStatus,
   type Levels,
   type MeetingDetail,
   type MeetingRenamed,
@@ -10,15 +13,24 @@ import {
   type MicList,
   type NoteFailed,
   type NoteFailureReason,
+  type NoteLine,
   type NoteModels,
+  type Person,
+  type Question,
+  type QuestionUpdated,
   type RecordingFinished,
   type RecordingState,
   type SettingsInfo,
   type Theme,
   type Utterance,
 } from "@/bridge";
+import { NOTES_SAVE_MS } from "@/notepad";
+import { hear, withHeard, withQuestion, type Heard } from "@/questions";
 import { strings } from "@/strings";
 import { applyTheme } from "@/theme";
+import { useAssistant } from "@/useAssistant";
+import { noteItem, useItemStatus, withItemStatus } from "@/useItemStatus";
+import { spokenBy, usePeople, withMeetingPerson } from "@/usePeople";
 
 export interface NoteStatus {
   stage?: string;
@@ -47,6 +59,11 @@ export interface EvraState {
   /** null while Ollama is being asked. */
   noteModels: NoteModels | null;
   settingsError: string;
+  /** Each meeting's notepad once this window has changed it. These lines win over the meeting's
+   *  own `notes`, which Python read and which may be behind the typing. */
+  notes: Record<string, NoteLine[]>;
+  /** The meetings whose notes the last save could not store. */
+  notesSaveFailed: Record<string, true>;
 }
 
 const QUIET: Levels = { you: 0, them: 0 };
@@ -67,6 +84,8 @@ const INITIAL: EvraState = {
   settings: null,
   noteModels: null,
   settingsError: "",
+  notes: {},
+  notesSaveFailed: {},
 };
 
 function message(error: unknown): string {
@@ -79,9 +98,75 @@ function without<T>(map: Record<string, T>, key: string): Record<string, T> {
   return rest;
 }
 
+/** The state with a question merged into its meeting, when that meeting is open. */
+function withMeetingQuestion(s: EvraState, meetingId: string, question: Question): EvraState {
+  const detail = s.detail;
+  if (detail?.meeting.id !== meetingId) return s;
+  return { ...s, detail: { ...detail, questions: withQuestion(detail.questions, question) } };
+}
+
 export function useEvra() {
   const [state, setState] = useState<EvraState>(INITIAL);
   const selected = useRef<string | null>(null);
+  // Every question view this window has heard of (ask replies, question.updated), by meeting. A
+  // reload of the meeting that read it a moment earlier must not put an answer back to
+  // "asking", and an answer that lands while its meeting is still loading must not be lost.
+  const heard = useRef<Heard>(new Map());
+  // The open meeting as last shown, so a tick finds its record.
+  const shown = useRef<MeetingDetail | null>(null);
+  useEffect(() => {
+    shown.current = state.detail;
+  }, [state.detail]);
+  // Each meeting's pad that waits to be saved: its last change, or a save that failed. Saves go
+  // to Python one at a time, in order, so an older pad never lands after a newer one.
+  const unsaved = useRef(new Map<string, NoteLine[]>());
+  const saveTimer = useRef<number | undefined>(undefined);
+  const saving = useRef<Promise<void>>(Promise.resolve());
+
+  const saveNotes = useCallback(async (meetingId: string, lines: NoteLine[]) => {
+    let ok = false;
+    try {
+      const pad = lines.map(({ id, text, captured_at, pasted }) => ({ id, text, captured_at, pasted }));
+      ok = (await (await getApi()).save_notes(meetingId, pad)).ok;
+    } catch {
+      // reported below
+    }
+    // A pad that wasn't saved waits again for the next flush (Stop, Write note, another
+    // meeting) or edit, unless that meeting's newer pad waits; no timer tries again (RB62).
+    if (!ok && !unsaved.current.has(meetingId)) unsaved.current.set(meetingId, lines);
+    const rest = (s: EvraState) => without(s.notesSaveFailed, meetingId);
+    setState((s) => ({ ...s, notesSaveFailed: ok ? rest(s) : { ...rest(s), [meetingId]: true } }));
+  }, []);
+
+  // Save every waiting pad now. It resolves once Python has answered every save so far, and
+  // never rejects: a failure shows in `notesSaveFailed`. With nothing of its own to send, it
+  // sends, once, what waits after the save in flight: that pad if its save failed, or newer
+  // typing. So Stop never leaves a pad behind.
+  const flushNotes = useCallback(async (): Promise<void> => {
+    window.clearTimeout(saveTimer.current);
+    const send = (): boolean => {
+      const waiting = [...unsaved.current];
+      unsaved.current.clear();
+      for (const [meetingId, lines] of waiting) {
+        saving.current = saving.current.then(() => saveNotes(meetingId, lines));
+      }
+      return waiting.length > 0;
+    };
+    const sent = send();
+    await saving.current;
+    if (!sent && send()) await saving.current;
+  }, [saveNotes]);
+
+  // The owner changed a meeting's pad: show it at once, save it 400 ms after the last change.
+  const editNotes = useCallback(
+    (meetingId: string, lines: NoteLine[]) => {
+      unsaved.current.set(meetingId, lines);
+      setState((s) => ({ ...s, notes: { ...s.notes, [meetingId]: lines } }));
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = window.setTimeout(() => void flushNotes(), NOTES_SAVE_MS);
+    },
+    [flushNotes],
+  );
 
   const refreshMeetings = useCallback(async () => {
     try {
@@ -95,19 +180,41 @@ export function useEvra() {
   const loadDetail = useCallback(async (id: string) => {
     try {
       const detail = await (await getApi()).get_meeting(id);
-      if (selected.current === id) setState((s) => ({ ...s, detail }));
+      if (selected.current === id) {
+        setState((s) => ({ ...s, detail: detail && withHeard(detail, heard.current.get(id)) }));
+      }
     } catch {
       // keep what is shown
     }
   }, []);
 
+  // Who a 1:1 was with shows at once in the list, the header and the transcript; the meeting is
+  // read again for its records' names.
+  const linked = useCallback(
+    (meetingId: string, person: Person | null) => {
+      setState((s) => withMeetingPerson(s, meetingId, person));
+      if (selected.current === meetingId) void loadDetail(meetingId);
+    },
+    [loadDetail],
+  );
+  // A person renamed or removed: every meeting that names them is read again.
+  const peopleChanged = useCallback(() => {
+    void refreshMeetings();
+    if (selected.current) void loadDetail(selected.current);
+  }, [refreshMeetings, loadDetail]);
+  const people = usePeople(linked, peopleChanged); // the people list, who a 1:1 was with, renaming, the promises
+  const { promiseStatus, showPromiseStatus, refreshPromises } = people;
+  const assistant = useAssistant(); // the Assistant page's chats, open chat and starters
+
   const select = useCallback(
     (id: string) => {
+      // the lines typed in the meeting being left are saved under it now (RB42)
+      if (selected.current !== id) void flushNotes();
       selected.current = id;
       setState((s) => ({ ...s, selectedId: id, detail: s.detail?.meeting.id === id ? s.detail : null }));
       void loadDetail(id);
     },
-    [loadDetail],
+    [loadDetail, flushNotes],
   );
 
   useEffect(() => {
@@ -128,7 +235,8 @@ export function useEvra() {
           const detail = s.detail;
           if (!detail || detail.meeting.id !== meeting_id) return s;
           if (detail.utterances.some((u) => u.id === utterance.id)) return s;
-          return { ...s, detail: { ...detail, utterances: [...detail.utterances, utterance] } };
+          const line = spokenBy(utterance, detail.with);
+          return { ...s, detail: { ...detail, utterances: [...detail.utterances, line] } };
         });
       }),
       onEvent("recording.finished", (payload) => {
@@ -163,6 +271,13 @@ export function useEvra() {
             s.detail?.meeting.id === meeting_id ? { ...s.detail, meeting: { ...s.detail.meeting, title } } : s.detail,
         }));
       }),
+      // An answer lands. It may beat the reply to ask_meeting (a fast failure), so an unknown
+      // question is added rather than dropped; a meeting still loading gets it from `heard`.
+      onEvent("question.updated", (payload) => {
+        const { meeting_id, question } = payload as QuestionUpdated;
+        hear(heard.current, meeting_id, question);
+        setState((s) => withMeetingQuestion(s, meeting_id, question));
+      }),
     ];
     getApi()
       .then(async (api) => {
@@ -185,6 +300,7 @@ export function useEvra() {
     return () => {
       alive = false;
       offs.forEach((off) => off());
+      window.clearTimeout(saveTimer.current);
     };
   }, [select, refreshMeetings, loadDetail]);
 
@@ -201,13 +317,46 @@ export function useEvra() {
     }
   }, []);
 
+  // The note job reads the pad as soon as the recording stops, so the last typed line is saved
+  // first (RB42). A save that fails still stops: the owner's Stop always works.
   const stopRecording = useCallback(async () => {
+    await flushNotes();
     await (await getApi()).stop_recording();
+  }, [flushNotes]);
+
+  // Writing the note again reads the pad too, so it is saved first, as at Stop.
+  const writeNote = useCallback(
+    async (id: string) => {
+      setState((s) => ({ ...s, noteStatus: without(s.noteStatus, id) }));
+      await flushNotes();
+      await (await getApi()).write_note(id);
+    },
+    [flushNotes],
+  );
+
+  // One question at a time (Python refuses another while one is answered). The reply only says
+  // the question was taken; its answer arrives as `question.updated`.
+  const ask = useCallback(async (meetingId: string, text: string): Promise<AskRefusal | null> => {
+    let reply: AskReply;
+    try {
+      reply = await (await getApi()).ask_meeting(meetingId, text);
+    } catch {
+      return "busy";
+    }
+    const question = reply.question;
+    if (!reply.ok || !question) return reply.reason ?? "busy";
+    // when its answer came first, the settled copy stays (see `later`)
+    hear(heard.current, meetingId, question);
+    setState((s) => withMeetingQuestion(s, meetingId, question));
+    return null;
   }, []);
 
-  const writeNote = useCallback(async (id: string) => {
-    setState((s) => ({ ...s, noteStatus: without(s.noteStatus, id) }));
-    await (await getApi()).write_note(id);
+  const prepareAsk = useCallback((meetingId: string) => {
+    getApi()
+      .then((api) => api.prepare_ask(meetingId))
+      .catch(() => {
+        // a warm-up only: a question reports its own errors
+      });
   }, []);
 
   const rename = useCallback(
@@ -215,12 +364,28 @@ export function useEvra() {
       const reply = await (await getApi()).rename_meeting(id, title);
       if (reply.ok) {
         void refreshMeetings();
+        void refreshPromises(); // a promise names its meeting
         if (selected.current === id) void loadDetail(id);
       }
       return reply.ok;
     },
-    [refreshMeetings, loadDetail],
+    [refreshMeetings, refreshPromises, loadDetail],
   );
+
+  // A record's ticks go through one queue (useItemStatus, RB41). The record is the open meeting's,
+  // a promise on the Promises page, or both: a status shows in each place that has it.
+  const statusOf = useCallback(
+    (id: string) => noteItem(shown.current, id)?.status ?? promiseStatus(id),
+    [promiseStatus],
+  );
+  const showStatus = useCallback(
+    (id: string, status: ItemStatus, saved: boolean) => {
+      setState((s) => ({ ...s, detail: withItemStatus(s.detail, id, status) }));
+      showPromiseStatus(id, status, saved);
+    },
+    [showPromiseStatus],
+  );
+  const setItemStatus = useItemStatus(statusOf, showStatus);
 
   const refreshMics = useCallback(async () => {
     try {
@@ -279,11 +444,18 @@ export function useEvra() {
 
   return {
     state,
+    ...people,
+    assistant,
     select,
     startRecording,
     stopRecording,
     writeNote,
+    ask,
+    prepareAsk,
     rename,
+    setItemStatus,
+    editNotes,
+    flushNotes,
     dismissStartError,
     refreshMics,
     setTheme,

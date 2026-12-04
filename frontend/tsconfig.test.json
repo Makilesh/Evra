@@ -1,0 +1,12 @@
+{
+  // The tests, checked apart from the app: they read files with Node (page.test.ts), and Node's
+  // globals must not reach app code, which runs in WebView2. App files they import are checked
+  // here too; tsconfig.app.json checks them without Node.
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
+    "types": ["vite/client", "node"]
+  },
+  "include": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test", "src/**/*.d.ts"],
+  "exclude": []
+}

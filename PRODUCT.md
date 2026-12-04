@@ -43,7 +43,7 @@ Recording, transcript and note never leave the PC, and every point in the note l
 
 - The note appears once, complete, after visible progress; never a draft that is replaced (D16).
 - Recording must be unmistakable while it runs, and quiet enough not to compete with the call.
-- The visual style is "Steno pad" (D19, chosen by the owner on 2026-11-10 from four sketches; it replaced "Quiet paper"): a green pad, a chipboard rail, a deep green rule, and every note point beside the words it came from.
+- The visual style is "Steno pad" (D19, chosen by the owner on 2026-11-10 from four sketches; it replaced "Quiet paper"): a pale green pad, a deeper green rail and a deep green rule, all one green since 2026-11-26, and every note point beside the words it came from.
 
 ## Evidence on Hand
 

@@ -1,9 +1,13 @@
-"""Mechanical grounding (BUILD.md §7.5), lexical part. A kept bullet cites utterances that exist,
-shares at least 20% of its content words with them (5-letter prefixes, so "agreed" matches
-"agree"), and every number and name in it appears in what it cites ("twelve thousand" counts
-for 12,000, and so does "12k"). Conversation carries context across turns, so a name or number
-said up to three lines from a cited line gets that line added as a citation. The embedding
-check (cosine >= 0.55) joins in M5 with the embedding model."""
+"""Mechanical grounding (BUILD.md §7.5). A kept bullet cites utterances that exist and is
+supported by them: it shares at least 20% of its content words with them (5-letter prefixes, so
+"agreed" matches "agree") or, when the words fall short and a meaning check is given, its
+embedding is close enough to theirs (`SemanticCheck`, one batch for all such bullets). Every
+number and name in it must still appear in what it cites ("twelve thousand" counts for 12,000,
+and so does "12k"). Conversation carries context across turns, so a name or number said up to
+three lines from a cited line gets that line added as a citation (the prep brief's check turns
+that off: its sources are meetings, not lines). A typed note cited by its label (n:3, or user.3
+as gemma4 writes it) cites the owner's notes, as [user] does; a brief's m:2 cites a meeting's
+note."""
 
 from __future__ import annotations
 
@@ -12,15 +16,30 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
+import structlog
+
+from evra.llm.provider import LlmError
 from evra.llm.schemas import NoteBullet, NoteDraft
+from evra.notes.months import months_written_out
+from evra.notes.semantic import SemanticCheck
 from evra.notes.templates import Template
 
+log = structlog.get_logger(__name__)
+
+KEPT_BY_MEANING = "meaning"  # check_all's mark on a bullet the meaning check kept
 MIN_OVERLAP = 0.2
 NEARBY = 3  # a name or number said up to 3 lines away is cited from there
 _THOUSANDS = re.compile(r"(\d+(?:\.\d+)?)\s?[kK]\b")
 _RSQUO = chr(0x2019)  # typographic apostrophe
 CITATION_RE = re.compile(r"^(u:[\w-]+|user|n:[\w-]+|m:\d+|d:\d+|w:\d+|g)$")
-_INLINE = re.compile(r"\s*\[((?:u:[\w-]+|user)(?:\s*,\s*(?:u:[\w-]+|user))*)\]")
+# One of the owner's notes by its label: A0 shows them as [n:3], and gemma4 also writes user.3.
+# Either cites the notes, as "user" does.
+_NOTE_LABEL = r"(?:n|user)[.:]\d+"
+_NOTE_CITATION = re.compile(rf"^{_NOTE_LABEL}$")
+_CITED = rf"(?:u:[\w-]+|m:\d+|{_NOTE_LABEL}|user)"
+_CITED_LIST = rf"{_CITED}(?:\s*,\s*{_CITED})*"
+# "[u:3]" or "(m:2)" in the text moves out; round brackets hold m: only, so "(user)" stays text
+_INLINE = re.compile(rf"\s*(?:\[({_CITED_LIST})\]|\((m:\d+(?:\s*,\s*m:\d+)*)\))")
 _WORD = re.compile(rf"[A-Za-z0-9]+(?:['{_RSQUO}][A-Za-z]+)?")
 _NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
 _CAPITALISED = re.compile(r"\b[A-Z][A-Za-z]+\b")
@@ -93,6 +112,14 @@ class CheckedNote:
     kept: int
     dropped: int
     drop_reasons: Mapping[str, int]
+    rescued: int = 0  # of the kept, how many the meaning check kept
+
+
+@dataclass(frozen=True)
+class _Claim:
+    text: str  # without inline citation marks
+    cited: tuple[str, ...]  # utterance ids, and "user"
+    source: str  # what the cited lines (and the user's notes) say
 
 
 def _base(word: str) -> str:
@@ -141,9 +168,21 @@ def _spoken_numbers(words: Sequence[str], *, lone_ambiguous: bool = True) -> set
 class _Vocabulary:
     lower: frozenset[str]  # word forms the meeting uses in lowercase: ordinary words
     said: frozenset[str]  # every word form said in the meeting
+    # who was on the call, by name (C6): known like "You" and "Them", never cited. Each name in
+    # every form a bullet's names are read in: its words ("d'souza") and the capitalised pieces
+    # _names finds ("souza")
+    people: frozenset[str] = frozenset()
 
 
-def _vocabulary(texts: Iterable[str]) -> _Vocabulary:
+def name_forms(name: str) -> frozenset[str]:
+    """Every form a name is read in: its words ("d'souza") and the capitalised pieces `_names`
+    finds ("souza"). The name check knows these for who was on the call, and a task's owner is
+    matched on them (`extract.normalise_owner`)."""
+    words = {_base(word) for word in _WORD.findall(name)}
+    return frozenset(words | {piece.lower() for piece in _CAPITALISED.findall(name)})
+
+
+def _vocabulary(texts: Iterable[str], people: Iterable[str] = ()) -> _Vocabulary:
     lower: set[str] = set()
     said: set[str] = set()
     for text in texts:
@@ -151,13 +190,16 @@ def _vocabulary(texts: Iterable[str]) -> _Vocabulary:
             said.add(_base(word))
             if word[0].islower():
                 lower.add(_base(word))
-    return _Vocabulary(frozenset(lower), frozenset(said))
+    known = frozenset(form for name in people for form in name_forms(name))
+    return _Vocabulary(frozenset(lower), frozenset(said), known)
 
 
 def _names(text: str, vocabulary: _Vocabulary) -> set[str]:
     """Capitalised words that must come from the transcript. At a sentence start a capital
     means nothing, so there a word counts only if the meeting never uses it in lowercase
-    (a name it said, like "Priya") or it is unknown and reads like a name ("Marcus will")."""
+    (a name it said, like "Priya") or it is unknown and reads like a name ("Marcus will").
+    A month's short form beside a day or a year is read as the month."""
+    text = months_written_out(text)
     label = _LEADING_LABEL.match(text)
     found: set[str] = set()
     for match in _CAPITALISED.finditer(text):
@@ -179,21 +221,23 @@ def _names(text: str, vocabulary: _Vocabulary) -> set[str]:
 def _citations(bullet: NoteBullet) -> tuple[str, list[str]]:
     raw = list(bullet.citations)
     for match in _INLINE.finditer(bullet.text):
-        raw.extend(part.strip() for part in match.group(1).split(","))
+        raw.extend(part.strip() for part in (match.group(1) or match.group(2)).split(","))
     text = " ".join(_INLINE.sub("", bullet.text).split())
     return text, [c.strip().strip("[]").strip() for c in raw]
 
 
-def _check(
+def _claim(
     bullet: NoteBullet,
     aliases: Mapping[str, str],
     utterance_text: Mapping[str, str],
     user_notes: str,
-    vocabulary: _Vocabulary,
-) -> tuple[CheckedBullet | None, str]:
+) -> tuple[_Claim | None, str]:
+    """Stage 1, the citations: the claim and what it validly cites, or why there is none."""
     text, raw = _citations(bullet)
     cited: list[str] = []
     for citation in raw:
+        if _NOTE_CITATION.match(citation):
+            citation = "user"
         if not CITATION_RE.match(citation):
             continue
         if citation == "user":
@@ -209,15 +253,41 @@ def _check(
     if not cited:
         return None, "no_valid_citation"
     source = " ".join(user_notes if c == "user" else utterance_text[c] for c in cited)
-    source_words = _WORD.findall(source)
-    claim = _content(_WORD.findall(text))
-    if not claim or len(claim & {_key(w) for w in source_words}) / len(claim) < MIN_OVERLAP:
-        return None, "unsupported"
-    have_numbers, have_names = _facts(source)
+    return _Claim(text, tuple(cited), source), ""
+
+
+def content_words(text: str) -> int:
+    """How many content words the text has, as the word check counts them."""
+    return len(_content(_WORD.findall(text)))
+
+
+def shared_words(text: str, source: str) -> int:
+    """How many of the text's content words the source says: the word check's measure."""
+    said = {_key(w) for w in _WORD.findall(source)}
+    return len(_content(_WORD.findall(text)) & said)
+
+
+def _shares_words(claim: _Claim) -> bool:
+    """Stage 2, the words: at least MIN_OVERLAP of the claim's content words are cited."""
+    words = content_words(claim.text)
+    return words > 0 and shared_words(claim.text, claim.source) / words >= MIN_OVERLAP
+
+
+def _details(
+    claim: _Claim,
+    aliases: Mapping[str, str],
+    utterance_text: Mapping[str, str],
+    vocabulary: _Vocabulary,
+    nearby: int,
+) -> tuple[CheckedBullet | None, str]:
+    """Stage 3, numbers and names: each must be in what the claim cites, or said up to `nearby`
+    lines from it (that line is then cited too)."""
+    text, cited = claim.text, list(claim.cited)
+    have_numbers, have_names = _facts(claim.source)
     missing_numbers = _claim_numbers(text) - have_numbers
-    missing_names = _names(text, vocabulary) - have_names
+    missing_names = _names(text, vocabulary) - have_names - vocabulary.people
     contexts = _number_contexts(text)
-    for extra in _nearby(cited, aliases, utterance_text):
+    for extra in _nearby(cited, aliases, utterance_text, nearby):
         if not missing_numbers and not missing_names:
             break
         line = utterance_text[extra]
@@ -268,28 +338,115 @@ def _number_contexts(text: str) -> dict[str, set[str]]:
 
 
 def _facts(source: str, *, lone_ambiguous: bool = True) -> tuple[set[str], set[str]]:
-    """Numbers (written or spoken) and word forms in a piece of transcript."""
+    """Numbers (written or spoken) and word forms in a piece of transcript; in the forms, which
+    the name check reads, a month's short form beside a day or a year is the month too."""
     words = _WORD.findall(source)
     numbers = {_norm_number(n) for n in _NUMBER.findall(source)}
     numbers |= _spoken_numbers([w.lower() for w in words], lone_ambiguous=lone_ambiguous)
-    return numbers, {_base(w) for w in words}
+    written_out = _WORD.findall(months_written_out(source))
+    return numbers, {_base(w) for w in [*words, *written_out]}
 
 
 def _nearby(
-    cited: Sequence[str], aliases: Mapping[str, str], utterance_text: Mapping[str, str]
+    cited: Sequence[str],
+    aliases: Mapping[str, str],
+    utterance_text: Mapping[str, str],
+    nearby: int,
 ) -> list[str]:
-    """Utterances within NEARBY lines of the cited ones, closest first."""
+    """Utterances within `nearby` lines of the cited ones, closest first."""
     position = {uid: int(alias[2:]) for alias, uid in aliases.items() if alias[2:].isdigit()}
     by_position = {n: uid for uid, n in position.items()}
     anchors = [position[c] for c in cited if c in position]
     found: list[str] = []
-    for distance in range(1, NEARBY + 1):
+    for distance in range(1, nearby + 1):
         for anchor in anchors:
             for n in (anchor - distance, anchor + distance):
                 uid = by_position.get(n)
                 if uid is not None and uid in utterance_text and uid not in (*cited, *found):
                     found.append(uid)
     return found
+
+
+class Grounder:
+    """Checks bullets against one meeting; the vocabulary is built once. With a meaning check,
+    `check_all` also keeps a bullet whose words fall short of what it cites but whose meaning
+    is close enough to it. `people` are the names of who was on the call, which every prompt
+    gives (C6): a bullet may say them without a line that does. `nearby` is how many lines
+    away a cited line's names and numbers are still found; 0 for sources that are not lines."""
+
+    def __init__(
+        self,
+        *,
+        aliases: Mapping[str, str],
+        utterance_text: Mapping[str, str],
+        user_notes: str = "",
+        semantic: SemanticCheck | None = None,
+        people: Iterable[str] = (),
+        nearby: int = NEARBY,
+    ) -> None:
+        self._aliases = aliases
+        self._utterance_text = utterance_text
+        self._user_notes = user_notes
+        self._semantic = semantic
+        self._nearby = nearby
+        self._vocabulary = _vocabulary([*utterance_text.values(), user_notes], people)
+
+    @property
+    def semantic(self) -> SemanticCheck | None:
+        """The meaning check, for a caller that checks a whole note with the same one."""
+        return self._semantic
+
+    def check(self, bullet: NoteBullet) -> tuple[CheckedBullet | None, str]:
+        """One bullet, by its words alone (no meaning check)."""
+        claim, reason = _claim(bullet, self._aliases, self._utterance_text, self._user_notes)
+        if claim is None:
+            return None, reason
+        if not _shares_words(claim):
+            return None, "unsupported"
+        return self._details(claim)
+
+    def check_all(self, bullets: Sequence[NoteBullet]) -> list[tuple[CheckedBullet | None, str]]:
+        """Each bullet's verdict, in order: `(bullet, "")` kept by its words, `(bullet,
+        KEPT_BY_MEANING)` kept by the meaning check, `(None, reason)` dropped. The bullets the
+        word check calls unsupported are scored in one batch; those close enough in meaning
+        then still need their numbers and names."""
+        verdicts: list[tuple[CheckedBullet | None, str]] = []
+        candidates: list[tuple[int, _Claim]] = []
+        for bullet in bullets:
+            claim, reason = _claim(bullet, self._aliases, self._utterance_text, self._user_notes)
+            if claim is None:
+                verdicts.append((None, reason))
+            elif _shares_words(claim):
+                verdicts.append(self._details(claim))
+            else:
+                candidates.append((len(verdicts), claim))
+                verdicts.append((None, "unsupported"))
+        for index, claim in self._close_in_meaning(candidates):
+            checked, reason = self._details(claim)
+            verdicts[index] = (checked, KEPT_BY_MEANING) if checked is not None else (None, reason)
+        return verdicts
+
+    def _details(self, claim: _Claim) -> tuple[CheckedBullet | None, str]:
+        return _details(claim, self._aliases, self._utterance_text, self._vocabulary, self._nearby)
+
+    def meaning_pair(self, bullet: NoteBullet) -> tuple[str, str] | None:
+        """The (claim, what it cites) pair the meaning check scores; None when the bullet is
+        empty or cites nothing valid."""
+        claim, _ = _claim(bullet, self._aliases, self._utterance_text, self._user_notes)
+        return None if claim is None else (claim.text, claim.source)
+
+    def _close_in_meaning(
+        self, candidates: Sequence[tuple[int, _Claim]]
+    ) -> list[tuple[int, _Claim]]:
+        if self._semantic is None or not candidates:
+            return []
+        try:
+            scores = self._semantic.similarities([(c.text, c.source) for _, c in candidates])
+        except LlmError as exc:  # never fails a note or an answer: the word check stands
+            log.info("semantic_check_skipped", error=type(exc).__name__)
+            return []
+        threshold = self._semantic.threshold
+        return [pair for pair, score in zip(candidates, scores, strict=True) if score >= threshold]
 
 
 def check_note(
@@ -299,25 +456,38 @@ def check_note(
     utterance_text: Mapping[str, str],
     template: Template,
     user_notes: str = "",
+    semantic: SemanticCheck | None = None,
+    people: Iterable[str] = (),
 ) -> CheckedNote:
+    grounder = Grounder(
+        aliases=aliases,
+        utterance_text=utterance_text,
+        user_notes=user_notes,
+        semantic=semantic,
+        people=people,
+    )
+    groups = [draft.summary, *(section.bullets for section in draft.sections)]
+    # the whole note in one pass, so the meaning check is one batch
+    verdicts = grounder.check_all([bullet for group in groups for bullet in group])
     reasons: Counter[str] = Counter()
-    vocabulary = _vocabulary([*utterance_text.values(), user_notes])
-
-    def check_all(bullets: Sequence[NoteBullet]) -> list[CheckedBullet]:
-        kept: list[CheckedBullet] = []
-        for bullet in bullets:
-            checked, reason = _check(bullet, aliases, utterance_text, user_notes, vocabulary)
+    rescued = 0
+    kept_groups: list[list[CheckedBullet]] = []
+    start = 0
+    for group in groups:
+        kept_groups.append([])
+        for checked, reason in verdicts[start : start + len(group)]:
             if checked is None:
                 reasons[reason] += 1
-            else:
-                kept.append(checked)
-        return kept
-
-    summary = tuple(check_all(draft.summary))
+                continue
+            kept_groups[-1].append(checked)
+            if reason == KEPT_BY_MEANING:
+                rescued += 1
+        start += len(group)
+    summary = tuple(kept_groups[0])
     grouped: dict[str, list[CheckedBullet]] = {}
     given_titles: dict[str, str] = {}
-    for section in draft.sections:
-        grouped.setdefault(section.section_id, []).extend(check_all(section.bullets))
+    for section, kept_bullets in zip(draft.sections, kept_groups[1:], strict=True):
+        grouped.setdefault(section.section_id, []).extend(kept_bullets)
         given_titles.setdefault(section.section_id, section.title)
     titles = {s.id: s.title for s in template.sections}
     order = [s.id for s in template.sections] + [sid for sid in grouped if sid not in titles]
@@ -327,4 +497,4 @@ def check_note(
         if grouped.get(sid)
     )
     kept = len(summary) + sum(len(s.bullets) for s in sections)
-    return CheckedNote(summary, sections, kept, sum(reasons.values()), dict(reasons))
+    return CheckedNote(summary, sections, kept, sum(reasons.values()), dict(reasons), rescued)

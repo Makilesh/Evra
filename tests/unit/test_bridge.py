@@ -1,17 +1,23 @@
 import json
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog
 
 from evra.bridge.api import BridgeApi
 from evra.bridge.events import EventBus, build_emit_script
 from evra.capture.devices import MicList
 from evra.config import Settings
+from evra.notes.extract import CheckedItem
+from evra.notes.validate import CheckedNote
 from evra.store.db import connect
+from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate
+from evra.store.notes import NoteStore
 
 
 class FakeWindow:
@@ -97,20 +103,40 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
     public = sorted(n for n in dir(api) if not n.startswith("_"))
     assert public == [
         "app_info",
+        "ask_assistant",
+        "ask_meeting",
+        "assistant_starters",
+        "choose",
+        "continue_chat",
+        "delete_chat",
         "get_meeting",
         "get_settings",
+        "list_chats",
         "list_meetings",
         "list_mics",
         "list_note_models",
+        "list_people",
+        "list_promises",
+        "open_chat",
         "open_data_folder",
         "ping",
+        "prepare_ask",
+        "prepare_assistant",
         "recording_state",
+        "regenerate",
+        "remove_person",
+        "rename_chat",
         "rename_meeting",
+        "rename_person",
         "request_hello",
+        "save_notes",
+        "set_item_status",
+        "set_meeting_person",
         "set_note_model",
         "set_theme",
         "start_recording",
         "stop_recording",
+        "stop_reply",
         "write_note",
     ]
 
@@ -193,6 +219,94 @@ def test_rename_tidies_the_title_and_refuses_bad_input(tmp_path: Path) -> None:
     assert api.rename_meeting(mid, "   ") == {"ok": False}
     assert api.rename_meeting(mid, 5) == {"ok": False}  # type: ignore[arg-type]
     assert api.rename_meeting("nope", "x") == {"ok": False}
+
+
+def test_an_item_is_ticked_and_bad_input_is_refused(tmp_path: Path) -> None:
+    api, db = _api(tmp_path)
+    mid = _meeting(db)
+    conn = connect(db)
+    try:
+        vid = MeetingStore(conn).create_transcript_version(mid, kind="live", model="fake")
+        generation = NoteStore(conn).save_generation(
+            meeting_id=mid,
+            transcript_version_id=vid,
+            note=CheckedNote((), (), 0, 0, {}),
+            provider="fake",
+            model="fake:1b",
+            prompt_version="a0-v1+a4-v1",
+            template="one_on_one",
+            tokens_in=1,
+            tokens_out=1,
+            items=[CheckedItem("action_item", "Send the quote", ("u1",), "You", None, 0.9)],
+        )
+        [item] = ItemStore(conn).for_generation(generation)
+    finally:
+        conn.close()
+    assert api.set_item_status(item.id, "done") == {"ok": True}
+    for item_id, status in [(item.id, "finished"), ("nope", "open"), (5, "done"), (item.id, None)]:
+        assert api.set_item_status(item_id, status) == {"ok": False}  # type: ignore[arg-type]
+    conn = connect(db)
+    try:
+        assert ItemStore(conn).for_generation(generation)[0].status == "done"
+    finally:
+        conn.close()
+
+
+NOTE_LINE = {
+    "id": "l1",
+    "text": "Budget approved",
+    "captured_at": 1_790_600_005_000,
+    "pasted": False,
+}
+
+
+def test_save_notes_refuses_bad_shapes(tmp_path: Path) -> None:
+    api, db = _api(tmp_path)
+    mid = _meeting(db)
+    refused_lists: list[Any] = [None, "l1", {"lines": [NOTE_LINE]}, (NOTE_LINE,)]
+    refused_entries: list[Any] = [
+        "Budget approved",
+        5,
+        None,
+        NOTE_LINE | {"id": 5},
+        NOTE_LINE | {"text": None},
+        NOTE_LINE | {"captured_at": "now"},
+        NOTE_LINE | {"captured_at": 1.5},
+        NOTE_LINE | {"captured_at": True},
+        NOTE_LINE | {"pasted": "yes"},
+        NOTE_LINE | {"pasted": 1},
+        {k: v for k, v in NOTE_LINE.items() if k != "pasted"},
+        NOTE_LINE | {"id": "has space"},  # the store's own rules
+        NOTE_LINE | {"text": "x" * 4_001},
+    ]
+    with structlog.testing.capture_logs() as logs:
+        for lines in refused_lists:
+            assert api.save_notes(mid, lines) == {"ok": False}
+        for entry in refused_entries:
+            assert api.save_notes(mid, [entry]) == {"ok": False}
+        assert api.save_notes(5, [NOTE_LINE]) == {"ok": False}  # type: ignore[arg-type]
+        assert api.save_notes("nope", [NOTE_LINE]) == {"ok": False}
+    assert "budget" not in json.dumps(logs).lower()  # a note line is content (RB37)
+    detail = api.get_meeting(mid)
+    assert detail is not None and detail["notes"] == []  # nothing refused was saved
+
+
+def test_notes_are_saved_and_come_back_with_the_meeting(tmp_path: Path) -> None:
+    api, db = _api(tmp_path)
+    mid = _meeting(db)
+    untimed = NOTE_LINE | {"id": "l2", "text": "Ask about Dana", "captured_at": None}
+    with structlog.testing.capture_logs() as logs:
+        assert api.save_notes(mid, [NOTE_LINE, untimed]) == {"ok": True}
+    assert "budget" not in json.dumps(logs).lower()  # never the lines themselves (RB43)
+    detail = api.get_meeting(mid)
+    assert detail is not None
+    assert [(n["id"], n["text"], n["pasted"]) for n in detail["notes"]] == [
+        ("l1", "Budget approved", False),
+        ("l2", "Ask about Dana", False),
+    ]
+    assert api.save_notes(mid, []) == {"ok": True}  # every line deleted
+    again = api.get_meeting(mid)
+    assert again is not None and again["notes"] == []
 
 
 def test_recording_calls_go_to_the_service_and_bad_input_is_refused(tmp_path: Path) -> None:
@@ -279,3 +393,123 @@ def test_a_data_folder_that_cannot_open_says_so(tmp_path: Path) -> None:
 
     api, _ = _api(tmp_path, folder_opener=refuse)
     assert api.open_data_folder() == {"ok": False}
+
+
+def test_set_note_model_refuses_cloud(tmp_path: Path) -> None:
+    control = StubControl()
+    api, _ = _api(tmp_path, control=control)
+    assert api.set_note_model("gemma4:cloud") == {"ok": False}
+    assert api.set_note_model("gemma4:31b-cloud") == {"ok": False}
+    assert control.calls == []
+
+
+class StubAsker:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[object, ...]]] = []
+
+    def ask(self, meeting_id: object, question: object) -> dict[str, Any]:
+        self.calls.append(("ask", (meeting_id, question)))
+        return {"ok": True, "question": {"id": "q"}}
+
+    def prepare(self, meeting_id: object) -> dict[str, Any]:
+        self.calls.append(("prepare", (meeting_id,)))
+        return {"ok": True}
+
+
+def test_ask_meeting_passes_through(tmp_path: Path) -> None:
+    asker = StubAsker()
+    api = _api(tmp_path, asker=asker)[0]
+    assert api.ask_meeting("m1", "When?") == {"ok": True, "question": {"id": "q"}}
+    assert api.prepare_ask("m1") == {"ok": True}
+    assert asker.calls == [("ask", ("m1", "When?")), ("prepare", ("m1",))]
+
+
+def test_prepare_ask_refuses_non_strings(tmp_path: Path) -> None:
+    asker = StubAsker()
+    api = _api(tmp_path, asker=asker)[0]
+    assert api.prepare_ask(5) == {"ok": False}  # type: ignore[arg-type]
+    assert api.ask_meeting(5, "q") == {"ok": False, "reason": "invalid"}  # type: ignore[arg-type]
+    assert api.ask_meeting("m", None) == {"ok": False, "reason": "invalid"}  # type: ignore[arg-type]
+    assert asker.calls == []
+
+
+class StubAssistant:
+    """Records each call the bridge makes on it, by name, and answers with that name."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[object, ...]]] = []
+
+    def __getattr__(self, name: str) -> Callable[..., Any]:
+        def call(*args: object) -> Any:
+            self.calls.append((name, args))
+            return [{"id": "c1"}] if name == "list_chats" else {"ok": True, "call": name}
+
+        return call
+
+
+# the bridge's call, its arguments, and the service's call they become
+PASSED: list[tuple[str, tuple[object, ...], str]] = [
+    ("open_chat", ("c1",), "open_chat"),
+    ("assistant_starters", (), "starters"),
+    ("ask_assistant", (None, "meetings", "Overdue?", True, "overdue", "p1"), "ask"),
+    ("ask_assistant", ("c1", "general", "Hi?", False, None, None), "ask"),
+    ("stop_reply", ("m1",), "stop"),
+    ("regenerate", ("m1", "shorter"), "regenerate"),
+    ("choose", ("m1", "chip", 0, "Only overdue"), "choose"),
+    ("rename_chat", ("c1", "Budget"), "rename"),
+    ("delete_chat", ("c1",), "delete"),
+    ("continue_chat", ("c1",), "continue_chat"),
+    ("prepare_assistant", ("general",), "prepare"),
+]
+INVALID = {"ok": False, "reason": "invalid"}
+WRONG_TYPES: list[tuple[str, tuple[object, ...], object]] = [
+    ("open_chat", (5,), None),
+    ("ask_assistant", (5, "general", "Hi?", True, None, None), INVALID),
+    ("ask_assistant", (None, 5, "Hi?", True, None, None), INVALID),
+    ("ask_assistant", (None, "general", None, True, None, None), INVALID),
+    ("ask_assistant", (None, "general", "Hi?", "yes", None, None), INVALID),
+    ("ask_assistant", (None, "general", "Hi?", True, 5, None), INVALID),
+    ("ask_assistant", (None, "general", "Hi?", True, None, ["p1"]), INVALID),
+    ("stop_reply", (5,), INVALID),
+    ("regenerate", (5, "again"), INVALID),
+    ("regenerate", ("m1", None), INVALID),
+    ("choose", (5, "chip", 0, "Only overdue"), INVALID),
+    ("choose", ("m1", 5, 0, "Only overdue"), INVALID),
+    ("choose", ("m1", "chip", "0", "Only overdue"), INVALID),
+    ("choose", ("m1", "chip", True, "Only overdue"), INVALID),
+    ("choose", ("m1", "chip", 0, None), INVALID),
+    ("rename_chat", (5, "Budget"), INVALID),
+    ("rename_chat", ("c1", 5), INVALID),
+    ("delete_chat", (None,), INVALID),
+    ("continue_chat", (["c1"],), INVALID),
+    ("prepare_assistant", (5,), {"ok": False}),
+]
+
+
+def test_assistant_calls_pass_through(tmp_path: Path) -> None:
+    assistant = StubAssistant()
+    api = _api(tmp_path, assistant=assistant)[0]
+    assert api.list_chats() == [{"id": "c1"}]
+    for name, args, call in PASSED:
+        assert getattr(api, name)(*args) == {"ok": True, "call": call}, name
+    assert assistant.calls == [("list_chats", ())] + [(c, a) for _, a, c in PASSED]
+
+
+def test_bridge_refuses_wrong_types(tmp_path: Path) -> None:
+    assistant = StubAssistant()
+    api = _api(tmp_path, assistant=assistant)[0]
+    for name, args, refused in WRONG_TYPES:
+        assert getattr(api, name)(*args) == refused, (name, args)
+    assert assistant.calls == []  # refused before the service is asked
+    alone = _api(tmp_path / "alone")[0]  # no assistant: nothing to list, open or start
+    assert (alone.list_chats(), alone.open_chat("c1")) == ([], None)
+    assert not any(alone.assistant_starters().values())
+    for name, args, _ in PASSED[2:]:
+        assert getattr(alone, name)(*args) in (INVALID, {"ok": False}), name
+
+
+def test_person_page_and_write_brief_are_gone(tmp_path: Path) -> None:
+    api = _api(tmp_path)[0]
+    assert not hasattr(api, "person_page") and not hasattr(api, "write_brief")
+    with pytest.raises(TypeError):
+        _api(tmp_path / "people", people=object())  # no people service to hand it

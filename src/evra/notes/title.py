@@ -8,15 +8,21 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 
 import structlog
 from pydantic import ValidationError
 
 from evra.config import LlmSettings
-from evra.llm.prompt_files import load_prompt
+from evra.llm.prompt_files import load_part
 from evra.llm.provider import ChatMessage, LlmProvider
 from evra.llm.schemas import MeetingTitle
+from evra.notes.context import MeetingContext, as_data, estimate_tokens
+from evra.notes.errors import NoTranscript
+from evra.notes.user_notes import meeting_context
+from evra.notes.writer import prompt_limit
+from evra.store.items import ItemStore, StoredItem
 from evra.store.meetings import MeetingStore
 from evra.store.notes import NoteStore, StoredNote
 
@@ -31,6 +37,10 @@ NOTE_CHARS = 4000
 # The model is still loaded from writing the note, so a title takes seconds.
 TITLE_TIMEOUT_S = 60.0
 TITLE_OUTPUT_TOKENS = 256  # the least LlmSettings allows; a title needs about 20
+# A call too long for one prompt is named from its note alone (RB46), as A3 writes its note.
+LONG_CALL_NOTE = (
+    "This meeting is long: its note is in <note> below; the lines themselves are not shown.\n"
+)
 _QUOTES = "\"'`\u2018\u2019\u201c\u201d"
 _TRAILING = ".,;:!?\u2026 "
 
@@ -52,17 +62,40 @@ def title_settings(llm: LlmSettings) -> LlmSettings:
     )
 
 
-def note_text(note: StoredNote, limit: int = NOTE_CHARS) -> str:
-    """The note's points as lines, summary first (its stored order), whole points only."""
+def as_lines(texts: Iterable[str], limit: int) -> str:
+    """Texts as "- " lines, whole lines only, at most `limit` characters: how a note is read
+    into a prompt (the title here; the brief's notes and records in `notes.brief_sources`)."""
     lines: list[str] = []
     used = 0
-    for block in note.blocks:
-        line = "- " + " ".join(block.text.split())
+    for text in texts:
+        line = "- " + " ".join(text.split())
         if used + len(line) > limit:
             break
         lines.append(line)
         used += len(line) + 1  # and its newline
     return "\n".join(lines)
+
+
+def note_text(note: StoredNote, limit: int = NOTE_CHARS) -> str:
+    """The note's points as lines, summary first (its stored order), whole points only."""
+    return as_lines((block.text for block in note.blocks), limit)
+
+
+def items_text(items: Sequence[StoredItem], limit: int = NOTE_CHARS) -> str:
+    """A note with no points of its own (its lists alone, when A1 failed): its action items,
+    decisions and open questions as lines, a dismissed one left out."""
+    return as_lines((item.text for item in items if item.status != "dismissed"), limit)
+
+
+def title_messages(context: MeetingContext, text: str) -> tuple[list[ChatMessage], str]:
+    """The title call's messages on the meeting's shared context, and the prompt version. The note
+    text is data: it goes through `as_data`."""
+    task = load_part("a8_title")
+    messages = [
+        ChatMessage("system", context.system),
+        ChatMessage("user", task.render(note=as_data(text))),
+    ]
+    return messages, f"{context.version}+{task.version}"
 
 
 def clean_generated_title(raw: str) -> str | None:
@@ -78,10 +111,18 @@ def clean_generated_title(raw: str) -> str | None:
 
 
 def name_meeting(
-    conn: sqlite3.Connection, meeting_id: str, *, provider: LlmProvider, model: str
+    conn: sqlite3.Connection,
+    meeting_id: str,
+    *,
+    provider: LlmProvider,
+    model: str,
+    settings: LlmSettings | None = None,
 ) -> str | None:
     """Name a meeting from its note if it still has the placeholder title. Returns the new
     title, or None when the title stays (named already, no note, or no usable reply).
+    `settings` are the title call's (`title_settings`; the defaults' when not given): a call
+    whose whole transcript and the task would not fit them is named on a context with none of
+    its lines (its notes stay), and one that would not fit even then keeps its placeholder.
 
     LLM errors reach the caller. A rename the user makes while the model thinks wins: the
     title is replaced only if it is still the placeholder that was read."""
@@ -90,16 +131,30 @@ def name_meeting(
     if not has_placeholder_title(current):
         return None
     note = NoteStore(conn).current_note(meeting_id)
-    text = note_text(note) if note is not None else ""
+    text = ""
+    if note is not None and note.blocks:
+        text = note_text(note)
+    elif note is not None:  # a note of its lists alone is named from its items
+        text = items_text(ItemStore(conn).for_generation(note.generation_id))
     if not text:
         return None
-    prompt = load_prompt("a8_title")
-    system, user = prompt.render(note=text)
-    reply = provider.chat_json(
-        model,
-        [ChatMessage("system", system), ChatMessage("user", user)],
-        MeetingTitle.model_json_schema(),
-    )
+    # The same system message the note was written with (the meeting's shared context, its
+    # notes included), so Ollama keeps the meeting's processed prompt for the first question
+    # (BUILD.md 7.4). A call too long for one prompt is named from its note alone: the whole
+    # call would not fit (RB46), and when even that does not, it is not named.
+    try:
+        context, _ = meeting_context(conn, meeting_id)
+    except NoTranscript:
+        return None
+    messages, version = title_messages(context, text)
+    limit = prompt_limit(settings or title_settings(LlmSettings()))
+    if estimate_tokens(context.system + messages[1].content) > limit:
+        context, _ = meeting_context(conn, meeting_id, only=(), note=LONG_CALL_NOTE)
+        messages, version = title_messages(context, text)
+        if estimate_tokens(context.system + messages[1].content) > limit:
+            log.info("meeting_not_named", reason="too_long")
+            return None
+    reply = provider.chat_json(model, messages, MeetingTitle.model_json_schema())
     if reply.truncated:
         log.info("meeting_not_named", reason="cut_off")
         return None
@@ -115,5 +170,10 @@ def name_meeting(
     if not store.rename_meeting_if(meeting_id, title, expected=current):
         log.info("meeting_not_named", reason="renamed_meanwhile")
         return None
-    log.info("meeting_named", model=model, words=len(title.split()), prompt=prompt.version)
+    log.info(
+        "meeting_named",
+        model=model,
+        words=len(title.split()),
+        prompt=version,
+    )
     return title

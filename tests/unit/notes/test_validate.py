@@ -1,8 +1,15 @@
-import pytest
+from collections.abc import Sequence
+from typing import Any
 
+import pytest
+import structlog
+
+from evra.llm.provider import LlmModelMissing
 from evra.llm.schemas import NoteBullet, NoteDraft, NoteSection
+from evra.notes.semantic import Embedder, SemanticCheck
 from evra.notes.templates import load_template
-from evra.notes.validate import CheckedBullet, CheckedNote, check_note
+from evra.notes.validate import CheckedBullet, CheckedNote, Grounder, check_note
+from tests.unit.notes.fakes import FakeProvider
 
 UTTERANCES = {
     "id-1": "I finished the search migration on Tuesday.",
@@ -78,6 +85,28 @@ def test_names_must_come_from_the_cited_utterances() -> None:
 def test_user_citations_need_user_notes() -> None:
     note = check(b("You finished the search migration.", "user"))
     assert note.drop_reasons == {"no_valid_citation": 1}
+
+
+def test_a_note_cited_by_its_label_is_a_user_citation() -> None:
+    """A0 labels each typed note [n:k]: gemma4 cites one as n:3, or inline as user.3, both meaning
+    the user's notes. In the 60-minute bake-off every point A3 wrote from a note read "... March 3
+    [u:140, u:141, user.2]." and was dropped for the bracket's numbers."""
+    notes = "Atlas beta moved to March 3"
+    grounder = Grounder(aliases=ALIASES, utterance_text=UTTERANCES, user_notes=notes)
+    for bullet in [
+        NoteBullet(text="The Atlas beta moved to March 3 [u:1, user.2].", citations=["u:1"]),
+        NoteBullet(text="The Atlas beta moved to March 3.", citations=["n:2"]),
+        NoteBullet(text="The Atlas beta moved to March 3 [n:2].", citations=["user:2"]),
+    ]:
+        checked, reason = grounder.check(bullet)
+        assert reason == "" and checked is not None, bullet
+        assert checked.text == "The Atlas beta moved to March 3."
+        assert "user" in checked.citations
+    no_notes = Grounder(aliases=ALIASES, utterance_text=UTTERANCES)
+    assert no_notes.check(b("The Atlas beta moved to March 3.", "n:2")) == (
+        None,
+        "no_valid_citation",
+    )
 
 
 def test_summary_bullets_are_checked_too() -> None:
@@ -211,6 +240,46 @@ def test_ordinary_words_starting_a_point_are_not_names(claim: str) -> None:
     assert check_lines(DECK, b(claim, "u:1")).kept == 1
 
 
+def test_a_short_month_beside_a_day_is_the_month_its_line_spells_out() -> None:
+    """RC19: "Oct 14" is October 14, so a point that shortens a month its line says in full
+    is kept (the window's brief lost two points every time this way)."""
+    line = ["the launch date is moved to October 14"]
+    assert check_lines(line, b("Tell marketing about the Oct 14 launch", "u:1")).kept == 1
+
+
+def test_a_month_in_full_is_the_short_form_typed_in_my_notes() -> None:
+    grounder = Grounder(aliases=ALIASES, utterance_text=UTTERANCES, user_notes="launch Oct 14")
+    checked, reason = grounder.check(b("Launch on October 14", "user"))
+    assert (reason, checked is not None) == ("", True)
+
+
+def test_a_short_month_after_its_day_or_with_an_ordinal_is_the_month_too() -> None:
+    beta = check_lines(["The beta ships on September 14."], b("The beta ships on 14 Sept.", "u:1"))
+    review = check_lines(["The review is on October 14th."], b("The review is on Oct 14th.", "u:1"))
+    assert (beta.kept, review.kept) == (1, 1)
+
+
+def test_a_short_month_is_still_checked_as_that_month() -> None:
+    note = check_lines(["The launch moved to November 14."], b("Moved to Oct 14", "u:1"))
+    assert note.drop_reasons == {"name_not_cited": 1}
+
+
+def test_a_short_month_with_no_number_beside_it_is_a_name() -> None:
+    note = check_lines(["the deck is due in January"], b("Jan will send the deck", "u:1"))
+    assert note.drop_reasons == {"name_not_cited": 1}
+
+
+def test_a_short_month_may_carry_its_full_stop() -> None:
+    """RC19b: "Oct. 14" is October 14 too; the stop goes with the short form."""
+    line = ["the launch date is moved to October 14"]
+    assert check_lines(line, b("Moved to Oct. 14", "u:1")).kept == 1
+
+
+def test_a_short_month_with_its_full_stop_is_still_checked_as_that_month() -> None:
+    note = check_lines(["The launch moved to November 14."], b("Moved to Oct. 14", "u:1"))
+    assert note.drop_reasons == {"name_not_cited": 1}
+
+
 TICKETS = ["Support got two tickets and I answered them."]
 
 
@@ -250,3 +319,183 @@ def test_a_date_is_borrowed_from_the_line_that_said_it() -> None:
         lines, b("The launch moves to October 14 because testing needs a week.", "u:2")
     )
     assert note.summary[0].citations == ("t-2", "t-1")
+
+
+def test_grounder_matches_check_note() -> None:
+    bullets = [
+        b("I finished the search migration on Tuesday.", "u:1"),
+        b("I finished the search migration.", "u:9"),
+        b("", "u:1"),
+        b("Budget talk about weather.", "u:1"),
+        b("We have thirty thousand dollars left for contractors.", "u:2"),
+        b("I will ask Dmitri tomorrow.", "u:3"),
+        b("We have twelve thousand dollars left for contractors this quarter.", "u:2"),
+    ]
+    grounder = Grounder(aliases=ALIASES, utterance_text=UTTERANCES)
+    verdicts = [grounder.check(x) for x in bullets]
+    note = check(*bullets)
+    kept = [c for c, _ in verdicts if c is not None]
+    assert kept == only_bullets(note)
+    reasons: dict[str, int] = {}
+    for c, reason in verdicts:
+        if c is None:
+            reasons[reason] = reasons.get(reason, 0) + 1
+    assert reasons == dict(note.drop_reasons)
+
+
+# The meaning check. FakeProvider embeds a bag of words, so in these tests a "paraphrase"
+# shares only small words with the line it cites (none of its content words); the real
+# model's threshold comes from tools/calibrate_semantic.py (DECISIONS.md).
+PROMISE = "Yes, I will have it all done for you by then, as I said I would."
+PARAPHRASE = "They will have the report done for you by then, as they said they would."
+WITH_A_NUMBER = "They will have the 5 reports done for you by then, as they said they would."
+UNRELATED = "The team celebrated the product launch with cake."
+PROMISE_LINES = {"p-1": PROMISE, "p-2": "I finished the search migration on Tuesday."}
+PROMISE_ALIASES = {"u:1": "p-1", "u:2": "p-2"}
+LOOSE = 0.45  # what the fake's cosines allow; see SemanticCheck's default for the real one
+
+
+def meaning(provider: FakeProvider | None = None) -> SemanticCheck:
+    return SemanticCheck(Embedder(provider or FakeProvider([]), "embed"), threshold=LOOSE)
+
+
+def check_promises(
+    summary: Sequence[NoteBullet],
+    *sections: tuple[str, Sequence[NoteBullet]],
+    semantic: SemanticCheck | None = None,
+) -> CheckedNote:
+    draft = NoteDraft(
+        summary=list(summary),
+        sections=[NoteSection(section_id=s, title=s, bullets=list(b)) for s, b in sections],
+    )
+    return check_note(
+        draft,
+        aliases=PROMISE_ALIASES,
+        utterance_text=PROMISE_LINES,
+        template=TEMPLATE,
+        semantic=semantic,
+    )
+
+
+def test_meaning_check_rescues_a_paraphrase() -> None:
+    semantic = meaning()
+    assert semantic.similarities([(PARAPHRASE, PROMISE)])[0] >= semantic.threshold
+    # none of its content words is in the line it cites, so the words alone drop it
+    assert check_promises([b(PARAPHRASE)]).drop_reasons == {"unsupported": 1}
+    note = check_promises([b(PARAPHRASE)], semantic=semantic)
+    assert [(x.text, x.citations) for x in note.summary] == [(PARAPHRASE, ("p-1",))]
+    assert (note.kept, note.dropped, note.rescued) == (1, 0, 1)
+
+
+def test_a_point_far_in_meaning_stays_unsupported() -> None:
+    semantic = meaning()
+    assert semantic.similarities([(UNRELATED, PROMISE)])[0] < semantic.threshold
+    note = check_promises([b(UNRELATED)], semantic=semantic)
+    assert (note.kept, note.drop_reasons, note.rescued) == (0, {"unsupported": 1}, 0)
+
+
+def test_rescued_bullet_still_needs_its_numbers() -> None:
+    semantic = meaning()
+    assert semantic.similarities([(WITH_A_NUMBER, PROMISE)])[0] >= semantic.threshold
+    note = check_promises([b(WITH_A_NUMBER)], semantic=semantic)
+    assert (note.kept, note.drop_reasons, note.rescued) == (0, {"number_not_cited": 1}, 0)
+
+
+def test_meaning_check_is_one_batch() -> None:
+    provider = FakeProvider([])
+    batches: list[int] = []
+
+    class Counting(SemanticCheck):
+        def similarities(self, pairs: Sequence[tuple[str, str]]) -> list[float]:
+            batches.append(len(pairs))
+            return super().similarities(pairs)
+
+    note = check_promises(
+        [b(PARAPHRASE)],
+        ("discussion", [b(UNRELATED), b("You finished the search migration.", "u:2")]),
+        ("action_items", [b(WITH_A_NUMBER)]),
+        semantic=Counting(Embedder(provider, "embed"), threshold=LOOSE),
+    )
+    assert batches == [3]  # every candidate of the whole note in one call
+    assert len(provider.embed_calls) == 1  # three claims and their one cited line
+    assert (note.kept, note.dropped, note.rescued) == (2, 2, 1)
+
+
+def test_semantic_failure_keeps_lexical_verdicts() -> None:
+    class NoEmbeddingModel(FakeProvider):
+        def embed(self, model: str, texts: Sequence[str]) -> list[list[float]]:
+            raise LlmModelMissing(model)
+
+    bullets = [b(PARAPHRASE), b("You finished the search migration.", "u:2")]
+    with structlog.testing.capture_logs() as logs:
+        note = check_promises(bullets, semantic=meaning(NoEmbeddingModel([])))
+    assert note == check_promises(bullets)
+    assert (note.kept, note.drop_reasons, note.rescued) == (1, {"unsupported": 1}, 0)
+    skipped = [e for e in logs if e["event"] == "semantic_check_skipped"]
+    assert skipped == [
+        {"event": "semantic_check_skipped", "error": "LlmModelMissing", "log_level": "info"}
+    ]
+
+
+def test_check_note_without_semantic_is_unchanged() -> None:
+    """One pass over the whole note gives each bullet the verdict `check` gives it alone, and
+    puts the kept ones back in their sections."""
+    summary = [b(PARAPHRASE), b("You finished the search migration.", "u:2")]
+    discussion = [b(WITH_A_NUMBER), b("", "u:1"), b("You finished it.", "u:9")]
+    actions = [
+        b("Priya will finish the search migration.", "u:2"),
+        b("The migration finished on Tuesday.", "u:2"),
+    ]
+    note = check_promises(summary, ("discussion", discussion), ("action_items", actions))
+    grounder = Grounder(aliases=PROMISE_ALIASES, utterance_text=PROMISE_LINES)
+    assert [grounder.check(x) for x in summary] == [
+        (None, "unsupported"),
+        (note.summary[0], ""),
+    ]
+    assert [(s.section_id, s.bullets) for s in note.sections] == [
+        ("action_items", (grounder.check(actions[1])[0],))
+    ]
+    assert note.drop_reasons == {
+        "unsupported": 2,
+        "empty": 1,
+        "no_valid_citation": 1,
+        "name_not_cited": 1,
+    }
+    assert (note.kept, note.dropped, note.rescued) == (2, 5, 0)
+
+
+def test_single_check_has_no_meaning_step() -> None:
+    provider = FakeProvider([])
+    grounder = Grounder(
+        aliases=PROMISE_ALIASES, utterance_text=PROMISE_LINES, semantic=meaning(provider)
+    )
+    assert grounder.check(b(PARAPHRASE)) == (None, "unsupported")
+    assert provider.embed_calls == []
+    assert grounder.check_all([b(PARAPHRASE)]) == [(CheckedBullet(PARAPHRASE, ("p-1",)), "meaning")]
+
+
+def test_the_person_on_the_call_is_a_known_name() -> None:
+    """C6: once the owner says who the 1:1 was with, every prompt names them, so a point may
+    too: their name needs no line that says it; any other name still does."""
+    common: dict[str, Any] = {
+        "aliases": {"u:1": "t-1"},
+        "utterance_text": {"t-1": DECK[0]},
+        "template": TEMPLATE,
+    }
+    named = NoteDraft(summary=[b("Dana Lee will send the budget deck by Friday.")], sections=[])
+    assert check_note(named, **common).drop_reasons == {"name_not_cited": 1}
+    assert check_note(named, **common, people=["Dana Lee"]).kept == 1
+    other = NoteDraft(summary=[b("Dana will ask Marcus for the deck by Friday.")], sections=[])
+    assert check_note(other, **common, people=["Dana Lee"]).drop_reasons == {"name_not_cited": 1}
+    grounder = Grounder(aliases={"u:1": "t-1"}, utterance_text=common["utterance_text"])
+    assert grounder.check(b("Dana will send the budget deck by Friday."))[1] == "name_not_cited"
+    known = Grounder(
+        aliases={"u:1": "t-1"}, utterance_text=common["utterance_text"], people=["Dana"]
+    )
+    assert known.check(b("Dana will send the budget deck by Friday."))[1] == ""
+    # a name with an apostrophe is read in pieces ("D'Souza" as "Souza"), and known all the same
+    full = NoteDraft(summary=[b("Anita D'Souza will send the budget deck by Friday.")], sections=[])
+    assert check_note(full, **common, people=["Anita D'Souza"]).kept == 1
+    curly = f"O{chr(0x2019)}Brien will send the budget deck by Friday."  # a typographic one
+    surname = NoteDraft(summary=[b(curly)], sections=[])
+    assert check_note(surname, **common, people=["Sinead O'Brien"]).kept == 1

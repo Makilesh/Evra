@@ -1,28 +1,31 @@
 """A1's inputs (BUILD.md §7.4). Utterances appear as short prompt ids u:1…u:N in time order,
 mapped back to real ids afterwards: the model copies a few characters instead of 32-character
-hex ids. All data is made inert inside its tags."""
+hex ids. All data is made inert inside its tags. A1 is shown only the template sections it writes;
+decisions, action items and open questions are listed by A4-A6 (v4). A3, which writes a long
+call's note from its parts, is shown the same sections."""
 
 from __future__ import annotations
 
 import json
-import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
 from typing import Any
 
-from evra.llm.prompt_files import load_prompt
+from evra.llm.prompt_files import load_part
+from evra.notes.context import (
+    CHARS_PER_TOKEN,
+    EN_DASH,
+    NONE,
+    MeetingContext,
+    as_data,
+    build_context,
+    estimate_tokens,
+    transcript_lines,
+)
 from evra.notes.templates import Template
 from evra.store.meetings import Utterance
-from evra.transcribe.cli import format_ms
-from evra.transcribe.labels import PARTICIPANTS_1ON1, speaker_label
 
-# Measured on gemma4:12b: transcript lines run ~2.7 characters a token (their ids and times are
-# digits), the rules' prose ~3.4. The transcript rate keeps long calls, where it matters, exact.
-CHARS_PER_TOKEN = 2.7
-NONE = "(none)"
-LOOKALIKE_LT, LOOKALIKE_GT = chr(0x2039), chr(0x203A)  # single angle quotation marks
-EN_DASH = chr(0x2013)
+__all__ = ["CHARS_PER_TOKEN", "EN_DASH", "NONE", "as_data", "transcript_lines"]
 
 
 @dataclass(frozen=True)
@@ -34,34 +37,59 @@ class NotePrompt:
     estimated_tokens: int
 
 
-def as_data(text: str) -> str:
-    """Angle brackets become look-alikes so data can never open or close a prompt tag."""
-    return text.replace("<", LOOKALIKE_LT).replace(">", LOOKALIKE_GT)
+def _with_template(
+    task_id: str,
+    context: MeetingContext,
+    *,
+    template: Template,
+    schema: Mapping[str, Any],
+    language: str,
+    **values: str,
+) -> NotePrompt:
+    """A task that writes the note's own sections, on a meeting's shared context: the context
+    is the system message, the task the user's."""
+    task = load_part(task_id)
+    shown = replace(template, sections=template.synthesis_sections())
+    user = task.render(
+        output_language=language,
+        schema=json.dumps(schema, separators=(",", ":")),
+        template_name=template.name,
+        template_sections_yaml=shown.sections_yaml(),
+        **values,
+    )
+    return NotePrompt(
+        system=context.system,
+        user=user,
+        prompt_version=f"{context.version}+{task.version}",
+        aliases=context.aliases,
+        estimated_tokens=estimate_tokens(context.system + user),
+    )
 
 
-def _one_line(text: str) -> str:
-    return " ".join(as_data(text).split())
+def note_prompt(
+    context: MeetingContext,
+    *,
+    template: Template,
+    schema: Mapping[str, Any],
+    language: str = "English",
+) -> NotePrompt:
+    """A1: the note from the whole call."""
+    return _with_template("a1_note", context, template=template, schema=schema, language=language)
 
 
-def transcript_lines(utterances: Sequence[Utterance]) -> tuple[str, dict[str, str]]:
-    lines: list[str] = []
-    aliases: dict[str, str] = {}
-    ordered = sorted(utterances, key=lambda u: (u.start_ms, u.seq))
-    for n, u in enumerate(ordered, start=1):
-        alias = f"u:{n}"
-        aliases[alias] = u.id
-        lines.append(
-            f"[{alias}] [{format_ms(u.start_ms)}] {speaker_label(u.channel)}: {_one_line(u.text)}"
-        )
-    return "\n".join(lines), aliases
-
-
-def _gap_lines(gaps: Sequence[Mapping[str, Any]]) -> str:
-    lines = []
-    for gap in gaps:
-        start, end = format_ms(int(gap["start_ms"])), format_ms(int(gap["end_ms"]))
-        lines.append(f"GAP {start}{EN_DASH}{end} ({_one_line(str(gap['cause']))})")
-    return "\n".join(lines) or NONE
+def combine_prompt(
+    context: MeetingContext,
+    *,
+    template: Template,
+    schema: Mapping[str, Any],
+    digests: str,
+    language: str = "English",
+) -> NotePrompt:
+    """A3: the note of a long call from its parts' digests (inert JSON), on a context that
+    shows none of the call's lines."""
+    return _with_template(
+        "a3_combine", context, template=template, schema=schema, language=language, digests=digests
+    )
 
 
 def build_note_prompt(
@@ -73,25 +101,5 @@ def build_note_prompt(
     gaps: Sequence[Mapping[str, Any]] = (),
     language: str = "English",
 ) -> NotePrompt:
-    if not utterances:
-        raise ValueError("no utterances")
-    prompt = load_prompt("a1_note")
-    transcript, aliases = transcript_lines(utterances)
-    end_ms = max(u.end_ms for u in utterances)
-    started = datetime.fromtimestamp(int(meeting["started_at"]) / 1000)
-    system, user = prompt.render(
-        output_language=language,
-        schema=json.dumps(schema, separators=(",", ":")),
-        title=_one_line(str(meeting["title"])),
-        date_iso=started.date().isoformat(),
-        duration_minutes=str(max(1, round(end_ms / 60_000))),
-        setting=_one_line(str(meeting.get("situation") or "unknown").replace("_", " ")),
-        participants=PARTICIPANTS_1ON1,
-        template_name=template.name,
-        template_sections_yaml=template.sections_yaml(),
-        user_notes=NONE,  # the notepad arrives in M5
-        transcript=transcript,
-        gaps=_gap_lines(gaps),
-    )
-    estimated = math.ceil((len(system) + len(user)) / CHARS_PER_TOKEN)
-    return NotePrompt(system, user, prompt.version, aliases, estimated)
+    context = build_context(meeting=meeting, utterances=utterances, gaps=gaps, user_notes=NONE)
+    return note_prompt(context, template=template, schema=schema, language=language)

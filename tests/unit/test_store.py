@@ -23,6 +23,12 @@ EXPECTED_TABLES = {
     "open_question",
     "topic",
     "job",
+    "question",
+    "brief",
+    "conversation",
+    "message",
+    "message_meeting",
+    "instruction",
 }
 
 
@@ -33,17 +39,50 @@ def _tables(conn: sqlite3.Connection) -> set[str]:
 
 def test_fresh_database_gets_phase1_schema(tmp_path: Path) -> None:
     conn = connect(tmp_path / "evra.db")
-    assert migrate(conn) == 1
-    assert current_version(conn) == 1
+    assert migrate(conn) == 5
+    assert current_version(conn) == 5
     assert _tables(conn) == EXPECTED_TABLES
     indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
-    assert {"utt_meeting", "job_ready"} <= indexes
+    assert {
+        "utt_meeting",
+        "job_ready",
+        "question_meeting",
+        "action_item_status",
+        "brief_person",
+    } <= indexes
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(action_item)")}
+    assert "status_changed_at" in columns
+
+
+def test_migrations_through_0005(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "evra.db")
+    assert migrate(conn) == 5
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(action_item)")}
+    assert "due_on" in columns
+    conn.execute(
+        "INSERT INTO meeting (id, title, started_at, mode, situation, template, state,"
+        " created_at, updated_at) VALUES ('m1', 't', 1, 'one_on_one', 'x', 'x', 'done', 1, 1)"
+    )
+    conn.execute(
+        "INSERT INTO conversation (id, created_at, updated_at, title, mode)"
+        " VALUES ('c1', 1, 1, 'q', 'meetings')"
+    )
+    conn.execute(
+        "INSERT INTO message (id, conversation_id, position, created_at, role, mode, state,"
+        " text, answer_json) VALUES ('a1', 'c1', 1, 1, 'assistant', 'meetings', 'answered',"
+        " 'words', '{}')"
+    )
+    conn.execute("INSERT INTO message_meeting (message_id, meeting_id) VALUES ('a1', 'm1')")
+    conn.execute("DELETE FROM meeting WHERE id = 'm1'")
+    row = conn.execute("SELECT state, text, answer_json FROM message WHERE id = 'a1'").fetchone()
+    assert (row["state"], row["text"], row["answer_json"]) == ("removed", "", None)
+    assert conn.execute("SELECT COUNT(*) FROM message_meeting").fetchone()[0] == 0
 
 
 def test_migrate_is_idempotent(tmp_path: Path) -> None:
     conn = connect(tmp_path / "evra.db")
     migrate(conn)
-    assert migrate(conn) == 1
+    assert migrate(conn) == 5
 
 
 def test_connection_pragmas(tmp_path: Path) -> None:

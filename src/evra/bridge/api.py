@@ -13,6 +13,7 @@ import re
 import sqlite3
 import sys
 from collections.abc import Callable, Iterator
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Protocol, TypedDict
 
@@ -21,9 +22,15 @@ import structlog
 from evra.bridge.events import EventBus
 from evra.capture.devices import MicList, list_mics
 from evra.config import LlmSettings, Settings, Theme
-from evra.services.views import clean_title, meeting_detail, meeting_summary
-from evra.store.db import connect
+from evra.llm.ollama import is_cloud_model_name
+from evra.services.people import people_list
+from evra.services.views import clean_title, meeting_detail, meeting_list
+from evra.store.db import connect, writing
+from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
+from evra.store.notepad import LineIn, NotepadStore
+from evra.store.people import NameRefused, Person, PersonStore
+from evra.store.speakers import SpeakerStore
 
 log = structlog.get_logger(__name__)
 
@@ -37,6 +44,31 @@ def open_folder(path: Path) -> None:
     if sys.platform != "win32":
         raise OSError("folders open only on Windows")
     os.startfile(path)
+
+
+def _person(person: Person) -> dict[str, str]:
+    return {"id": person.id, "name": person.name}
+
+
+def _typed_lines(raw: object) -> list[LineIn] | None:
+    """The window's notepad lines, or None when anything has the wrong shape or type."""
+    if not isinstance(raw, list):
+        return None
+    lines: list[LineIn] = []
+    for entry in raw:
+        if not isinstance(entry, dict) or "captured_at" not in entry:
+            return None
+        line_id, text, at, pasted = (entry.get(k) for k in ("id", "text", "captured_at", "pasted"))
+        if not (isinstance(line_id, str) and isinstance(text, str) and isinstance(pasted, bool)):
+            return None
+        if at is not None and (not isinstance(at, int) or isinstance(at, bool)):
+            return None
+        lines.append(LineIn(line_id, text, at, pasted))
+    return lines
+
+
+def _optional_str(value: object) -> bool:
+    return value is None or isinstance(value, str)
 
 
 class PingReply(TypedDict):
@@ -70,6 +102,46 @@ class Control(Protocol):
     def note_models(self) -> dict[str, Any]: ...
 
 
+class Asker(Protocol):
+    def ask(self, meeting_id: object, question: object) -> dict[str, Any]: ...
+
+    def prepare(self, meeting_id: object) -> dict[str, Any]: ...
+
+
+class Assistant(Protocol):
+    def list_chats(self) -> list[dict[str, Any]]: ...
+
+    def open_chat(self, chat_id: object) -> dict[str, Any] | None: ...
+
+    def starters(self) -> dict[str, Any]: ...
+
+    def ask(
+        self,
+        chat_id: object,
+        mode: object,
+        text: object,
+        save: object = True,
+        preset: object = None,
+        person_id: object = None,
+    ) -> dict[str, Any]: ...
+
+    def stop(self, message_id: object) -> dict[str, Any]: ...
+
+    def regenerate(self, message_id: object, steer: object) -> dict[str, Any]: ...
+
+    def choose(
+        self, message_id: object, what: object, index: object, label: object
+    ) -> dict[str, Any]: ...
+
+    def rename(self, chat_id: object, title: object) -> dict[str, Any]: ...
+
+    def delete(self, chat_id: object) -> dict[str, Any]: ...
+
+    def continue_chat(self, chat_id: object) -> dict[str, Any]: ...
+
+    def prepare(self, mode: object) -> dict[str, Any]: ...
+
+
 class BridgeApi:
     def __init__(
         self,
@@ -79,6 +151,8 @@ class BridgeApi:
         bus: EventBus,
         control: Control,
         db_path: Path,
+        asker: Asker | None = None,
+        assistant: Assistant | None = None,
         mic_lister: Callable[[], MicList] = list_mics,
         folder_opener: Callable[[Path], None] = open_folder,
     ) -> None:
@@ -86,6 +160,8 @@ class BridgeApi:
         self._version = version
         self._bus = bus
         self._control = control
+        self._asker = asker
+        self._assistant = assistant
         self._db_path = db_path
         self._mic_lister = mic_lister
         self._open_folder = folder_opener
@@ -102,7 +178,7 @@ class BridgeApi:
 
     def list_meetings(self) -> list[dict[str, Any]]:
         with self._db() as conn:
-            return [meeting_summary(row) for row in MeetingStore(conn).list_meetings()]
+            return meeting_list(conn)
 
     def get_meeting(self, meeting_id: str) -> dict[str, Any] | None:
         if not isinstance(meeting_id, str):
@@ -131,6 +207,61 @@ class BridgeApi:
             return {"ok": False}
         return self._control.write_note(meeting_id)
 
+    def ask_meeting(self, meeting_id: str, question: str) -> dict[str, Any]:
+        if self._asker is None or not isinstance(meeting_id, str) or not isinstance(question, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._asker.ask(meeting_id, question)
+
+    def prepare_ask(self, meeting_id: str) -> dict[str, Any]:
+        if self._asker is None or not isinstance(meeting_id, str):
+            return {"ok": False}
+        return self._asker.prepare(meeting_id)
+
+    def save_notes(self, meeting_id: str, lines: list[Any]) -> dict[str, Any]:
+        """The meeting's notepad as it is now (BUILD.md §7.1), saved whole. Every entry must be
+        {"id": str, "text": str, "captured_at": epoch ms or null, "pasted": bool}, or nothing
+        is saved. The lines are content: logs get the meeting and a count."""
+        typed = _typed_lines(lines) if isinstance(meeting_id, str) else None
+        if typed is None:
+            return {"ok": False}
+        try:
+            with self._db() as conn:
+                NotepadStore(conn).replace(meeting_id, typed)
+        except (KeyError, ValueError) as exc:  # no such meeting, or past the pad's limits
+            reason = type(exc).__name__
+            log.info("notes_refused", meeting_id=meeting_id, lines=len(typed), reason=reason)
+            return {"ok": False}
+        except sqlite3.Error as exc:  # e.g. busy: the window saves again on the next change
+            log.warning("notes_not_saved", meeting_id=meeting_id, error=type(exc).__name__)
+            return {"ok": False}
+        return {"ok": True}
+
+    def set_item_status(self, item_id: str, status: str) -> dict[str, Any]:
+        """Tick an action item done (or open it again, or dismiss it). A saved change changes
+        the open promises, so the window is told to read them again."""
+        if not isinstance(item_id, str) or not isinstance(status, str):
+            return {"ok": False}
+        with self._db() as conn:
+            saved = ItemStore(conn).set_status(item_id, status)
+        if saved:
+            self._bus.emit("promises.changed", {})
+        return {"ok": saved}
+
+    def list_promises(self) -> dict[str, list[dict[str, Any]]]:
+        """Every open promise across the 1:1s, newest meeting first: what the owner promised
+        ("you") and what the other person did ("them"); then those set aside as not promises,
+        the most recently set aside first ("set_aside"; each one's owner says the list it goes
+        back to). Each names who the 1:1 was with ({"id", "name"}, or null) and the first
+        transcript line it cites."""
+        with self._db() as conn:
+            items = ItemStore(conn)
+            promises, aside = items.open_promises(), items.set_aside_promises()
+        return {
+            "you": [asdict(p) for p in promises if p.owner == "You"],
+            "them": [asdict(p) for p in promises if p.owner == "Them"],
+            "set_aside": [asdict(p) for p in aside],
+        }
+
     def rename_meeting(self, meeting_id: str, title: str) -> dict[str, Any]:
         cleaned = clean_title(title) if isinstance(title, str) else None
         if not isinstance(meeting_id, str) or cleaned is None:
@@ -138,8 +269,146 @@ class BridgeApi:
         with self._db() as conn:
             return {"ok": MeetingStore(conn).rename_meeting(meeting_id, cleaned)}
 
+    # --- people: who each 1:1 was with (BUILD.md §6.5, D14). Names are content: logs get ids.
+
+    def set_meeting_person(self, meeting_id: str, name: str | None) -> dict[str, Any]:
+        """Say who a 1:1 was with, by name: the person with that name, whatever its case or
+        spacing, else a new one; None or "" says no one. "You" is the owner's ("reserved"); an
+        empty or too long name is "invalid". The person is made and linked in one transaction,
+        so a refused link leaves no one behind."""
+        if not isinstance(meeting_id, str):
+            return {"ok": False}
+        if name is not None and not isinstance(name, str):
+            return {"ok": False, "reason": "invalid"}
+        try:
+            with self._db() as conn, writing(conn):
+                person = PersonStore(conn).find_or_create(name) if name else None
+                SpeakerStore(conn).set_person(meeting_id, None if person is None else person.id)
+        except NameRefused as exc:
+            return {"ok": False, "reason": exc.reason}
+        except KeyError:  # no such meeting
+            return {"ok": False}
+        log.info("meeting_person_set", meeting_id=meeting_id, named=person is not None)
+        self._bus.emit("promises.changed", {})  # each promise names who its 1:1 was with
+        return {"ok": True, "with": None if person is None else _person(person)}
+
+    def list_people(self) -> list[dict[str, Any]]:
+        """Everyone the owner has named, by name, each with when their last 1:1 started
+        (`last_met`, epoch ms, or null)."""
+        with self._db() as conn:
+            return people_list(conn)
+
+    def rename_person(self, person_id: str, name: str) -> dict[str, Any]:
+        """A person's new name, everywhere they show; "taken" when someone else has it."""
+        if not isinstance(person_id, str):
+            return {"ok": False, "reason": "unknown"}
+        if not isinstance(name, str):
+            return {"ok": False, "reason": "invalid"}
+        with self._db() as conn:
+            result = PersonStore(conn).rename(person_id, name)
+        return {"ok": True} if result == "ok" else {"ok": False, "reason": result}
+
+    def remove_person(self, person_id: str) -> dict[str, Any]:
+        """Remove from all meetings: the person is forgotten, and their meetings say "Them"
+        again."""
+        if not isinstance(person_id, str):
+            return {"ok": False}
+        with self._db() as conn:
+            return {"ok": PersonStore(conn).remove(person_id)}
+
     def recording_state(self) -> dict[str, Any]:
         return self._control.state()
+
+    # --- the Assistant (spec §5.11): each call returns at once, and an answer is written as
+    # `assistant.delta` and `assistant.updated` events, then `chats.changed`. Content: no logs.
+
+    def list_chats(self) -> list[dict[str, Any]]:
+        """Every chat, kept or not, the one changed last first."""
+        return [] if self._assistant is None else self._assistant.list_chats()
+
+    def open_chat(self, chat_id: str) -> dict[str, Any] | None:
+        """A chat with its messages and its summary's meter, or null for no such chat."""
+        if self._assistant is None or not isinstance(chat_id, str):
+            return None
+        return self._assistant.open_chat(chat_id)
+
+    def assistant_starters(self) -> dict[str, Any]:
+        """Which starter questions have rows to show, and whom the two about a person name."""
+        return {} if self._assistant is None else self._assistant.starters()
+
+    def ask_assistant(
+        self,
+        chat_id: str | None,
+        mode: str,
+        text: str,
+        save: bool = True,
+        preset: str | None = None,
+        person_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Ask in a chat, or in a new one (`chat_id` null): the chat, the question and the answer
+        at once, or a refusal (`invalid`, `recording`, `note`, `busy` naming the chat whose
+        answer is being written, `unknown`)."""
+        typed = (
+            _optional_str(chat_id)
+            and isinstance(mode, str)
+            and isinstance(text, str)
+            and isinstance(save, bool)
+            and _optional_str(preset)
+            and _optional_str(person_id)
+        )
+        if self._assistant is None or not typed:
+            return {"ok": False, "reason": "invalid"}
+        return self._assistant.ask(chat_id, mode, text, save, preset, person_id)
+
+    def stop_reply(self, message_id: str) -> dict[str, Any]:
+        """Stop the answer being written: it shows "Stopped" at once, with its text so far."""
+        if self._assistant is None or not isinstance(message_id, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._assistant.stop(message_id)
+
+    def regenerate(self, message_id: str, steer: str) -> dict[str, Any]:
+        """Answer the chat's last General answer again: "again", "shorter" or "longer"."""
+        if self._assistant is None or not isinstance(message_id, str):
+            return {"ok": False, "reason": "invalid"}
+        if not isinstance(steer, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._assistant.regenerate(message_id, steer)
+
+    def choose(self, message_id: str, what: str, index: int, label: str) -> dict[str, Any]:
+        """Pick an answer's choice or chip (`what`: "choice" or "chip"), by its place there."""
+        typed = (
+            isinstance(message_id, str)
+            and isinstance(what, str)
+            and type(index) is int
+            and isinstance(label, str)
+        )
+        if self._assistant is None or not typed:
+            return {"ok": False, "reason": "invalid"}
+        return self._assistant.choose(message_id, what, index, label)
+
+    def rename_chat(self, chat_id: str, title: str) -> dict[str, Any]:
+        """The owner's title for a chat: no proposed title replaces it."""
+        if self._assistant is None or not isinstance(chat_id, str) or not isinstance(title, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._assistant.rename(chat_id, title)
+
+    def delete_chat(self, chat_id: str) -> dict[str, Any]:
+        """Delete a chat for good, a reply in it stopped first."""
+        if self._assistant is None or not isinstance(chat_id, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._assistant.delete(chat_id)
+
+    def continue_chat(self, chat_id: str) -> dict[str, Any]:
+        """A new chat that carries this one's summary: {"ok": true, "chat"}."""
+        if self._assistant is None or not isinstance(chat_id, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._assistant.continue_chat(chat_id)
+
+    def prepare_assistant(self, mode: str) -> dict[str, Any]:
+        """Warm the model for the mode as the page opens, when nothing else needs it."""
+        if self._assistant is None or not isinstance(mode, str):
+            return {"ok": False}
+        return self._assistant.prepare(mode)
 
     # --- settings --------------------------------------------------------------------------
 
@@ -161,6 +430,8 @@ class BridgeApi:
 
     def set_note_model(self, model: str) -> dict[str, Any]:
         if not isinstance(model, str) or not MODEL_NAME.fullmatch(model):
+            return {"ok": False}
+        if is_cloud_model_name(model):
             return {"ok": False}
         return {"ok": self._control.set_note_model(model)}
 

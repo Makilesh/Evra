@@ -5,16 +5,16 @@ colors:
   pad: "#e7efdb"
   band: "#d6e4c6"
   band-deep: "#c2d8ae"
-  chip: "#d3c8b3"
-  chip-edge: "#bdb19a"
-  chip-well: "#e2d9c8"
-  chip-ink: "#5a5041"
-  ink: "#1b2433"
+  chip: "#cddcbd"
+  chip-edge: "#b4c7a1"
+  chip-well: "#dde8d1"
+  chip-ink: "#45563f"
+  ink: "#16231a"
   muted: "#536052"
   rule: "#2e6b4b"
   rule-ink: "#24563c"
-  you: "#23407a"
-  them: "#7a4a1e"
+  you: "#1d5a3a"
+  them: "#56611a"
   rec: "#e0352b"
   rec-fill: "#b42a21"
   on-rec: "#fff7f2"
@@ -75,6 +75,11 @@ typography:
     fontWeight: 500
     lineHeight: "18px"
     fontFeature: "tnum"
+  code:
+    fontFamily: "ui-monospace, Cascadia Mono, Consolas, monospace"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: "20px"
 rounded:
   tab: "4px"
   stamp: "7px"
@@ -158,12 +163,51 @@ components:
   point-row-hover:
     backgroundColor: "{colors.band}"
     rounded: "{rounded.control}"
+  done-box:
+    textColor: "{colors.pad}"
+    rounded: "{rounded.tab}"
+    height: "16px"
+  done-box-ticked:
+    backgroundColor: "{colors.rule}"
+    textColor: "{colors.pad}"
+  notes-quote-label:
+    textColor: "{colors.you}"
+    typography: "{typography.caps-speaker}"
+  notepad-line:
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+  notepad-row-typing:
+    backgroundColor: "{colors.band}"
+    rounded: "{rounded.control}"
   note-writing-row:
     backgroundColor: "{colors.band}"
     rounded: "{rounded.control}"
   note-failed-row:
     backgroundColor: "{colors.band-deep}"
     rounded: "{rounded.control}"
+  ask-question:
+    textColor: "{colors.ink}"
+    typography: "{typography.body-strong}"
+  ask-state-row:
+    backgroundColor: "{colors.band}"
+    rounded: "{rounded.control}"
+  ask-failed-row:
+    backgroundColor: "{colors.band-deep}"
+    rounded: "{rounded.control}"
+  ask-suggestion:
+    backgroundColor: "{colors.band}"
+    textColor: "{colors.ink}"
+    typography: "{typography.meta}"
+    rounded: "{rounded.control}"
+    padding: "6px 12px"
+  ask-suggestion-hover:
+    backgroundColor: "{colors.band-deep}"
+  ask-input:
+    backgroundColor: "{colors.band}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    rounded: "{rounded.well}"
+    height: "40px"
   banner:
     backgroundColor: "{colors.band-deep}"
     textColor: "{colors.ink}"
@@ -183,6 +227,61 @@ components:
     backgroundColor: "{colors.chip-well}"
     textColor: "{colors.ink}"
     rounded: "{rounded.well}"
+  assistant-question:
+    backgroundColor: "{colors.band}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body-strong}"
+    rounded: "{rounded.control}"
+  assistant-switch:
+    backgroundColor: "{colors.band}"
+    rounded: "{rounded.well}"
+    padding: "4px"
+    height: "40px"
+  assistant-switch-chosen:
+    backgroundColor: "{colors.band-deep}"
+    textColor: "{colors.ink}"
+    typography: "{typography.meta}"
+    rounded: "{rounded.control}"
+    padding: "0 10px"
+  quiet-button:
+    textColor: "{colors.muted}"
+    typography: "{typography.meta}"
+    rounded: "{rounded.control}"
+    padding: "0 6px"
+    height: "32px"
+  quiet-button-hover:
+    backgroundColor: "{colors.band}"
+    textColor: "{colors.ink}"
+  jump-to-latest:
+    backgroundColor: "{colors.pad}"
+    textColor: "{colors.rule}"
+    typography: "{typography.meta}"
+    rounded: "{rounded.tab}"
+    padding: "2px 8px 2px 6px"
+  jump-to-latest-hover:
+    backgroundColor: "{colors.rule}"
+    textColor: "{colors.pad}"
+  chat-item:
+    textColor: "{colors.ink}"
+    typography: "{typography.body-strong}"
+    rounded: "{rounded.control}"
+    padding: "7px 12px"
+  chat-item-hover:
+    backgroundColor: "{colors.band}"
+  chat-item-current:
+    backgroundColor: "{colors.band-deep}"
+  context-meter:
+    backgroundColor: "{colors.band-deep}"
+    width: "64px"
+    height: "4px"
+  context-meter-fill:
+    backgroundColor: "{colors.rule}"
+  code-block:
+    backgroundColor: "{colors.band}"
+    textColor: "{colors.ink}"
+    typography: "{typography.code}"
+    rounded: "{rounded.well}"
+    padding: "10px 12px"
 ---
 
 # Design System: Evra
@@ -191,14 +290,15 @@ components:
 
 **Creative North Star: "The Steno Pad"**
 
-Evra's main window is a reporter's steno pad. A pale green pad holds the open meeting; a tan chipboard rail owns the left edge with the record control, the meetings by day and the microphone; one deep green rule runs down the middle of the note and the transcript, with the point on one side and the words it came from on the other. Navy ink carries the text. Checking a note takes a glance, because every point and its quote share a row across that rule.
+Evra's main window is a reporter's steno pad. A pale green pad holds the open meeting; a deeper green rail owns the left edge with the record control, the meetings by day and the microphone; one deep green rule runs down the middle of the note and the transcript, with the point on one side and the words it came from on the other. Green-black ink carries the text. Everything is one green in different shades; only recording has a colour of its own. Checking a note takes a glance, because every point and its quote share a row across that rule.
 
-The system is flat and quiet. Colour is laid down as whole areas: a darker green band fills a row when it is hovered, focused, being written or has failed; the selected meeting takes the pad's own colour and merges into it; recording turns the record block red. Type is two faces doing two jobs: condensed capitals for titles, section heads, speakers and labels, and one plain sans for everything that is read. Motion is short and purposeful: what just arrived lands emphasised and settles.
+The system is flat and quiet. Colour is laid down as whole areas: a darker green band fills a row when it is hovered, focused, being written or has failed; the selected meeting takes the pad's own colour and merges into it; recording turns the record block red. Type is two faces doing two jobs: condensed capitals for titles, section heads, speakers and labels, and one plain sans for everything that is read. Motion is short and purposeful: what just arrived lands emphasised and settles, a button gives a pixel when pressed, and a meeting comes in once from just below.
 
-The world runs in light and dark. Light is the default; Dark, or Match Windows (which follows Windows' app mode), is chosen in Settings. At night the pad goes almost black-green, the chipboard goes brown, the rule and ink brighten; the roles and structure do not change.
+The world runs in light and dark. Light is the default; Dark, or Match Windows (which follows Windows' app mode), is chosen in Settings. At night the pad goes almost black-green, the rail a step lighter, the rule and ink brighten; the roles and structure do not change.
 
 **Key Characteristics:**
-- A chipboard rail (264px) beside a pale green pad, no other panels.
+- A deeper green rail (264px) beside a pale green pad, no other panels; the one list that opens over the pad (the Assistant's Chats, on a narrow window) lies flat on the pad's own ground.
+- One hue: every surface, ink and speaker is a shade of the same green; red is the only other colour.
 - One timed centre rule (2px, rule green) drawn row by row, with square detents at section heads and speaker changes.
 - State shown as filled areas in band greens, never as outlines.
 - Red only while recording.
@@ -207,11 +307,11 @@ The world runs in light and dark. Light is the default; Dark, or Match Windows (
 
 ## Colors
 
-A paper-and-board palette: two greens of pad, a tan board, a deep green rule, navy ink, two speaker inks and one red kept for recording. Every token has a dark-mode value (in the sidecar) under the same name.
+A one-green palette: the pad and its bands, a deeper rail, a deep green rule, green-black ink and two speaker greens, all shades of one hue, plus one red kept for recording. Every token has a dark-mode value (in the sidecar) under the same name.
 
 ### Primary
 - **Steno Rule Green** (rule): the structural colour. Draws the centre rule, the detents, the time tabs, the stamp, the focus ring, the caret, the thin scrollbar and the record button while a note is being written. Section heads on the note sheet are set in it.
-- **Deep Rule Green** (rule-ink): the same green a step darker, for the caps titles of the writing and failed rows where they sit on a band fill.
+- **Deep Rule Green** (rule-ink): the same green a step darker, for the caps titles of the writing, reading and failed rows where they sit on a band fill.
 
 ### Secondary
 - **Recording Red** (rec): the dot on the Record button and the live pip beside a meeting in the rail.
@@ -219,21 +319,23 @@ A paper-and-board palette: two greens of pad, a tan board, a deep green rule, na
 - **Warm White** (on-rec): text, level meters and the Stop button on the red block.
 
 ### Tertiary
-- **Navy Speaker Ink** (you): the owner's speaker name in quotes and the transcript.
-- **Umber Speaker Ink** (them): the other side's speaker name.
+- **Deep Speaker Green** (you): the owner's speaker name in quotes and the transcript, and "From your notes" before a quote of the owner's own line.
+- **Olive Speaker Green** (them): the other side's speaker name.
 
 ### Neutral
 - **Steno Pad** (pad): the main surface, the selected meeting in the rail, the background of time tabs and transcript times so they sit on the rule.
-- **Pad Band** (band): row fill for hover and focus on note points, the highlighted transcript line, the writing row, the Copy button, the title being edited.
-- **Deep Band** (band-deep): stronger fill for the failed-note row, notices (banners), text selection, Copy hover, and the first frame of a landing line.
-- **Chipboard** (chip): the rail.
-- **Chipboard Edge** (chip-edge): the 1px line where the rail meets the pad and above the microphone.
-- **Chipboard Well** (chip-well): wells cut into the rail (search, microphone) and meeting hover.
-- **Chipboard Ink** (chip-ink): secondary text on the rail (claim, day heads, times, placeholder, icons).
-- **Navy Ink** (ink): all primary text, the heavy rule under the tabs, primary buttons.
+- **Pad Band** (band): row fill for hover and focus on note points, the highlighted transcript line, the writing row, the Copy button, the title being edited, the "with" name being edited, the line being typed in My notes; on the Ask tab the input, the one-click questions and the reading, not-discussed and unchecked rows; on the Assistant page each question, an answer while it is written, an answer that ended without one, the field and the switch, the starters, chips and choices, code, and a chat under the pointer in the Chats list.
+- **Deep Band** (band-deep): stronger fill for the failed-note row, a failed question and a failed answer, notices (banners) and the question before removing a name from all meetings, text selection, Copy and one-click hover, the chosen side of the Assistant's switch, the open chat in the Chats list, and the first frame of a landing line.
+- **Rail Green** (chip): the rail, a deeper shade of the pad.
+- **Rail Edge** (chip-edge): the 1px line where the rail meets the pad and above the microphone, and down the left side of the Chats panel.
+- **Rail Well** (chip-well): wells cut into the rail (search, microphone) and meeting hover.
+- **Rail Ink** (chip-ink): secondary text on the rail (claim, day heads, times, placeholder, icons).
+- **Green-Black Ink** (ink): all primary text, the heavy rule under the tabs, primary buttons.
 - **Muted Green-Grey** (muted): metadata, unselected tabs, quotes at rest, transcript times.
 
 ### Named Rules
+**The One Green Rule.** Every surface, text and speaker colour is a shade of the one green. A new colour needs a job no shade can do; so far only recording has one.
+
 **The Red Is Recording Rule.** Red appears only for recording: the Record dot, the red record block with its meters, and the live pip in the rail. Errors and failures are not red; they fill with Deep Band.
 
 **The Colour As Area Rule.** A state fills the whole row or block it applies to (band on hover, focus and writing; band-deep on failure and notices; pad for the selected meeting). It is never a thin coloured border.
@@ -246,15 +348,16 @@ A paper-and-board palette: two greens of pad, a tan board, a deep green rule, na
 **Character:** Tall condensed capitals stamp the structure of the pad like printed headings on a form; a sturdy, plain sans carries everything a person reads. Both faces are bundled with the app, Latin only, and never fetched.
 
 ### Hierarchy
-- **Display** (800, clamp(2.25rem, 4.6vw, 3.75rem), 0.95): the meeting title and the welcome title; balanced, at most two lines, max 18ch on the welcome.
+- **Display** (800, clamp(2.25rem, 4.6vw, 3.75rem), 0.95): the meeting title, a page's title (Open promises, Settings, a chat's title) and the welcome title; balanced, at most two lines, max 18ch on the welcome.
 - **Wordmark** (800, 30px, 1): the app name at the top of the rail.
 - **Timer** (700, 28px, 32px, tabular): the elapsed time on the red record block.
-- **Caps head** (700, 15px/18px, 0.05em, uppercase): note section heads (rule green), the stamp's first line, the writing and failed row titles.
-- **Caps speaker** (700, 14px, 0.05em, uppercase): speaker names in quotes and at each transcript turn, the "where it came from" column head, day heads in the rail.
-- **Caps label** (700, 13px/16px, 0.05em, uppercase): small rail labels (Microphone, Recording).
+- **Caps head** (700, 15px/18px, 0.05em, uppercase): note section heads (rule green), the stamp's first line, the writing and failed row titles, the Chats list's head.
+- **Caps speaker** (700, 14px, 0.05em, uppercase): speaker names in quotes and at each transcript turn, "From your notes" before the owner's own line, the "where it came from" column head, "Listening…", day heads in the rail and in the Chats list.
+- **Caps label** (700, 13px/16px, 0.05em, uppercase): small rail labels (Microphone, Recording), and in muted ink the groups within the Assistant's list answers (You promised, They promised).
 - **Time tab** (700, 14px/18px, 0.03em, tabular): the clickable times on the note's centre rule.
-- **Body** (400, 15px/23px): note points, quotes, transcript lines, notices; body-strong (600) for tabs, buttons and meeting names.
-- **Meta** (500 or 400, 13px/18px to 20px, tabular): the date line, meeting times and durations, the line count, the stamp's model and count, the Copy button, the transcript times, the keyboard hint.
+- **Body** (400, 15px/23px): note points, quotes, transcript lines, notices, the Assistant's answers; body-strong (600) for tabs, buttons, meeting names, questions and chat titles.
+- **Meta** (500 or 400, 13px/18px to 20px, tabular): the date line, meeting times and durations, the line count, the stamp's model and count, the Copy button, the transcript times, the keyboard hint, the Assistant's count, coverage, stage and label lines.
+- **Code** (400, 13px/20px, the system monospace: ui-monospace, Cascadia Mono, Consolas): code in the Assistant's General answers, inline and in blocks, and nowhere else. It is the one text not set in the two faces; Windows has it, so nothing is bundled or fetched.
 
 ### Named Rules
 **The Two Sizes Rule.** Libre Franklin runs at two sizes only: 15px for anything read and 13px for metadata. Hierarchy comes from the condensed caps and from weight, not from more text sizes.
@@ -263,54 +366,100 @@ A paper-and-board palette: two greens of pad, a tan board, a deep green rule, na
 
 ## Layout
 
-A two-column window: the chipboard rail at a fixed width (264px, 232px below 860px wide) and the pad filling the rest. The rail stacks wordmark and claim, the record block, search, the meetings scrolling by day (fading out over the last 28px), and the microphone at the foot; its contents sit 18px in. On short windows (600px tall or less) the rail tightens: smaller top padding, a 44px record button, and the claim and microphone label become screen-reader only.
+A two-column window: the green rail at a fixed width (264px, 232px below 860px wide) and the pad filling the rest. The rail stacks wordmark and claim, the record block, search, the meetings scrolling by day (fading out over the last 28px), and the microphone at the foot; its contents sit 18px in. On short windows (600px tall or less) the rail tightens: smaller top padding, a 44px record button, and the claim and microphone label become screen-reader only.
 
-The pad has a gutter of 44px (24px below 860px wide) and starts 30px down: title and date line on the left, the stamp at the top right, then the tab bar at a fixed 42px minimum height with 28px between tabs and Copy as Markdown pushed to its end, so the heavy rule never moves between states.
+The pad has a gutter of 44px (24px below 860px wide) and starts 30px down: title and date line on the left, the stamp at the top right, then the tab bar at a fixed 42px minimum height with 28px between tabs and Copy as Markdown pushed to its end, so the heavy rule never moves between states. The head is a size container, so nothing is cut in the smallest windows: on a strip narrower than 35rem the tabs close up to 20px, and below 33rem Copy folds to its icon, its words kept as its name and read out.
 
-The note sheet is a container-queried grid. At 600px of sheet or wider each row is point | rule cell (5.75rem) | quotes (0.9fr), with a column head over the quotes. Narrower, the rule cell (4.75rem) moves to the left and the quotes fold beneath the point. The transcript uses the same 4.75rem rule cell on the left with the time sitting on the rule. Extra space for a speaker turn is padded inside the cells so the rule runs through unbroken.
+The note sheet is a container-queried grid. At 600px of sheet or wider each row is point | rule cell (5.75rem) | quotes (0.9fr), with a column head over the quotes. Narrower, the rule cell (4.75rem) moves to the left and the quotes fold beneath the point. The transcript uses the same 4.75rem rule cell on the left with the time sitting on the rule, then a 4rem speaker column, then the words, so every wrapped line keeps one left edge. Extra space for a speaker turn is padded inside the cells so the rule runs through unbroken.
+
+On a wide window a meeting's content stops at 66rem (the measure) and stays left-aligned on the pad, so a row never stretches too far to read across.
+
+The Assistant page is a size container on the pad: its head, then its thread on the sheet, then its box, within the measure. From 68rem of page (a window about 1,350px wide) its Chats list takes a 15rem column at the right, which still leaves the sheet its three columns with a point cell of about 300px; on a narrower page the list is a panel, so the default window keeps the whole sheet for the thread.
 
 ### Named Rules
 **The One Rule Rule.** The centre rule is drawn by every row's middle cell (a 2px rule-green line), so it is continuous across sections and turns. Square 10px detents mark section heads on the note and speaker changes in the transcript.
 
 ## Elevation & Depth
 
-Flat. There are no drop shadows anywhere. Depth comes from tonal areas: the chipboard rail against the pad, wells cut a step lighter into the rail, band greens over the pad. Lines are drawn, never shadowed into depth. The 2px ink rule under the tabs and the 5px ink bar under the selected tab are painted backgrounds (a gradient sized to the bottom edge), because at 150% display scaling an inset shadow leaves a hairline down a tab's side. The 1px chipboard edge on the rail and above the microphone is an inset box-shadow; those edges sit on whole pixels.
+Flat. There are no drop shadows anywhere. Depth comes from tonal areas: the green rail against the pad, wells cut a step lighter into the rail, band greens over the pad. Lines are drawn, never shadowed into depth. The 2px ink rule under the tabs and the 5px ink bar under the selected tab are painted backgrounds (a gradient sized to the bottom edge), because at 150% display scaling an inset shadow leaves a hairline down a tab's side. The 1px rail edge on the rail, above the microphone and down the left side of the Chats panel is an inset box-shadow; those edges sit on whole pixels.
 
 ### Named Rules
 **The Flat Pad Rule.** Nothing floats. If something needs to stand out, it gets an area of colour or a line, not a shadow.
 
 ## Shapes
 
-Gently rounded, never pill-shaped except for dots and meters. Small marks (time tabs, keyboard hint) take 4px; the stamp 7px; buttons and sheet rows 8px; wells and banners 10px; the record block and rail meeting items 11px. A selected meeting is rounded on its left side only, so it opens into the pad. Recording and live indicators are full circles (8px and 12px). The stamp is the one rotated shape (-1.2deg), laid flat and wrapping when the window is narrow.
+Gently rounded, never pill-shaped except for dots and meters (the level meters and the Assistant's context meter). Small marks (time tabs, Jump to latest, keyboard hint) and inline code take 4px; the stamp 7px; buttons, sheet rows, the Assistant's chats and the sides of its switch 8px; wells (the switch, the field, code blocks) and banners 10px; the record block and rail meeting items 11px. A selected meeting is rounded on its left side only, so it opens into the pad. Recording and live indicators are full circles (8px and 12px). The stamp is the one rotated shape (-1.2deg), laid flat and wrapping when the window is narrow.
 
 ## Components
 
 ### Buttons
 - **Shape:** gently curved (8px); the record button and record block 11px.
-- **Primary:** navy ink fill with pad-coloured text, semibold, 8px 16px (Write note, Retry, banner action); hover lightens the ink to 88%.
+- **Primary:** green-black ink fill with pad-coloured text, semibold, 8px 16px (Write note, Retry, banner action, Ask, Ask again); hover lightens the ink to 88%.
+- **Primary, disabled:** ink at 40% with the same pad-coloured text and no hover (Ask and Ask again while an answer is being written or the meeting is recording).
 - **Record:** full rail width, 48px tall (44px on short windows), ink fill, a 12px red dot then the word. While busy it is disabled and shows the stage; while a note is being written it fills rule green.
 - **Recording block:** the record button becomes a red-filled block (rec-fill) with a "Recording" caps label, the running timer, a warm-white Stop button (36px) and two level meters (you, them).
-- **Copy as Markdown:** band fill, 13px semibold with a 16px icon, 6px 12px; hover fills band-deep; the label changes to Copied or the failure text for 2 seconds.
-- **Icon button:** 32px square, muted icon, fills band on hover (rename).
+- **Copy as Markdown:** band fill, 13px semibold with a 16px icon, 6px 12px; hover fills band-deep; the label changes to Copied or the failure text for 2 seconds, and the icon with it (a check, or an alert circle). Folded on a narrow strip, it is the icon alone, 40 by 32px, as tall as unfolded.
+- **Icon button:** 32px square, muted icon, fills band on hover (rename, closing the Chats panel).
+- **Quiet button:** 13px semibold muted words after an optional 16px icon, 32px tall, 6px each side, 8px radius, no fill; hover fills band with ink words (Copy, Regenerate, Shorter and More detail under a General answer). A row of them starts at its text's edge.
 
 ### Inputs / Fields
-- **Style:** wells in the rail: chipboard-well fill, no border, 10px radius, 40px tall, ink text, chipboard-ink placeholder and icons. Search shows a Ctrl K keyboard hint (1px outline, 4px radius) that hides below 860px.
-- **Title edit:** the title becomes an input in the same display type on a band fill.
-- **Focus:** a 2px rule-green outline offset 2px, everywhere.
+- **Style:** wells in the rail: rail-well fill, no border, 10px radius, 40px tall, ink text, rail-ink placeholder and icons. Search shows a Ctrl K keyboard hint (1px outline, 4px radius) that hides below 860px.
+- **Title edit:** the title becomes an input in the same display type on a band fill. Enter saves and Escape cancels, either putting the focus back on the pencil; a held Enter saves once. An empty title, or one that couldn't be saved, is refused in a 13px muted line under the input, which stays open.
+- **Who it was with:** the date line ends "1:1 with" and the person's name, or "1:1 · Add who it was with", as a link-style button (semibold ink with a rule-green underline, like Check again). It opens an input in the same 13px type on a band fill, suggesting everyone named so far; Enter saves (an empty name says no one), Escape cancels, and either puts the focus back on the button. A refused name shows a 13px muted line under it and the input stays open: "You" is the owner's, and any other refusal, or a save that fails, says the name couldn't be saved. With a name linked, two quiet 13px buttons sit under the open input (muted, underlined in rule green on hover, as Not a promise): "Rename {name} everywhere" and "Remove {name} from all meetings". Rename puts the input in rename mode, starting from the name: Enter renames them in every meeting; a name someone else has, "You" or an empty name is refused in the same muted line, as is a save that fails, and the input stays open; Escape goes back to the "with" input. Remove asks first, in place: a band-deep block (10px radius, 12px 16px) with "Remove {name} from all meetings? They will show as Them again." in body-strong, then Remove (primary) and Keep (pad fill, band on hover), which takes the focus as the safe choice; Keep and Escape put the focus back on the quiet button. Removed, the line reads "1:1 · Add who it was with"; a removal that fails says "Evra couldn't remove them. Try again." under the buttons.
+- **Focus:** a 2px rule-green outline offset 2px, everywhere, drawn at once: every element holds the ring's colour at rest, so no colour transition fades it in.
 
 ### Navigation
-- **Meetings in the rail:** grouped under caps day heads; each item is the title (semibold) over a 13px meta line (time and duration). Hover fills chipboard-well; the selected item takes the pad colour and merges into the pad. A live meeting shows a red pip and "Recording"; a meeting whose note is being written shows a rule-green pip.
-- **Tabs:** Note and Transcript (with a line count) on a 2px ink rule; unselected muted, selected ink with a 5px ink bar.
-- **Settings in the rail:** at the foot, below the microphone, as Windows apps place it: the sliders icon, the word and a Ctrl , hint, in chipboard ink. Hover fills chipboard-well; while Settings is open it keeps that fill with ink text.
+- **Meetings in the rail:** grouped under caps day heads; each item is the title (semibold) over a 13px meta line (time and duration). Hover fills rail-well; the selected item takes the pad colour and merges into the pad. A live meeting shows a red pip and "Recording"; a meeting whose note is being written shows a rule-green pip.
+- **Tabs:** Note, Transcript (with a line count), Ask and My notes on a 2px ink rule; unselected muted (ink on hover), selected ink with a 5px ink bar that draws out from its middle over 220ms. Arrow keys cycle the tabs; only the selected tab is in the Tab order. A meeting being recorded opens on My notes, any other on its Note; when a note starts being written the Note tab comes forward. Copy as Markdown belongs to the Note tab only.
+- **Settings in the rail:** at the foot, below the microphone, as Windows apps place it: the sliders icon, the word and a Ctrl , hint, in rail ink. Hover fills rail-well; while Settings is open it keeps that fill with ink text.
+- **Promises in the rail:** under the record block, above the meetings, drawn as Settings is: the check-list icon, the word and how many are still open (13px, tabular, read out as "3 open"; no number at none). The open page keeps the rail-well fill with ink text.
+- **Assistant in the rail:** right under Promises, drawn the same way: the speech-bubble icon, the word and a Ctrl J hint as Settings shows Ctrl , (hidden below 860px wide and on short windows), with no count. Ctrl+J opens it from anywhere. The open page keeps the rail-well fill with ink text.
 
 ### The Note Sheet (signature)
-Each note point sits on a row with its time tabs on the centre rule and its quotes on the far side, each quote led by a coloured caps speaker name, clamped to four lines. Hovering or focusing a row fills it band green, brings the quotes from muted to ink, and keeps the time tabs on the band. A time tab is a small rule-green outlined tab on the pad; hover and keyboard focus both fill it rule green with pad text (no second ring). Pressing one opens the transcript at that line, filled the same band.
+Each note point sits on a row with its time tabs on the centre rule and its quotes on the far side, each quote led by a coloured caps speaker name, clamped to four lines. A point taken from the owner's notes also quotes the typed line it rests on, after the transcript lines, led by "From your notes" in the owner's deep green caps. Hovering or focusing a row fills it band green, brings the quotes from muted to ink, and keeps the time tabs on the band. A time tab is a small rule-green outlined tab on the pad; hover and keyboard focus both fill it rule green with pad text (no second ring). Pressing one opens the transcript at that line, filled the same band, with the focus on the Transcript tab, as opening a meeting from a promise does.
+
+An action item's point starts with a Done box on its first line, drawn like a time tab: 16px, a 1.5px rule-green line at 60%, 4px radius (full rule green on hover). Ticked, it fills rule green with a pad-coloured tick, and the point is struck through in muted ink. Keyboard focus draws the 2px rule-green ring around the box. Decisions and open questions have no box.
 
 ### Note States
 The writing and failed states are drawn as rows on the sheet. Writing: a band row with a caps title in deep rule green, a sentence, and a short stretch of rule running down a faint one in the rule cell. Failed: a band-deep row with the reason and a Retry button.
 
 ### Transcript
-Lines sit on the same rule with their time on it in 13px meta type; a detent and a coloured caps speaker name mark each change of speaker. A newly arrived line lands at heavier weight (640) and settles to 400 over 900ms; a cited line fills band-deep and settles to band over 1400ms.
+Lines sit on the same rule with their time on it in 13px meta type; the speaker is named once per turn, in coloured caps in its own column, and an 8px detent sits on the rule in the space between turns. Once the owner says who a 1:1 was with, the other side is named instead of "Them" (and so are their quotes on the note); a name too long for the column wraps inside it. Hover fills a line with half a band. While live, a row below the last line says "Listening…" beside a pulsing rule-green dot, where the rule fades out; it shows before the first line too. A newly arrived line lands at heavier weight (640) and settles to 400 over 900ms; a cited line fills band-deep and settles to band over 1400ms.
+
+### Ask
+The meeting's questions as a thread on the note sheet, with a form fixed under it. Each question heads its rows in body-strong (15px, 600) with a square detent on the rule; its answer is note rows (point | time tabs on the rule | quotes), and when only the parts of a long call that match the question were read, a 13px muted line under the points says so. While the answer is being written, a band row shows a caps title in deep rule green over the progress rule; "Not discussed in this meeting." and an answer that couldn't be checked are band rows; a failure is a band-deep row with its reason and, where asking again can help (not for a question too long for the model's settings or a meeting with no transcript), an Ask again primary button. The thread fades out over its last 28px above the form. The form: one-click questions as band-filled buttons (like Copy as Markdown), then the input, a band well (10px radius, 40px tall) with an Ask primary button; Enter asks. Everything that asks is disabled (band at half strength, muted text) while an answer is pending or the meeting is recording, when the empty thread says so instead of its intro; a refusal is a 13px muted line under the input. The newest question scrolls into view when asked and again when its answer lands, stopping clear of the fade, and the input takes focus back. On short windows the form tightens and, once there are questions, the one-click questions step aside.
+
+### My notes
+The owner's notepad, on the note's sheet: one row per typed line. The line is an auto-growing field in the point cell, in body type with no box, so it reads as writing on the pad. The time it was first typed sits on the rule as a time tab once it has one, and pressing it opens the transcript on the line being said then; a line typed before or after the call has no tab. Once the note is written, the quotes cell shows the transcript lines the line was linked to, as on the note sheet. The field being typed in has the 2px rule-green focus ring, as every text field does (4px radius), and the caret is rule green; its row fills band from edge to edge, its quotes come up to ink and its time tab stays on the band. Hover fills nothing, so the pointer resting on a line never reads as the line being typed in. An empty pad is one line, focused, with the placeholder in muted ink; only arrowing along the tabs leaves the focus on the tab strip. Enter starts the next line, Backspace on an empty line goes back to the end of the one before, and Up and Down step between lines from a line's first or last row; a click below the lines carries on from the last one. While recording, the pad fades out over its last 28px above a strip on the same rule: the last two transcript lines on the far side (caps speaker, words in muted ink, two lines each and one on short windows) with their times on the rule in 13px meta type, then "Listening…" beside the pulsing dot where the rule fades out. A save that fails shows a banner above the tabs, so it is seen whichever tab is open; the lines stay on the pad.
+
+### Promises
+Every open promise across the 1:1s, on a page on the pad with its own scroller: the display title "Open promises", then the note's sheet with two sections on the rule, "You promised" and "They promised" (caps heads in rule green, a detent each), newest meeting first. Each row is a note row. The point cell has the Done box and the task, and under it a 13px muted line: the due date, then a quiet "Not a promise" (muted, underlined on hover). On the rule is the time tab of the line it came from; it opens that meeting's transcript at the line, filled band and in view, with the Transcript tab focused. On the far side, "{name or Them} · {meeting} · {day}" is a 13px link, muted with a faint rule-green underline and ink while the row is hovered or focused; it opens the meeting on its note. Ticked, the box fills rule green, the task is struck through in muted ink, and the line reads "Done" in deep rule green with an Undo link for 5 seconds; then the row leaves. "Not a promise" sets the promise aside the same way: the task goes muted but is not struck through (it wasn't done), and the line reads "Set aside" (semibold) with Undo, which takes the focus; the Done box still works. Until a row leaves, a refreshed list keeps it in its place, and Undo brings it back there, open again (a promise set aside shows on its meeting's note again too). A row that leaves with the keyboard focus in it hands the focus to the Done box now in its place, else the one before it, else the page's title. Under the lists, the **Set aside** section holds what was set aside, the most recently set aside first: its caps head in rule green with a detent, and beside it a 13px muted "Show {n}" (underlined on hover), "Hide" once open; it is folded each time the page opens, and left out with nothing set aside. Each row is a note row with a box-wide gap where the Done box would be: the task in muted ink, not struck through, and under it a 13px muted line, its due date, then "You promised" or "They promised" and Put back, drawn as Undo is; its time tab is on the rule and its meeting on the far side, as on the lists. Put back returns the promise to its place in its list (and its note), and hands the focus to the next row's Put back, else the one before, else Show/Hide, else the title; a double-click or a held Enter puts back that one row only. A row set aside from a list joins the section once its 5 seconds are over. The Assistant's list answers show the same rows, through the same sections (not Set aside), so a tick, its Undo and the rail count behave the same on both. With nothing open, one muted sentence says where promises come from. Every page that shows promises (this one, and the Assistant for its list answers) reads them again as it opens; when they couldn't be read and nothing is shown yet, one muted sentence says so and to open the page again.
+
+### Assistant
+Asking about the meetings, or anything, in chats that are kept, on a page on the pad that comes in as a meeting does: the head, then the thread on the note sheet, then the box fixed at its foot, all within the measure, with the Chats list beside them or over them. The page is a size container: from 68rem of page (a window about 1,350px wide) the list is a column at its right; narrower, it is a panel (see Layout).
+
+**The head.** The chat's title in the display type, two lines at most, renamed in place as a meeting's title is: the pencil opens an input in the display type on the band; Enter saves and Escape cancels, either putting the focus back on the pencil; an empty title asks for one, and a save that fails says so in a 13px muted line with the input kept open. A chat with no question yet is titled "New chat", with no pencil and no line under it. Under the title, in 13px muted tabular type: when the chat was last used ("Today 16:40", "Yesterday 10:05", "Wed 25 Nov 12:15"), "Not saved" for a chat kept in memory only, then a quiet "Delete chat" (underlined in rule green on hover, as Not a promise). Delete holds the chat five seconds, as a tick does: the line reads "Deleted" (semibold) and Undo (link-style), the title goes muted and the box steps aside; then the page opens a new chat. When the chat's summary nears its room, a line under the head carries the meter: a 64 by 4px bar (full radius, band-deep, filled rule green to the summary's share, level with the sentence's first line), then "This chat is long, so Evra keeps a summary of its start." in 13px muted and "Start a new chat with a summary" as a link-style button in the same sentence, which opens the continued chat. While the list is a panel, New chat and Chats sit at the head's top right as band-filled buttons drawn as Copy as Markdown is (13px semibold, a 16px plus or speech-bubble icon, band-deep on hover, and on Chats while its panel is open); on a head narrower than 36rem they fold to their icons, 40 by 32px, their words kept as their names.
+
+**The thread.** On the note sheet, scrolling between the head and the box, it fades in over its first 12px and out over its last 28px; exchanges sit 18px apart.
+- **A question** is a band row across the whole sheet (8px radius): the question in body-strong, wrapping anywhere, 11px above and below it, with a square detent on the rule beside its first line.
+- **While its answer is prepared**, the question's band reaches down to hold it, as one block (square corners where they join): a 13px muted stage line ("Planning", "Reading 3 notes", "Reading notes" for a catch-up, "Checking 4 points", "Folding earlier turns"; "Loading the model…" while the model loads, a line that passes and is never kept as a step) beside the progress rule in the rule cell, as the note's writing row draws it. A General answer streams inside the same block: its label line, then the text as it arrives, the progress rule beside it. Stop (or Esc) shows the answer as stopped at once, with whatever it had written.
+- **An answer with rows, points or text** settles onto the pad (the band leaves it with the row's 140ms fill change) and only its question keeps the band. It is led, 12px under the question, by a 13px muted line: a list's count line ("4 open promises from 3 meetings, 16–22 Nov", "No open promises, 16–22 Nov"), a topic, detail or catch-up's coverage line ("Searched 9 meetings · 1–30 Nov · read 3 notes", "all dates" when it has none), or "General · not from your meetings or the web". After it, 12px on (or at the start of the next line when it wraps), a quiet "Steps" toggle with a 12px chevron (13px muted, underlined in rule green on hover), folded each time the chat opens; open, the record shows on a 13px muted line under it, "Planning · Reading 3 notes · Checking 4 points". It shows when the record holds a step other than Writing; loading never enters it.
+- **List answers** are the rows themselves. Promises are the Promises page's rows, from the window's one list and through its sections, the groups named in small muted caps ("You promised", "They promised", no detent): the Done box, the task and its due line with Not a promise; the time tab of its line on the rule; who, which meeting and when as the far side's 13px link. A tick, Not a promise and their Undo behave as on the Promises page, and a row that leaves leaves the answer too; with fewer rows shown than counted, a 13px muted line under them says "{n} done or set aside since". Decisions and open questions are note rows: the point; on the rule, the time tab of the line it came from, which opens that meeting's transcript at the line; on the far side, the meeting as the same 13px link (with no name for a meeting that has none). Meetings are rows that are each one button: the title (body-strong), and on the far side its date line in 13px muted; it opens the meeting on its note. An answer of several lists (/week) gives each its own count line.
+- **Grounded answers**: a topic or catch-up point is a note row with its meetings on the far side as stacked 13px links (title and day, 4px apart), each opening the meeting on its note; a detail point is a note row as on the note sheet, its time tabs on the rule and its quoted lines on the far side. When the check removed points, a 13px muted line under them says "{n} points removed: not in the notes".
+- **General answers**: after the label line, the text in the point cell, rendered by Evra's own Markdown subset in the page's type: paragraphs 8px apart; # to ### as body-strong lines; bold at 600; italic slanted (no italic face is bundled); lists with muted markers and tabular numbers, one level deep, 22px in; quotes indented in muted ink; tables in their own sideways scroller, with caps 13px muted heads and rows parted by 1px band-deep lines; a rule as a 1px band-deep line; code inline on the band (4px radius, 1px 4px) and in blocks as code wells (band, 10px radius, 10px 12px, scrolling sideways) with a quiet Copy at their top right, both in the code face; a link as its words with the address after them in muted ink, never live; an image as its alt text. The far side stays empty, because nothing in a General answer comes from the meetings. Under the text sit quiet buttons, 4px down: Copy (Copied, with a check, for two seconds) and, on the chat's last General answer, Regenerate (a circular arrow), Shorter and More detail, which are disabled while an answer is written in the chat. A General answer that sounds like the meetings has "Ask My meetings instead" as a band button between its text and them.
+- **Asking back**: the question in 15px body type on the pad ("Who do you mean?", "Which dates?", "Which meeting?"), with its choices 8px under it as band buttons (people by name, at most six; This week, Last week, This month), or the five newest meetings in scope as meeting rows. A choice runs at once. With nothing to choose, a 13px muted line under the question says "Type the answer in the box below."
+- **Chips** follow an answer 12px under it, as band buttons 8px apart: "Only overdue", "Theirs only", "Mine only", "Catch me up on {name}". The thread's band buttons (starters, chips, choices, Ask My meetings instead) are drawn as the Ask tab's one-click questions: band, 13px semibold, 6px 12px, 8px radius, band-deep on hover.
+- **An answer that ended without one** stays in its question's band, joined under it as one block: the sentence in 15px body type, any steps under it, and its one action, Ask in General, as a small primary button (ink, 4px 12px) on the far side, folded under the sentence on a narrow sheet. The sentences: "Searched 8 meetings, 1–30 Nov: nothing on this." and "This isn't in your meetings." (both with Ask in General), a decline ("Evra doesn't guess how people felt. Ask what was said, and you'll get their words.", "Evra doesn't build a case about a person from meetings."), an answer none of whose points held ("4 points removed: not in the notes"), "Stopped" or "Stopped: a recording started." before any text, and "An answer that used a deleted meeting was removed" under its kept question. A General answer stopped part-way keeps its text on the pad, with its Stopped line as a band row of its own 8px under it.
+- **A failed answer** joins the block in band-deep, with its own 11px above: the caps title "Not answered" in deep rule green, then the reason in the note's words (for Ollama and the model, what to do: "Ollama isn't running. Start it from the system tray (or install it from ollama.com)."; "The note model isn't installed in Ollama. Choose another in Settings, or install it with ollama pull."), Steps in ink at 80% (muted is too faint on band-deep), and Ask again (primary) on the far side, which asks the same question in its mode, wherever asking again can help (not for a question too long for the model's settings).
+- **Following**: the thread follows the bottom while it is within 40px of it, and scrolling up stops that; an answer taller than the view lands with its question at the top of the view. Whenever the view is off the bottom, "Jump to latest" sits on the rule at the thread's foot, drawn as a time tab: pad fill, a 1px rule-green line at 60%, 4px radius, 13px semibold rule-green words after a 12px down arrow; hover and focus fill it rule green with pad words. On a narrow sheet it folds to its arrow, its words kept as its name. Opening another chat or page while an answer is written never stops it.
+
+**The box.** Fixed under the thread as the Ask tab's form (12px above, 24px under; 8px and 12px on short windows): the switch, the field and Send in one row, 8px apart, and on a box narrower than 34rem the switch on its own row above. The switch, "My meetings" and "General", is a radio group in a band well (10px radius, 40px tall, 4px inside, 2px between its sides): each side 13px semibold with 10px each side and 8px radius; the chosen side fills band-deep with ink words after a check, the other is muted (ink on hover); the arrow keys move between them. It belongs to the chat (My meetings for a new one): the next question carries it, and Ask in General moves it. The field is a band well (10px radius, at least 40px tall, 8.5px 12px) that grows with its text to eight lines, then scrolls, with "Ask about your meetings, or anything…" in muted ink; Enter sends the trimmed text, Shift+Enter makes a new line and Esc stops the answer being written; a question holds up to 2,000 characters. Send is a primary button 40px tall; while the open chat's answer is written it becomes Stop, in the same place and look, Enter waits, and everything else that asks in the chat (starters, chips, choices, offers, Regenerate, Shorter and More detail) is disabled (band at half strength, muted words). Under the box, 8px down and 4px apart, come 13px muted lines: "Don't save this chat" on an empty chat, its checkbox drawn as the Done box (ticked, it fills rule green); a refusal, read out as it changes ("You can ask once the recording ends.", "You can ask once the note is written.", "Wait for the answer in "{title}", or stop it.", and with no chat to name "Wait for the answer on the meeting's Ask tab, then ask again."; "Type a question of up to 2,000 characters.", "That chat is gone."); and, only while the open chat's answer is written, "The model is partly on the CPU, so answers will be slow." Typing / at the start of the field opens the commands in place, directly above it, the thread giving up the room: a row each (8px radius, 6px 12px), the command in body-strong and its line in 13px muted 12px after it: /promises "Your open promises, both ways", /week "This week's decisions, promises and open questions", /catchup "Catch me up on someone" and /general "Ask once in General"; the active row fills band; the arrow keys move, Enter picks and Escape closes.
+
+**The empty thread.** Starters sit at its foot, 16px above the box, with no fade: band buttons, each shown only when Evra has what it needs to answer it: "What did I promise this week?", "What's overdue?", "What did we decide last week?", "Catch me up on {name}" and "What's still open from my last 1:1 with {name}?", where {name} is who the newest 1:1 with a note was with. With the switch on General, two plain starters show instead: "Draft a short agenda for a 1:1" and "Explain something in plain words". Without the data, nothing shows but the box.
+
+**The Chats list.** Its head is the caps "Chats" (15px, rule green) with New chat (a band button with a plus icon). Then come the chats by the day they were last used, newest first, under caps day heads (14px, muted), as the rail lists meetings. Each chat is one button (7px 12px, 8px radius): its title (body-strong, one line, cut with an ellipsis) over a 13px muted tabular line with the time, then "General" for a General chat and "Not saved" for one kept in memory only; a chat whose answer is being written leads that line with an 8px rule-green pip (read out as "Writing…"). Hover fills band; the open chat fills band-deep. A chat being deleted reads "Deleted" and Undo for its five seconds, its title muted. With no chats yet, one muted line says "No chats yet." The list scrolls and fades out over its last 28px. As a column it is 15rem wide, one gutter from the thread, its rows' fills reaching 12px past its words toward the thread; it starts level with the title and lies on the pad with no fill and no line. As a panel, Chats in the head lays it over the page's right side from top to bottom, as wide as the rail (264px, 232px below 860px), on the pad's own ground with a 1px rail-edge line down its left and no shadow, 30px 18px in; its head adds a close icon button after New chat. Opening it moves the focus to the open chat's row; Escape, the close button or a chosen chat closes it, and the focus returns to Chats.
+
+**Read out.** A screen reader hears "Writing…" when an answer starts and "Answer ready" when it lands, never its words as they arrive.
 
 ### Stamp (signature)
 Provenance as one mark: a 2px rule-green bordered box, 7px radius, rotated -1.2deg, in rule green, with a caps first line ("written on this PC"), the model, and the number of points checked against the transcript. Shown only once a note is settled.
@@ -319,24 +468,24 @@ Provenance as one mark: a 2px rule-green bordered box, 7px radius, rotated -1.2d
 A notice that fills its row in band-deep, 10px radius, 12px 16px: a semibold message, an optional hint in ink at 80%, at most one primary action and an optional close.
 
 ### Settings
-A page on the pad, never a dialog: the display title with a close icon button at the top right, then one row per setting on the timed rule. Each row has a detent, a caps head in rule green, an optional 13px muted line and its control. Theme shows the window in miniature, drawn in each theme's own tokens (the `.light` and `.dark` scopes); Match Windows shows both, split on a diagonal. The chosen option fills band-deep with a check, hover fills band. The note model is a band-filled select; when Ollama can't be asked it is disabled, with the reason and a Check again link. Changes apply at once; one that could not be saved shows a banner. A setting appears only when its feature exists.
+A page on the pad, never a dialog: the display title with a close icon button at the top right, then one row per setting on the timed rule. Closing it (or Esc) goes back to the page it was opened from, the Assistant's open chat too. Each row has a detent, a caps head in rule green, an optional 13px muted line and its control. Theme shows the window in miniature, drawn in each theme's own tokens (the `.light` and `.dark` scopes); Match Windows shows both, split on a diagonal. The chosen option fills band-deep with a check, hover fills band. The note model is a band-filled select; when Ollama can't be asked it is disabled, with the reason and a Check again link. Changes apply at once; one that could not be saved shows a banner. A setting appears only when its feature exists.
 
 ### Icons
-Authored inline SVG at 16px with a single 1.5px round-capped stroke in the text colour.
+Authored inline SVG at 16px with a single 1.5px round-capped stroke in the text colour. The Assistant adds four in the same hand: a speech bubble with two lines inside (the rail item and Chats), a plus (New chat), a circular arrow (Regenerate) and a down arrow (Jump to latest, drawn at 12px, as the Steps chevron is).
 
 ## Do's and Don'ts
 
 ### Do:
 - **Do** put every note point on the same row as the words it came from, across the 2px rule-green centre rule.
 - **Do** show hover, focus, progress, failure and selection by filling the whole row or block (band, band-deep, pad).
-- **Do** keep Libre Franklin at 15px/23px for reading and 13px for metadata, and use the condensed bold uppercase face (0.05em) for titles, heads, speakers and labels.
+- **Do** keep Libre Franklin at 15px/23px for reading and 13px for metadata, and use the condensed bold uppercase face (0.05em) for titles, heads, speakers and labels. Code in a General answer is the one exception: the system monospace at 13px.
 - **Do** use tabular figures for every time, duration and count.
-- **Do** keep motion on cubic-bezier(0.16, 1, 0.3, 1) at 140ms for state changes, and wrap anything longer in a reduced-motion check.
+- **Do** keep motion on cubic-bezier(0.16, 1, 0.3, 1) at 140ms for state changes, and wrap anything longer in a reduced-motion check. The set: buttons move 1px down while pressed; a meeting, Settings, the Assistant and the welcome fade up 6px over 260ms when they open; the welcome steps follow 90ms apart; the recording pip and the listening dot pulse every 1.6s. Nothing moves because the pad scrolled.
 - **Do** give every token its dark value under the same name, and check both modes.
 
 ### Don't:
 - **Don't** use red for anything but recording; errors and failures fill band-deep.
-- **Don't** mark state with a thin outline; the only outlines are the focus ring and the rule-green marks drawn in the rule's own line (time tabs, stamp, keyboard hint).
+- **Don't** mark state with a thin outline; the only outlines are the focus ring and the rule-green marks drawn in the rule's own line (time tabs, Jump to latest, stamp, keyboard hint).
 - **Don't** add drop shadows or floating cards.
 - **Don't** put a small label above a heading.
 - **Don't** add text sizes between 13px and 15px or above 15px for reading text.
