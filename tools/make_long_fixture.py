@@ -298,12 +298,23 @@ def split_long(lines: Sequence[Line], *, max_words: int = 12) -> list[Line]:
     return out
 
 
-def part_prompt(parts: Sequence[Part], index: int, *, words: int) -> str:
+def part_prompt(
+    parts: Sequence[Part],
+    index: int,
+    *,
+    words: int,
+    call: str = "one-hour weekly 1:1 video call",
+    them: str = "their manager",
+    minutes: float = 60,
+    rules: Sequence[str] = (),
+) -> str:
+    """One part's prompt. `call`, `them` and `minutes` describe the whole call, and `rules` are
+    extra lines of instruction; the defaults are the 60-minute fixture's."""
     part = parts[index]
     lines = [
-        f"This is part {index + 1} of {len(parts)} of a one-hour weekly 1:1 video call between"
-        " You (a software team lead) and Them (their manager). Write the next"
-        f" {60 / len(parts):g} minutes of the call: about {words} spoken words.",
+        f"This is part {index + 1} of {len(parts)} of a {call} between"
+        f" You (a software team lead) and Them ({them}). Write the next"
+        f" {minutes / len(parts):g} minutes of the call: about {words} spoken words.",
         "",
         f"Topic of this part: {part.topic}",
     ]
@@ -322,17 +333,27 @@ def part_prompt(parts: Sequence[Part], index: int, *, words: int) -> str:
         lines.append("The call ends here: finish with goodbyes.")
     else:
         lines.append("The call is already under way: no greetings, no goodbyes.")
+    lines += rules
     lines.append('Return JSON: {"lines": [{"speaker": "You" or "Them", "text": "..."}]}')
     return "\n".join(lines)
 
 
 def generate_part(
-    provider: LlmProvider, model: str, parts: Sequence[Part], index: int, *, words: int
+    provider: LlmProvider,
+    model: str,
+    parts: Sequence[Part],
+    index: int,
+    *,
+    words: int,
+    call: str = "one-hour weekly 1:1 video call",
+    them: str = "their manager",
+    minutes: float = 60,
+    rules: Sequence[str] = (),
 ) -> tuple[list[Line], int]:
-    messages = [
-        ChatMessage("system", SYSTEM),
-        ChatMessage("user", part_prompt(parts, index, words=words)),
-    ]
+    prompt = part_prompt(
+        parts, index, words=words, call=call, them=them, minutes=minutes, rules=rules
+    )
+    messages = [ChatMessage("system", SYSTEM), ChatMessage("user", prompt)]
     result = provider.chat_json(model, messages, SCHEMA)
     if result.truncated:
         raise ValueError("the reply was cut off at the output-token limit")

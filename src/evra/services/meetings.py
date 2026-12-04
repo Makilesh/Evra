@@ -92,7 +92,7 @@ class MeetingService:
         self._emit = emit
         self._kit = kit
         self._provider_factory = provider_factory
-        self._slot = slot  # asking's and the brief's: a note job waits for it to be free
+        self._slot = slot  # asking's and the Assistant's: a note job waits for it to be free
         self._level_interval = level_interval_s
         self._list_mics = mic_lister
         self._refresh_devices = device_refresher
@@ -293,7 +293,7 @@ class MeetingService:
 
     def _note_job(self, meeting_id: str, first: str) -> None:
         llm = self._settings.llm  # the note and its title use the same model
-        # A question or a brief started before this job ends first, for at most asking's longest
+        # A question or a reply started before this job ends first, for at most asking's longest
         # wait (BUILD.md §8.3); none starts meanwhile, as both refuse while a note is written.
         if self._slot is not None and self._slot.wait_free(llm.ask_timeout_s) == "closing":
             log.info("note_not_written", reason="closing")  # as at Stop while the app closes

@@ -12,6 +12,7 @@ from tools.make_long_fixture import (
     assign_times,
     expected_facts,
     generate_part,
+    part_prompt,
     plant,
     split_long,
     to_json,
@@ -63,6 +64,38 @@ def test_a_generated_part_maps_speakers_to_channels_and_plants_missing_facts() -
     prompt = provider.calls[0][-1].content
     assert "hiring" in prompt
     assert "Dana starts on the 14th." in prompt
+
+
+def test_a_part_can_belong_to_a_shorter_call_with_someone_else() -> None:
+    parts = [Part("small talk"), Part("hiring"), Part("budget"), Part("wrap-up")]
+    hour = part_prompt(parts, 1, words=500)
+    assert "a one-hour weekly 1:1 video call" in hour
+    assert "Them (their manager)" in hour
+    assert "the next 15 minutes" in hour
+    short = part_prompt(
+        parts, 1, words=500, call="10-minute 1:1 call", them="a fellow team lead", minutes=10
+    )
+    assert (
+        "a 10-minute 1:1 call between You (a software team lead) and Them (a fellow team lead)"
+        in short
+    )
+    assert "the next 2.5 minutes" in short
+    assert "Nobody takes on" not in short
+    provider = FakeProvider(['{"lines": [{"speaker": "You", "text": "Sure."}]}'])
+    rule = "Nobody takes on a task except in the sentences given."
+    generate_part(
+        provider,
+        "fake:1b",
+        parts,
+        1,
+        words=500,
+        call="10-minute 1:1 call",
+        minutes=10,
+        rules=[rule],
+    )
+    prompt = provider.calls[0][-1].content
+    assert "a 10-minute 1:1 call" in prompt
+    assert prompt.index(rule) < prompt.index("Return JSON")
 
 
 def test_a_cut_off_reply_is_an_error_not_a_short_part() -> None:

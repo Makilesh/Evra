@@ -10,7 +10,7 @@ import {
   type NoteLine,
   type Question,
 } from "@/bridge";
-import { DETAIL, MEETING, makeFakeApi } from "@/test/fakeApi";
+import { CHAT, DETAIL, MEETING, STARTERS, makeFakeApi } from "@/test/fakeApi";
 import { useEvra } from "@/useEvra";
 
 afterEach(() => {
@@ -35,6 +35,13 @@ it("loads the meetings and opens the newest one", async () => {
   expect(result.current.state.appName).toBe("Evra");
   expect(result.current.state.meetings).toEqual([MEETING]);
   expect(result.current.state.selectedId).toBe("m1");
+});
+
+it("reaches the Assistant's chats and starters", async () => {
+  setApiForTests(makeFakeApi({ list_chats: vi.fn(async () => [CHAT]) }));
+  const { result } = renderHook(() => useEvra());
+  await waitFor(() => expect(result.current.assistant.chats).toEqual([CHAT]));
+  await waitFor(() => expect(result.current.assistant.starters).toEqual(STARTERS));
 });
 
 it("appends live lines only for the open meeting, once each", async () => {

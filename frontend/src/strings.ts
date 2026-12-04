@@ -1,6 +1,14 @@
 // Every user-facing string in one place (BUILD.md §8.4: one i18n layer later).
 // The product's name is read at build from src/evra/constants.py (vite.config.ts).
-import type { AskFailureReason, AskRefusal, BriefFailureReason, NoteFailureReason, Theme } from "@/bridge";
+import type {
+  AnswerList,
+  AskFailureReason,
+  AskRefusal,
+  AssistantRefusal,
+  NoteFailureReason,
+  Stage,
+  Theme,
+} from "@/bridge";
 
 const APP = __APP_NAME__;
 
@@ -10,6 +18,40 @@ const STAGES: Record<string, string> = {
   items: "Listing action items…",
   combining: "Putting the note together…",
 };
+
+/** A count and its noun, which agrees with it: "1 note", "3 notes". */
+const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** What an Assistant answer read: meetings' notes, or their lines (a detail). */
+type Source = "notes" | "lines";
+
+/** What a list answer counts, one and many. */
+const LISTED: Record<AnswerList["what"], [string, string]> = {
+  promises: ["open promise", "open promises"],
+  decisions: ["decision", "decisions"],
+  open_questions: ["open question", "open questions"],
+  meetings: ["meeting", "meetings"],
+};
+
+/** A step of an Assistant answer, with its count when it has one (DESIGN.md, Assistant). Loading
+ *  is a passing line, never kept as a step. */
+function assistantStage(stage: Stage, count: number | null, source: Source): string {
+  switch (stage) {
+    case "loading":
+      return strings.loadingModel;
+    case "folding":
+      return "Folding earlier turns";
+    case "planning":
+      return "Planning";
+    case "reading":
+      if (count === null) return "Reading notes";
+      return source === "lines" ? `Reading lines from ${counted(count, "meeting")}` : `Reading ${counted(count, "note")}`;
+    case "checking":
+      return count === null ? "Checking points" : `Checking ${counted(count, "point")}`;
+    case "writing":
+      return "Writing";
+  }
+}
 
 export const strings = {
   claim: "Everything stays on this PC",
@@ -61,6 +103,8 @@ export const strings = {
   writtenHere: "Written on this PC",
   pointsChecked: (n: number) => `${n} ${n === 1 ? "point" : "points"} checked against the transcript`,
   copyMarkdown: "Copy as Markdown",
+  /** A code block's own Copy, in an Assistant answer. */
+  copy: "Copy",
   copied: "Copied",
   copyFailed: "Couldn't copy",
   noTranscript: "Nothing has been transcribed yet.",
@@ -92,35 +136,12 @@ export const strings = {
   putBackLabel: (text: string) => `Put back: ${text}`,
   noPromises: "No open promises. Action items from your 1:1s show up here until you tick them done.",
   promisesUnread: `${APP} couldn't read your promises. Open the page again to try once more.`,
-  personPageUnread: `${APP} couldn't read this page. Open it again to try once more.`,
-  people: "People",
-  noPeople: "No people yet. Say who a 1:1 was with from its page.",
-  lastMet: (day: string) => `Last 1:1 ${day}`,
-  /** A person's open promises both ways; a side with none is left out. */
-  promisedCounts: (you: number, them: number) =>
-    [you ? `You promised ${you}` : "", them ? `They promised ${them}` : ""].filter(Boolean).join(" · "),
-  renamePerson: "Rename person",
-  personName: "Name",
-  fromLastTime: "From your last 1:1",
-  forNextTime: "For next time",
-  openQuestions: "Open questions",
-  catchMeUp: "Catch me up",
-  writeBrief: "Write a brief",
-  writeAgain: "Write again",
-  writingBrief: "Writing the brief…",
-  briefNeedsNotes: "There's no note from a 1:1 with them yet.",
-  briefUnchecked: `${APP} couldn't check a brief against your notes, so none is shown.`,
-  /** The new brief failed the check while an earlier one is on the page (RC10). */
-  briefUncheckedKept: `${APP} couldn't check the new brief against your notes, so the earlier one is still shown.`,
-  briefWritten: (day: string) => `Written ${day}`,
-  briefAfterRecording: "You can write a brief once the recording ends.",
-  briefAfterNote: "You can write a brief once the note is written.",
-  briefBusy: `${APP} is busy answering a question or writing a brief. Try again when it's done.`,
-  forgetPerson: "Forget this person",
-  forgetConfirm: (name: string) => `Forget ${name}? Their brief is deleted and their meetings say “Them” again. Notes that already use the name keep it.`,
-  forgetYes: "Forget",
-  forgetNo: "Keep",
-  forgetFailed: `${APP} couldn't forget them. Try again.`,
+  renameEverywhere: (name: string) => `Rename ${name} everywhere`,
+  removeFromAll: (name: string) => `Remove ${name} from all meetings`,
+  removeConfirm: (name: string) => `Remove ${name} from all meetings? They will show as Them again.`,
+  removeYes: "Remove",
+  removeNo: "Keep",
+  removeFailed: `${APP} couldn't remove them. Try again.`,
   fromYourNotes: "From your notes",
   notesTab: "My notes",
   notesPlaceholder: "Type a note. Each line is stamped with the time you wrote it.",
@@ -170,6 +191,113 @@ export const strings = {
   aboutHelp: "No accounts and no analytics: your meetings never leave this PC.",
   appVersion: (name: string, version: string) => `${name} ${version}`,
   settingNotSaved: `Couldn't save that change. It applies until ${APP} closes.`,
+  // --- The Assistant page (DESIGN.md, Assistant) ---
+  assistant: "Assistant",
+  assistantShortcut: "Ctrl J",
+  chats: "Chats",
+  newChat: "New chat",
+  closeChats: "Close chats",
+  noChats: "No chats yet.",
+  renameChat: "Rename chat",
+  chatTitle: "Chat title",
+  deleteChat: "Delete chat",
+  deleted: "Deleted",
+  myMeetings: "My meetings",
+  general: "General",
+  /** The switch between My meetings and General, for screen readers. */
+  askIn: "Ask in",
+  generalLabel: "General · not from your meetings or the web",
+  assistantLabel: "Ask about your meetings, or anything",
+  assistantPlaceholder: "Ask about your meetings, or anything…",
+  send: "Send",
+  regenerate: "Regenerate",
+  shorter: "Shorter",
+  longer: "More detail",
+  dontSave: "Don't save this chat",
+  notSaved: "Not saved",
+  jumpToLatest: "Jump to latest",
+  assistantBusy: (title: string) => `Wait for the answer in "${title}", or stop it.`,
+  /** Busy with no chat to name: a question on a meeting's Ask tab holds the slot. */
+  assistantBusyAsk: "Wait for the answer on the meeting's Ask tab, then ask again.",
+  assistantRecording: "You can ask once the recording ends.",
+  assistantNote: "You can ask once the note is written.",
+  assistantInvalid: "Type a question of up to 2,000 characters.",
+  assistantUnknown: "That chat is gone.",
+  loadingModel: "Loading the model…",
+  writing: "Writing…",
+  answerReady: "Answer ready",
+  assistantStage,
+  steps: "Steps",
+  coverage: (searched: number, range: string, read: number, source: Source) =>
+    source === "lines"
+      ? `Searched ${counted(searched, "meeting")} · ${range} · read lines from ${counted(read, "meeting")}`
+      : `Searched ${counted(searched, "meeting")} · ${range} · read ${counted(read, "note")}`,
+  allDates: "all dates",
+  notFound: (searched: number, range: string) => `Searched ${counted(searched, "meeting")}, ${range}: nothing on this.`,
+  askInGeneral: "Ask in General",
+  askMyMeetings: "Ask My meetings instead",
+  notInMeetings: "This isn't in your meetings.",
+  /** A list's count line: "4 open promises from 3 meetings, 16–22 Nov", "No open promises, 16–22 Nov".
+   *  A promise list of one side or overdue only says so: "13 overdue promises", "4 open promises of
+   *  yours", "2 overdue promises to you". */
+  countLine: (
+    what: AnswerList["what"],
+    n: number,
+    meetings: number,
+    range: string,
+    only?: Pick<AnswerList, "side" | "overdue">,
+  ) => {
+    let [one, many] = LISTED[what];
+    if (what === "promises" && only) {
+      const whose = only.side === "you" ? " of yours" : only.side === "them" ? " to you" : "";
+      const state = only.overdue ? "overdue" : "open";
+      [one, many] = [`${state} promise${whose}`, `${state} promises${whose}`];
+    }
+    if (n === 0) return `No ${many}, ${range}`;
+    const from = what === "meetings" ? "" : ` from ${counted(meetings, "meeting")}`;
+    return `${counted(n, one, many)}${from}, ${range}`;
+  },
+  doneSince: (n: number) => `${n} done or set aside since`,
+  /** Under a General answer stored as `answered` with the reason `cut_off`. */
+  cutOff: "Cut off at the answer's length limit.",
+  chipOnlyOverdue: "Only overdue",
+  chipTheirsOnly: "Theirs only",
+  chipMineOnly: "Mine only",
+  catchUpOn: (name: string) => `Catch me up on ${name}`,
+  askWho: "Who do you mean?",
+  askWhen: "Which dates?",
+  askWhich: "Which meeting?",
+  /** Under an ask-back with nothing to choose. */
+  typeTheAnswer: "Type the answer in the box below.",
+  thisWeek: "This week",
+  lastWeek: "Last week",
+  thisMonth: "This month",
+  declineMood: `${APP} doesn't guess how people felt. Ask what was said, and you'll get their words.`,
+  declinePerformance: `${APP} doesn't build a case about a person from meetings.`,
+  pointsRemoved: (n: number, source: Source) =>
+    `${counted(n, "point")} removed: ${source === "lines" ? "not in what was said" : "not in the notes"}`,
+  answerRemoved: "An answer that used a deleted meeting was removed",
+  cpuSlow: "The model is partly on the CPU, so answers will be slow.",
+  stopped: "Stopped",
+  stoppedRecording: "Stopped: a recording started.",
+  /** A failed answer's caps title. */
+  notAnswered: "Not answered",
+  meterText: `This chat is long, so ${APP} keeps a summary of its start.`,
+  continueChat: "Start a new chat with a summary",
+  starterPromised: "What did I promise this week?",
+  starterOverdue: "What's overdue?",
+  starterDecided: "What did we decide last week?",
+  starterCatchUp: (name: string) => `Catch me up on ${name}`,
+  starterOpenFromLast: (name: string) => `What's still open from my last 1:1 with ${name}?`,
+  generalStarters: ["Draft a short agenda for a 1:1", "Explain something in plain words"],
+  /** The / picker: step one's commands, each with its line. */
+  commands: "Commands",
+  commandLines: [
+    ["/promises", "Your open promises, both ways"],
+    ["/week", "This week's decisions, promises and open questions"],
+    ["/catchup", "Catch me up on someone"],
+    ["/general", "Ask once in General"],
+  ] as const,
 };
 
 export function noteFailureText(reason: NoteFailureReason, model?: string): string {
@@ -234,30 +362,9 @@ export function askFailureText(reason: AskFailureReason | undefined): string {
   }
 }
 
-/** Why a brief wasn't written, in brief words; Ollama's own problems read as they do for a note. */
-export function briefFailureText(reason: BriefFailureReason | undefined): string {
-  switch (reason) {
-    case "too_long":
-      return "The notes of your 1:1s with them are too long for a brief with the model's settings.";
-    case "cut_off":
-      return "The model ran out of room while writing the brief.";
-    case "invalid":
-      return "The model didn't return a valid brief.";
-    case "timeout":
-      return "The model took too long to write the brief.";
-    case "model_missing":
-      return askFailureText(reason);
-    case "ollama_down":
-    case "cloud_model":
-      return noteFailureText(reason);
-    default:
-      return "The brief couldn't be written.";
-  }
-}
-
 const ASK_REFUSALS: Record<AskRefusal, string> = {
   invalid: "Type a question of up to 500 characters.",
-  busy: `${APP} is busy answering a question or writing a brief. Ask again when it's done.`,
+  busy: `${APP} is still answering another question.`,
   recording: strings.askAfterRecording,
   note: strings.askAfterNote,
   no_transcript: "There's no transcript to ask about yet.",
@@ -265,4 +372,21 @@ const ASK_REFUSALS: Record<AskRefusal, string> = {
 
 export function askRefusalText(reason: AskRefusal): string {
   return ASK_REFUSALS[reason];
+}
+
+/** Why the Assistant didn't take a question. Busy names the chat whose answer holds the slot;
+ *  with none named, a question on a meeting's Ask tab holds it. */
+export function assistantRefusalText(reason: AssistantRefusal, busyChat?: { title: string }): string {
+  switch (reason) {
+    case "busy":
+      return busyChat ? strings.assistantBusy(busyChat.title) : strings.assistantBusyAsk;
+    case "recording":
+      return strings.assistantRecording;
+    case "note":
+      return strings.assistantNote;
+    case "invalid":
+      return strings.assistantInvalid;
+    case "unknown":
+      return strings.assistantUnknown;
+  }
 }

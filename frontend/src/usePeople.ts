@@ -1,7 +1,6 @@
 // The people the owner has named, who each 1:1 was with, and the promises across the 1:1s (Plan C).
 // useEvra composes it: the people and the promises live here, a meeting's "with" lands in
 // useEvra's state through `onLinked`, and a record's ticks show here through `showPromiseStatus`.
-// A person's page and their brief are usePersonPage's, composed here.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getApi,
@@ -9,6 +8,7 @@ import {
   type ItemStatus,
   type MeetingDetail,
   type MeetingSummary,
+  type NameReply,
   type NameRefusal,
   type OpenPromise,
   type Person,
@@ -18,7 +18,6 @@ import {
   type WithReply,
 } from "@/bridge";
 import { strings } from "@/strings";
-import { usePersonPage } from "@/usePersonPage";
 
 /** Why who a 1:1 was with didn't change: Python refused the name, or couldn't be asked. */
 export type WithRefusal = "reserved" | "invalid" | "failed";
@@ -142,7 +141,11 @@ export function withMeetingPerson<S extends Shown>(s: S, meetingId: string, pers
   return { ...s, meetings, detail };
 }
 
-export function usePeople(onLinked: (meetingId: string, person: Person | null) => void) {
+export function usePeople(
+  onLinked: (meetingId: string, person: Person | null) => void,
+  /** A person's name or standing changed: the meetings that name them are read again. */
+  onChanged: () => void,
+) {
   const [people, setPeople] = useState<PersonSummary[]>([]);
 
   const refreshPeople = useCallback(async () => {
@@ -216,6 +219,44 @@ export function usePeople(onLinked: (meetingId: string, person: Person | null) =
     setPromised((s) => (read > s.read ? settled({ ...s, listed, read, failed: false }, now) : s));
   }, []);
 
+  // A person's new name, in every meeting they show in; "taken" when someone else has it. Null
+  // once renamed: the lists that show them are read again (a promise names who its 1:1 was with).
+  const renamePerson = useCallback(
+    async (personId: string, name: string): Promise<RenameRefusal | null> => {
+      let reply: NameReply;
+      try {
+        reply = await (await getApi()).rename_person(personId, name);
+      } catch {
+        return "failed";
+      }
+      if (!reply.ok) return reply.reason ?? "failed";
+      onChanged();
+      void refreshPeople();
+      void refreshPromises();
+      return null;
+    },
+    [onChanged, refreshPeople, refreshPromises],
+  );
+
+  // Remove a person from all meetings: they say "Them" again. True once done; the lists are read
+  // again.
+  const removePerson = useCallback(
+    async (personId: string): Promise<boolean> => {
+      let ok = false;
+      try {
+        ok = (await (await getApi()).remove_person(personId)).ok;
+      } catch {
+        // not removed: the line says so
+      }
+      if (!ok) return false;
+      onChanged();
+      void refreshPeople();
+      void refreshPromises();
+      return true;
+    },
+    [onChanged, refreshPeople, refreshPromises],
+  );
+
   useEffect(() => {
     void refreshPromises();
     const offs = [
@@ -285,12 +326,13 @@ export function usePeople(onLinked: (meetingId: string, person: Person | null) =
     );
   }, [promised, promises]);
   const openPromises = promises && [...promises.you, ...promises.them].filter((row) => row.status === "open").length;
-  const personPage = usePersonPage(refreshPeople, refreshPromises);
 
   return {
     people,
     refreshPeople,
     setMeetingPerson,
+    renamePerson,
+    removePerson,
     /** Null until Python has listed them. */
     promises,
     /** Nothing listed yet, and the last read failed. */
@@ -302,12 +344,5 @@ export function usePeople(onLinked: (meetingId: string, person: Person | null) =
     refreshPromises,
     promiseStatus,
     showPromiseStatus,
-    ...personPage,
   };
-}
-
-/** The shown promises of the 1:1s with one person, both ways (RC7: one list in the window). */
-export function promisesOf(promises: ShownPromises, personId: string): ShownPromises {
-  const theirs = (rows: ShownPromise[]) => rows.filter((row) => row.promise.person?.id === personId);
-  return { you: theirs(promises.you), them: theirs(promises.them) };
 }

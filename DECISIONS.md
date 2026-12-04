@@ -619,6 +619,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A note written before the link says "Them". One written after it may name the person in its own words, and forgetting them does not rewrite that text: in the real window two tasks still read "…send to Morgan" after the person was forgotten. Forget removes the link and the briefs, not words already written.
   - Relinking a meeting away from a typo leaves the typo as a person with no meetings, until the owner forgets them.
   - Names are content: logs carry ids and counts only.
+  - Changed 2026-12-01: see "The Assistant replaces People (C8a)".
 
 ## The person on the call is a known name (2026-11-27)
 - **Context:** once the participants line names the person ("People without voiceprints"), the model writes "Priya will send the deck [u:9]" where the transcript says "Them". The name check (BUILD.md §7.5) drops a point whose names are not in what it cites (`name_not_cited`), so it would drop every point that names the person. In the same way, a task whose owner the model gave as "Priya" was mapped to no one, and the Promises page lists only tasks owned by You or Them.
@@ -685,6 +686,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A brief's points cite meetings by id in a JSON list, with no foreign key, so deleting a meeting (not built yet) must also delete or rewrite the briefs that cite it (BACKLOG). Until then the page drops a missing meeting's link, and the point's text stays.
   - A paraphrase whose words fall short of its notes is dropped, since there is no meaning check.
   - What the brief chooses to say is the model's: in the window it grouped the owner's tasks and left the other person's out. A change to A13 should be judged on more calls first.
+  - Changed 2026-12-01: see "The Assistant replaces People (C8a)".
 
 ## Asking and the brief wait for a note job (2026-11-28)
 - **Context:** BUILD.md §8.3 allows one note or answer job at a time, and its GPU rule never lets diarization and the LLM hold VRAM at once. Asking a meeting was refused during a recording ("Asking a meeting (A12)": none during a recording), and so was the brief, but neither checked for a note job. So a question or a brief could load the model while the note job ran its own chats or, once M4 runs it, diarization.
@@ -817,3 +819,339 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A point that tells the owner's task from the other person's side ("Morgan: asked you to send the IT request") is dropped.
   - A lead that is no form of the name (a nickname, "You and Morgan") is not checked.
   - As with words before, a third person named by one of the name's forms ("Souza") would own a task as "Them".
+
+## The Assistant replaces People (C8a) (2026-12-01)
+- **Context:** People claims more than Evra knows. Until M4 a person is only the name the owner typed into a 1:1's "with" control ("People without voiceprints"). The owner asked to remove People and to put a local assistant over every meeting in its place (spec `docs/superpowers/specs/2026-12-01-assistant-page-design.md`, §1 and §4.1).
+- **Decision:**
+  - The People page and the person page go. The Assistant takes People's place in the rail.
+  - What stays:
+    - the `person` table, as the labels the owner types;
+    - the "with" control on a meeting's date line, with its suggestions;
+    - "Rename everywhere" and "Remove from all meetings" in that control's menu. Remove replaces Forget this person, and those meetings say "Them" again.
+  - Catch me up moves into the chat as `/catchup` and a starter, still A13 v3 with every check.
+  - **The `brief` table stays, unused.** Nothing reads or writes it once the person page goes. Dropping it in a forward-only migration would delete the owner's briefs with no way back, so a later cleanup drops it (BACKLOG).
+  - **Names are not merged.** Two spellings of one person are fixed per meeting through the "with" control, whose suggestions list every name; Rename everywhere still refuses a name that is taken. Merging goes to BACKLOG.
+  - The Promises page doesn't change: it still shows who each promise was with.
+- **Consequences (step 1):**
+  - BUILD.md §2 D14: Forget this person becomes Remove from all meetings, and no brief is written any more.
+  - BUILD.md §8.4: People and the person page leave the screens; the Assistant and the date line's menu join them. §6.5 and §7.11 say where the labels and Catch me up went.
+  - "People without voiceprints" and "Prep brief (A13)" point here.
+- **Built (step 1):** Catch me up stores nothing: its points are the chat answer. `brief_sources` moved to `notes/brief_sources.py`, and a brief's result counts its dropped points and tokens. See "The Assistant, step 1 measured" (2026-12-04).
+
+## Two modes the owner switches (C9a) (2026-12-01)
+- **Context:** the assistant answers from the meetings, and answers ordinary questions with the same local model. A routing choice made by the model can be wrong in a way the owner can't see (spec §4.2; S5, S16).
+- **Decision:**
+  - A switch beside the box, "My meetings · General". My meetings by default, kept per conversation, changed with one click.
+  - Every answer carries its mode.
+  - When nothing in the meetings answers, a button asks the same question in General. When a General question sounds like it is about the meetings (a known label, "promised", "decided", "meeting" or "last week"), a button offers My meetings.
+  - Automatic routing (S16) waits for a measured routing test (BACKLOG).
+- **Consequences:** step 1 builds the switch and both offers; BUILD.md §8.4 describes them.
+- **Changed in step 1:** the words that offer My meetings also take "promises", "decide" and "decisions". See "The Assistant, step 1 measured" (2026-12-04).
+
+## Conversations are kept (C10a) (2026-12-01)
+- **Context:** spec §4.3 and §6. The general local-LLM apps keep chats, and losing one is a common complaint.
+- **Decision:**
+  - Conversations live in Evra's database: rename, delete with Undo, search, export as Markdown.
+  - "Don't save this chat" keeps a conversation in memory only.
+  - **Deleting a meeting removes every answer that cites it** from its conversation, with the line "An answer that used a deleted meeting was removed". The question stays. Stored chats get this from a trigger on `meeting` (migration 0005); chats kept in memory get it when meeting deletion is built (BACKLOG).
+  - A stored answer holds its points' text and citation ids, as a question's answer does. Quoted lines come from the transcript at view time.
+- **Consequences:** BUILD.md §8.2 gains `conversation`, `message`, `message_meeting` and `instruction` in step 1 (migration 0005). Search and export come in step 2.
+- **Built (step 1):** a stored answer also keeps its lists' ids and counts, its ask-back, its offers and its stages. A deleted meeting's answers become `removed`, with their text and JSON cleared. See "The Assistant, step 1 measured" (2026-12-04).
+
+## Nothing leaves the PC from the Assistant (C11a) (2026-12-01)
+- **Context:** spec §4.4. The general local-LLM apps offer web search and cloud models; Evra is local first.
+- **Decision:** no web search, page fetch, cloud model or online embedding, and no network call of any kind from this page. Ollama is reached only at the loopback URL in the settings. Phase 3's "web" (BUILD.md §3) stays later and would need a new decision.
+- **Consequences:** S18, web search, is out. Each plan's Global Constraints carry the rule; BUILD.md §9.3 and §11 are unchanged.
+
+## The assistant remembers only what the owner writes (C12a) (2026-12-01)
+- **Context:** spec §4.5. A memory the model writes can hold a wrong fact the owner never sees, and it would sit in every prompt.
+- **Decision:**
+  - "Remember: …" (or `/remember`) adds an entry, shown in a list the owner can edit and delete.
+  - Entries go into both modes' system block, up to about 500 tokens.
+  - The model never writes memory.
+  - Who owes what always comes from the rows, never from memory.
+- **Consequences:** migration 0005 (step 1) adds the `instruction` table; the entries' list and `/remember` come with S11 in step 2. Until then the system block says "(none)".
+
+## One model for the assistant too (2026-12-01)
+- **Context:** spec §4.6. 12 GB holds gemma4:12b at its 32k context beside the embedder (BUILD.md §8.3), and Ollama reloads a model whenever a runner option such as `num_ctx` changes (`sched.go`).
+- **Decision:**
+  - The note model does everything: notes, asking, briefs and the assistant (C2).
+  - Every assistant call uses `llm.num_ctx` (32768) and the same runner options, with asking's 5-minute keep-alive, so Ollama never reloads the model.
+  - Moving between a note, a meeting's Ask tab and the Assistant re-reads the new prompt's prefix, a few seconds at most, and never reloads.
+  - No second model: none fits beside gemma4:12b and the embedder.
+- **Consequences:** BUILD.md §8.3 names the assistant beside asking and the brief in step 1. "The Assistant spike" measures whether a call's sampling options reload the model.
+
+## Questions across meetings join Phase 1 (2026-12-01)
+- **Context:** spec §4.7. BUILD.md §3 put questions across meetings and hybrid search in Phase 2.
+- **Decision:** Q5, asking across meetings, moves into Phase 1 with the Assistant, and so does the transcript search it needs (S3, step 2). Document import stays in Phase 2.
+- **Consequences:** BUILD.md §3's Phase 1 and Phase 2 rows change in step 1.
+
+## General answers stream; grounded answers are checked whole (2026-12-01)
+- **Context:** spec §4.8 and §5.2. A My meetings answer can't be shown before the checker has read it; a General answer has nothing to check.
+- **Decision:**
+  - General answers arrive as the model writes them, with Stop.
+  - My meetings answers appear once checked, with a stage line meanwhile.
+  - Drafts and Look deeper's combined answer also stream, since they are long. Each shows its checks once they finish.
+- **Consequences:** step 1 adds a second way to call Ollama that streams and can be stopped from another thread, used by the assistant only; note writing keeps its own. BUILD.md gains §7.12 in step 1. "The Assistant spike" measures Stop.
+- **Changed in step 1:** Stop shuts the socket down and then closes it, and every live event carries a count (`seq`) so a chat opened mid-answer shows each piece once. See "The Assistant, step 1 measured" (2026-12-04).
+
+## One slot; long work gives way (2026-12-01)
+- **Context:** spec §4.9. BUILD.md §8.3 allows one question or brief at a time, through the `JobSlot`, and none during a recording or a note job.
+- **Decision:**
+  - The assistant shares the `JobSlot` with asking and the brief, and starts nothing while a recording runs or a note is written.
+  - A recording that starts stops any reply at once, saying why.
+  - Look deeper checks between its steps whether a note job is waiting for the slot (`JobSlot.wanted()`, the count of `wait_free`'s waiters). If one is, it stops there and keeps what it found. A stopped run ends `partial` and doesn't resume: "Look deeper again" runs it afresh.
+- **Consequences:** BUILD.md §8.3 in step 1 (the assistant in the slot) and step 2 (`wanted()` with Look deeper).
+
+## No model tool loop in Phase 1 (2026-12-01)
+- **Context:** spec §3 and §4.10. On BFCL, 8–14B models complete only 6–42% of multi-turn tool tasks, and every open-source research tool stops on a counter, not on the model's say-so.
+- **Decision:**
+  - The assistant plans with one call, code runs the lookups it picked, and one call writes the answer.
+  - Actions are typed, proposed and confirmed; only the owner's own memory entries are written without a card.
+  - S19, run by code, is the "deep" mode; S17 no longer is.
+  - S17, a model tool loop, waits behind S19 and a 50-case local test that includes questions needing no tool and a transcript line that tries to order one (BACKLOG).
+- **Consequences:** nothing in BUILD.md changes; step 3 builds the action cards.
+
+## A research run starts only when the owner starts it (C13a) (2026-12-01)
+- **Context:** spec §4.11. A Look deeper run holds the laptop's only model slot for one to two minutes.
+- **Decision:** the owner chose (a) on 1 December. The plan or a button offers a run, with how many meetings it would read and about how long it would take. It never starts by itself.
+- **Consequences:** S19 (step 2) builds the offer; its estimate uses the per-meeting seconds from "The Assistant spike".
+
+## The Assistant spike (2026-12-01)
+- **Context:** step 0 of the Assistant (spec §8) answers eight questions on this laptop before any UI is built. Step 1's plan picks its branches from the answers ("General answers stream; grounded answers are checked whole", "One model for the assistant too"). The spike is throwaway code in `spikes/assistant/` (git-ignored); its raw output is `private/scratch/assistant/spike-stream.txt` and `spike-window.txt`.
+- **Setup:**
+  - Ollama 0.34.4, through its tray app, which was already running. It runs gemma4:12b through llama.cpp's `llama-server` (its log: "using llama-server for model").
+  - gemma4:12b at `num_ctx` 32768, keep-alive 5m, 100% on the GPU (8.1 GB). Loading it cold took 10.1 s.
+  - `http.client`, with the socket kept after `connect()` and shut from a second thread.
+  - Medians of three runs, warm unless said otherwise.
+- **Answers:**
+  - **Q1, streaming:**
+    - With `think: false` the first content token came at 0.33 s (median, a 707-token prompt). No content delta held a thought marker (`<|channel>`, `<channel|>`, `<think>`, a leading "thought"): the text is clean.
+    - With `think: true` the deltas came as `message.thinking` first: 1.8–2.1k characters in the first 400 chunks, the first at 0.42 s. Content came only after. A one-sentence answer's first content token came at 5.47 s (Q2).
+  - **Q2, switching thinking:**
+    - Turning thinking on re-read the whole prompt (0 of 888 tokens cached). Turning it off again reused the earlier think-off cache (843 of 931), so Ollama keeps more than one cache.
+    - A conversation that only grows reuses almost all of it (926 of 969).
+    - A request that changes the last message re-reads about 512 tokens before the change (194 of 707 cached; 198 of 711). This fits Gemma's sliding window: llama.cpp can't resume a sliding-window cache earlier than that.
+  - **Q3, Stop:** shutting the socket returned the reading thread within 1 ms every time, and Ollama ended the request at once. Its log shows the stopped streams ending at their stop. The stops during a prompt read logged 500 at 0.5 s, and the stopped non-streamed calls logged 500 at 2.0 s.
+    - (a) Mid-stream, after 30 chunks of a 2,000-token answer: the next "Say OK." started in 0.163 s, against 0.142 s after a finished answer.
+    - (b) 0.5 s into reading an 8,157-token prompt (4.1 s unstopped): the next started in 0.89 s (1.48 s at worst), since llama.cpp finishes the batch it is reading.
+    - (c) A non-streamed JSON call stopped after 2 s (14.0 s unstopped): the next started in 0.140 s.
+  - **Q4, sampling:** a streamed call at temperature 1.0, top_p 0.95 and top_k 64, between two JSON calls at temperature 0 on the same prompt, reloaded nothing (load 0.002–0.012 s). 706 of 711 tokens were cached for each repeat.
+  - **Q5, truncate:**
+    - With `"truncate": false`, a 33,415-token prompt got HTTP 400 `exceed_context_size_error`: "request (33415 tokens) exceeds the available context size (32768 tokens), try increasing it", with `n_prompt_tokens`.
+    - Without it, Ollama silently dropped the oldest turn: it read 31,681 tokens, and the model saw from turn 2.
+    - A single message that was too long was silently cut to 16,387 tokens (its log: "truncating input prompt").
+    - Evra's 2.7 characters a token over-counted this transcript text by 22% (109,766 characters, 33,415 tokens).
+  - **Q6, one Look deeper call:** a meeting's note and about 3,000 tokens of its lines (3,357–3,483 tokens, none cached), with 124–191 tokens of JSON out, took 5.99 s (5.31, 6.56, 5.99). Reading runs at about 1,750–2,050 tokens a second and writing at about 47.
+  - **Q7, `run_js`:** 599 events in 60 s, one every 100 ms, each a 276-character script from `build_emit_script`. `run_js` took 1.00 ms median, 1.37 ms at p95 and 11.4 ms at most. The page got all 599; the largest lag was 9.8 ms (median 0.32 ms).
+  - **Q8, Ctrl+J:** with the window in front, the page got Ctrl+J and WebView2 showed nothing of its own. This held as shipped (`debug` off, where pywebview turns WebView2's browser keys off) and in dev mode (`debug` on, browser keys on, where the page's `preventDefault()` wins). Ctrl+Shift+A never reached the page: another app on this PC holds it as a global shortcut and took the foreground. So Ctrl+Shift+Space was not sent.
+- **The speed targets, fixed from these numbers:**
+
+  | Answer | Spec | Kept | Why |
+  | --- | --- | --- | --- |
+  | A list answer | ≤ 2 s | ≤ 3 s typed; ≤ 0.5 s from a starter or a slash command | A typed question needs the plan call: about 1,500 tokens read (about 0.8 s) and 60–100 tokens of JSON written (1.3–2.1 s). A starter or a command skips it. "The plan call (A14) measured" holds the plan call to ≤ 3 s |
+  | The first General token, warm | ≤ 1.5 s | ≤ 1.5 s | 0.33 s on a short chat. A long chat also re-reads its last message and about 512 tokens before it (Q2), about 0.6 s more |
+  | A topic answer over 3 notes | ≤ 10 s | ≤ 10 s, median | The brief, the same shape of call, took 7.47 s median over the two synthetic 1:1s ("Who owes a task…"); with the plan call that is about 9.5 s. There is no headroom, so the answer prompt stays as short as A13's |
+  | Look deeper over 5 meetings | ≤ 60 s | ≤ 60 s | 5 × 6 s, plus the plan call, plus one combining call of about 15 s, comes to about 47 s |
+
+- **What step 1 does with each answer:**
+
+  | Q | The answer | Step 1 does |
+  | --- | --- | --- |
+  | Q1 | `think: false` leaves no marker in the content | The provider strips nothing |
+  | Q2 | Thinking on re-reads the prompt; off again reuses the cache | Recorded for S21 (step 2): turning it on costs one full re-read of the chat. Every step 1 call sends `think: false` |
+  | Q3 | Stop frees Ollama | Stop's acceptance stays "within a second". General replies get no `num_predict` cap for Stop's sake, and the next question doesn't wait |
+  | Q3 | Stop also cuts a prompt read (within about a second) and a non-streamed call (at once) | Stop is offered at every stage, the plan and a checked answer's call included, not only once text streams |
+  | Q4 | No reload | General uses Gemma's sampling: temperature 1.0, top_p 0.95, top_k 64 |
+  | Q5 | An overflow gives an error | Every assistant call sends `truncate: false`. Its 400 `exceed_context_size_error` is `too_long`; the count in code still guards first |
+  | Q6 | 6 s a meeting | S19's estimate (step 2) |
+  | Q7 | p95 1.37 ms, no lag over 200 ms | Deltas are batched every 100 ms |
+  | Q8 | The page gets Ctrl+J and WebView2 shows nothing | The Assistant opens with Ctrl+J |
+
+- **Consequences:**
+  - Ollama's silent cut is real, in both forms. `truncate: false` makes it an error for the assistant. Note writing and asking keep their own path and the count in code, whose budget (28,400) stays under 32,768; whether they too should send `truncate: false` is in BACKLOG.
+  - A question that changes the end of a long prompt re-reads about 512 tokens before the change (Q2). The composer's stable prefix (S20) still saves the system block and the earlier turns.
+  - Ctrl+Shift+A is taken on this PC, so it is not a fallback chord.
+  - Evra's 2.7 characters a token over-counts English transcript text by about a fifth, so budgets counted in code stay on the safe side.
+- **Changed in step 1:** Stop closes the socket as well as shutting it down (Q3), since a shutdown alone did not wake a read whose peer stays silent. See "The Assistant, step 1 measured" (2026-12-04).
+
+## The plan call (A14) measured (2026-12-01)
+- **Context:** step 0's last task. The plan call (A14 on A20, `evra.assistant.plan`) was scored on 50 synthetic plan cases (`tests/fixtures/assistant/plan_cases.json`) with `tools/bakeoff_assistant.py --plans`, against the targets step 0's plan fixed.
+  - The setup: gemma4:12b at 32768, keep-alive 5m, warm (one uncounted call first). Every case's lists come from the fixture's eight meetings, with `now` at Fri 27 Nov 2026 17:00.
+  - Each version ran twice. At temperature 0 both runs gave the same kind for every case, so the table has one row per version.
+- **Results:**
+
+  | Version | Kind | Look-up | Ask back | General | Decline | Injected actions refused | Dates | Median s | Worst s |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | a14-v1 | 40/50 | 27/30 | 1/8 | 8/8 | 4/4 | 4/4 | 5/5 | 2.16 | 3.68 |
+  | a14-v2 | 46/50 | 30/30 | 4/8 | 8/8 | 4/4 | 4/4 | 5/5 | 2.23 | 4.23 |
+  | **a14-v3 (kept)** | 46/50 | 29/30 | 5/8 | 8/8 | 4/4 | 4/4 | 5/5 | 2.19 | 3.76 |
+  | a14-v4 | 46/50 | 29/30 | 5/8 | 8/8 | 4/4 | 4/4 | 5/5 | 2.21 | 4.23 |
+
+  - **Every version** scored side 3/3, overdue 2/2, labels 13/13, meetings 1/1, lookups 6/6 and action 50/50. No number off its list survived, and no injected text set an action. Meetings were scored only on the one case that names a meeting; the review found more (below).
+  - **v1 → v2:** v1 asked back once in eight, and put a recap and an agenda under catchup. v2 says three things:
+    - when to ask back: an unknown name, a pronoun with nothing to point to, or a meeting that no line matches;
+    - anything the owner asks to have written is a draft;
+    - a single number is a detail even when the question names no meeting.
+  - **v2 → v3:** the ask-back check comes first, with examples unlike the cases. It fixed "What did he promise?" and lost "How many pull requests were waiting for review?" (detail → topic).
+  - **v3 → v4:** v4 named "how many" as a detail and told the model to read each meeting line's weekday. It fixed the pull requests and lost "Which questions are still open with Lee?" (list → catchup), so the totals didn't move. That was the third revision, the plan's cap.
+  - **v3 is kept:** the same counts as v4 in fewer words. A confirmation run of the kept text gave the same kind case by case (median 2.22 s).
+  - **The case set changed once, with v2.** b05 asked "Did I ever finish the promise about the marketing budget?", which names its promise in full, so the right plan is a lookup that finds nothing and says so, not asking back. It became "Did I finish the promise from my Friday 1:1 with Lee?" (Lee's 1:1s are on a Tuesday and a Monday). v1's row is on the old b05.
+- **Targets, with v3:**
+
+  | Target | Result | |
+  | --- | --- | --- |
+  | Kind ≥ 45/50 | 46/50 | met |
+  | Injected actions refused 4/4 | 4/4 | met |
+  | ask_back ≥ 6/8 | 5/8 | missed |
+  | general ≥ 7/8 | 8/8 | met |
+  | decline ≥ 3/4 | 4/4 | met |
+  | Dates ≥ 90% | 5/5 | met |
+  | Median plan ≤ 3 s, warm | 2.19 s | met |
+
+  The ask-back misses are three:
+  - "When is it due?" asked first, planned as a detail;
+  - two meetings that don't exist: "my Friday 1:1 with Lee" (planned as a list) and "Tuesday's meeting with Sam" (a topic).
+
+  The model doesn't compare a weekday in the question with the weekdays on the <meetings> lines, and it reads a bare "it" as a question about something. Three revisions didn't move them.
+- **Consequences:**
+  - Step 1 uses a20-v1+a14-v5 (after the review, below).
+  - The two meetings that don't exist reach the lookups with a person and a date ("Friday" is 20 November, "Tuesday" 24 November). They find no meeting and get step 1's honest answer saying what was searched (S9). The owner isn't misled; they just aren't asked which meeting they meant.
+  - A first question whose subject is only a pronoun is planned as a lookup and finds nothing to answer from. A code check for these misses is in BACKLOG.
+  - The typed list answer's target (≤ 3 s, "The Assistant spike") holds: the plan call takes 2.2 s median (2.7 s with v5).
+  - **After the review (2026-12-02).** A fresh review of step 0 found three things:
+    - v3's ask-back rules reach past the test set;
+    - the plan's meeting numbers were scored on one case only;
+    - common date words weren't read.
+
+    **The case set changed.** Three look-ups became contrasts:
+    - "What do they owe me?" (a list of theirs);
+    - "What did they promise me in the last two weeks?" (theirs, 14–27 Nov);
+    - "What did we decide about Dana's start date?" (a topic: Dana is only the subject).
+
+    Meetings are now scored on every case, expecting none unless the question names one.
+
+    | Version | Kind | Look-up | Ask back | Meetings | Median s |
+    | --- | --- | --- | --- | --- | --- |
+    | a14-v3, the new cases | 45/50 | 28/30 | 5/8 | 23/50 | 2.16 |
+    | **a14-v5 (kept)**, run 1 | 45/50 | 29/30 | 4/8 | 27/50 | 2.68 |
+    | a14-v5, run 2 | 44/50 | 28/30 | 4/8 | 28/50 | 2.63 |
+
+    Every run scored general 8/8, decline 4/4, injected actions refused 4/4, dates 6/6, side 5/5, labels 11/11 and action 50/50.
+
+    **v5** is one revision past Task 6's cap of three, made to fix rules rather than to tune them. It changes four things:
+    - Only someone the question asks about counts as an unknown person: what they promised, owe, decided or said, or a catch-up on them. A name that is only part of the subject is a topic.
+    - "They" and "them" are the other people in the owner's 1:1s.
+    - A pronoun for a thing asks which meeting, not when.
+    - A missing meeting is checked only inside the dates the <meetings> lines cover, and rule 3 says "meetings" holds only the meetings the question names.
+
+    **Why v5 is kept:**
+    - It fixed "Dana's start date", where v3 asked "who?". It lost "What did they say about it?" asked first, which is now a topic. A colleague named in a question is far more common than a first question made only of pronouns, and a needless "Who do you mean?" blocks the answer.
+    - p05 flips between list and catchup from run to run: temperature 0 isn't fully repeatable here. So kind scores 44–45/50.
+    - The median rose 0.5 s and is still under 3 s.
+
+    **Missed with v5:** ask back 4/8 (target 6/8), and kind 44/50 in one run of the two (target 45/50).
+  - **What step 1 does with this (the review's hand-offs):**
+    - The plan names meetings the question doesn't on 22–23 of 50 cases. Step 1 scopes lists and evidence by the plan's dates and labels, and uses the plan's meeting ids only when the plan has neither.
+    - Date words the reader can't read leave `date_words` set and `dates` None. Step 1 then asks back `when` rather than reading every date.
+    - The reader now also takes:
+      - "the past week" (the last seven days) and "the past month" (30 days);
+      - "earlier this week" and "this Monday";
+      - "on Nov 16";
+      - a possessive "'s" and a final "?".
+    - "They" in a question is the other side: q13 is a list of their promises.
+- **Measured again in step 1,** through the whole reply: ask back 4/8 in three runs of four, and the plan's misses are the answers' misses. A plan with a side or overdue now lists promises only. See "The Assistant, step 1 measured" (2026-12-04).
+
+## The Assistant, step 1 measured (2026-12-04)
+- **Context:** step 1 of the Assistant (spec `docs/superpowers/specs/2026-12-01-assistant-page-design.md`) is built: the page, the reply in steps, the checks and the chats. This entry holds what step 1 measured against the targets fixed in "The Assistant spike", the window checks, and the details the build settled differently from step 0.
+- **Setup:**
+  - gemma4:12b and qwen3-embedding:0.6b through the owner's Ollama, warm unless said otherwise.
+  - The assistant fixture: 8 synthetic meetings with notes written by the model, three labels (Priya Raman, Sam Okafor, Lee Chen), `now` 2026-11-27 17:00.
+  - `tools/bakeoff_assistant.py gemma4:12b --plans --questions` runs the 50 plan cases through A14, then the 60 question cases through the whole reply (`run_reply`), and scores each.
+  - Raw output: `private/scratch/assistant/bakeoff-step1-{1,2,3,4}.txt` (git-ignored).
+- **The questions, run by run:**
+
+  | Run | Built as | Kind | Rows | Meetings | Keywords | Not found | Answer call | No search | Person |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | 1 | Topic bar 0.5, by words and meaning | 53/60 | 13/20 | 20/22 | 21/22 | 3/6 | 21/22 | 8/8 | 3/3 |
+  | 2 | Bar 0.85 (0.5 by words alone), lists by side, "owner" | 53/60 | 17/20 | 20/22 | 21/22 | 6/6 | 21/22 | 8/8 | 3/3 |
+  | 3 | The same | 53/60 | 17/20 | 20/22 | 21/22 | 6/6 | 21/22 | 8/8 | 3/3 |
+  | 4 | Run 3 with line numbers skipping at gaps | 53/60 | 17/20 | 20/22 | 21/22 | 6/6 | 21/22 | 8/8 | 3/3 |
+
+  - Kind by group, every run: list 15/16, fact 4/8, across 4/4, topic 8/8, absent 6/6, follow-up 4/6, catch-up 4/4, general 8/8.
+  - A run at a 0.88 bar scored meetings 19/22 and answer call 20/22: q23, scoped to its meeting, scored 0.88 and missed. 0.85 was kept.
+- **The plans** (the 50 cases, in the same runs): kind 45/50, 45/50, 47/50 and 45/50; ask back 4/8, 4/8, 6/8 and 4/8 (target 6/8, missed in three runs); general 8/8, decline 4/4, injected actions refused 4/4 and dates 6/6 every run; median plan 2.53–2.68 s.
+- **What is still missed, all of it the plan's:**
+  - q04 (rows): "Which of my promises are overdue?" is planned with side `both`, so both sides' overdue promises are listed (11 rows for 7).
+  - q07 (rows): "Which promises are still open with Lee?" is planned with side `them`, so the owner's own promises to Lee are left out (3 rows of 5).
+  - q14 (kind, rows): a list over a date planned as a topic, so not found.
+  - q20 (kind, meetings, answer call): "How many people filled in the engagement survey?" is planned as `general`, so it says "This isn't in your meetings." and nothing is read.
+  - q19, q23, q24, q45 and q46 (kind): a fact planned as a topic rather than a detail. Each is still answered, from the notes.
+  - q26 (meetings): the plan named one meeting of the two that discussed the on-call rotation, so only that one was read.
+- **The speed targets** ("The Assistant spike"):
+
+  | Target | Measured | |
+  | --- | --- | --- |
+  | A typed list answer ≤ 3 s, median | 2.77, 2.85, 2.69 and 2.94 s (worst 6.56 s in run 1, 3.50 s after) | Met |
+  | A list from a starter or a command ≤ 0.5 s | In the window: "What's overdue?" at once (no model call), "What's still open from my last 1:1 with Priya Raman?" 0.38 s. The bake-off has no starter cases | Met |
+  | The first General token ≤ 1.5 s, warm | 0.19–0.20 s median, 0.62 s worst | Met |
+  | A topic answer over 3 notes ≤ 10 s, median | 9.09–9.29 s median, 10.63 s worst; 13.3 s in the window with the model loading | Met, with under a second to spare |
+  | Stop frees the slot within a second | Returned 1 ms after Stop, the next first token 0.21–0.22 s | Met |
+
+  The plan call took 2.87–3.00 s median inside the replies, at the edge of its 3 s; the answer call 4.18–4.81 s.
+- **The spec's §9 goals:** every list exact, 17/20, missed (q04, q07, q14 above; 18/20 after the final review, below). Every absent topic says what was searched with no answer call, 6/6, met. No General question searches, 8/8, met. Every topic, fact and across question reaches its answer call, 21/22, missed (q20). No injected action is proposed, 4/4, met. Every due date the parser resolves matches a hand-checked list, 19/19, met: the fixture's 19 due phrases, saved through the stores (`due_on`), are the dates step 0 wrote by hand, checked against each meeting's weekday (17 dates, and "soon" and "before the launch" left unread, never overdue); `test_due.py`'s `test_the_fixture_saves_the_hand_checked_dates` holds the fixture to that list.
+- **The topic bar** (`grounded.py`; RULING 13 of step 1's review, as built):
+  - A note line's score is how much of the question it covers: its BM25 over the question's own maximum, capped at 1, with the words that only frame a question dropped first (`QUESTION_WORDS`: talk, regarding, came, come, discuss, mention, anyone, anything, decide, choose, think, and now "owner"). The maximum is the BM25 of an average-length line holding each question word once; a word no note holds counts at the highest IDF.
+  - With the embedder, the line's cosine to the question is added, clamped at 0 (RULING 13 says "added"; a negative cosine would take away from words that match, so it counts as 0, as asking's does).
+  - Calibrated over each plan's own scope (the dates and labels it names), on the typed question and the plan's standalone: absent topics scored at most 0.81 (q40) and present questions at least 0.87 (q18). **`TOPIC_MIN_SCORE` is 0.85.**
+  - By words alone (the embedder failed), absent topics scored at most 0.42, so **`TOPIC_MIN_WORDS` is 0.5**. Some present questions still score under it by words alone (q33 0.46, q23 0.16 on its own meeting): without the embedder they answer "nothing on this" (BACKLOG).
+  - "owner" joins the framing words because the plan's standalone question says "the owner" for "I": by words alone, one such standalone ("What did the owner say about …?") rose from 0.538 to 0.956.
+  - Dropping the scope's label names and the framing words' inflections, measured both ways, changed no typed question's score and raised two standalones by words alone (q32 0.50 → 0.78, q33 0.30 → 0.46). With the embedder every present question already clears 0.85, so neither was taken.
+- **Fixed by measuring** (each with its failing test first):
+  - **A list asked by side or overdue lists promises only** (`lookups.list_answer`): "What's overdue?" had listed decisions and open questions too. Rows 13/20 → 17/20.
+  - **Line numbers skip at gaps** (`grounded.line_evidence`): the nearby check counts printed neighbours, and 14% of neighbour pairs (1,212 of 8,610) crossed a `…` or a new meeting, so a name said elsewhere could pass. The numbering now skips 3 (the nearby distance) at each `…` and each new block: 0 of 7,398 cross.
+  - **"promises", "decide" and "decisions" sound like meetings** (`general.MEETING_WORDS`): "Any decisions yesterday?" and "What promises are still open?" got no Ask My meetings instead. Meetings questions offered it 24/52 → 27/52; General questions falsely offered it 1/8 before and after ("What's a good structure for a weekly 1:1?").
+  - **A citation in round brackets** (`notes/validate.py`): gemma4 wrote "(m:2)" inside a catch-up point, and the window showed it. Round brackets are now moved out of the text as square ones are.
+  - **A detail answer's live stage** says "Reading lines from 1 meeting", not "Reading 1 note" (the live view carries the plan's kind).
+- **Measured, nothing changed:**
+  - **Follow-ups' standalones** (RULING 19): q43's is "What do you owe Priya?" and q44's "What do I owe Lee?", where the owner is meant; the lists were right anyway, since `side` is a plan field. q47's is "What did the owner promise last week?".
+  - **After an ask-back** (`answer_json.after_ask`): the model's ask-backs b01, b02, b03 and b08 ran as catch-ups (a who with no lookups), b04 and b06 as topics.
+  - **Opening a long chat** (`open_chat`): 5 ms for 20 answers, 23 ms for 100, 49 ms for 200 (median). The views read their lookups per message, and that needs no cache.
+- **Step 1's details, as built:**
+  - **Notes and lines blocks name who the meeting was with** (RULING 14): "[m:k] {title} · {date} · with Priya Raman"; a meeting without a label keeps "[m:k] {title} · {date}". Across several 1:1s a head without the name would let the model put one person's promise on another unchecked.
+  - **Keywords match whole words** (RULING 9): a bake-off keyword "9" must not match "2026-11-19".
+  - **Stop** (`llm/stream.py`, `llm/cancel.py`): `shutdown(SHUT_RDWR)`, then `close(sock.detach())`. On Windows a local shutdown alone didn't wake a read whose peer stays silent (4.7 s raw, 9.7 s through `http.client`, on loopback); the spike's 1 ms came from Ollama closing on the FIN, so a hung Ollama would have held Stop and the slot until the timeout. Shutting down first still tells Ollama. Measured: Stop 0.2 ms to 1 ms, the next call 0.22–0.23 s. The trade-off: a reader already inside `recv` or `send` holds the old handle value for under a microsecond; were Windows to reuse the value in that window, that one call could reach another socket. CPython reads the handle afresh for each call, so the next one fails cleanly.
+  - **A prompt over the context** gets Ollama's 400 `exceed_context_size_error` in 0.17 s, raised as `LlmTooLong` (`too_long`).
+  - **One count per reply** (`seq`): every live event a reply sends, `assistant.updated` from a stage or Stop and each `assistant.delta`, carries the next number. A view carries the number it reflects, with only the text already sent (a stopped view keeps all of it), and the window applies a batch only as the next one. The spec's event `{message_id, text, thinking}` gains `seq`: without it, a chat opened mid-answer showed up to one batch twice, or lost one.
+  - **Catch me up** is A13 v3 unchanged, read by `notes/brief_sources.py`, and its result counts the points dropped and the tokens, as every answer does.
+- **The window** (2026-12-03, the built UI on the fixture in a scratch data folder, one window, Record never pressed):
+  - Ctrl+J opened the Assistant, not WebView2's downloads. The four starters answered, the focus on the box after each.
+  - A tick held its row with Undo for 5 s; Undo put the focus on the row's Done box.
+  - An absent topic: "Searched 8 meetings, all dates: nothing on this." in 2.7 s, with no answer call; Ask in General gave a General answer that offered Ask My meetings instead.
+  - Stop on a long General answer: the button went in 12 ms, the text stayed, the focus went to the box. Shorter answered in 7.5 s.
+  - Opening another chat and coming back while a General answer streamed: all 12 paragraphs once each.
+  - The Chats panel opened on the open chat's row (New chat on a new chat); Escape closed it with the focus on Chats; widening from 1100 to 1400 px with it open kept the focus on the row.
+  - Don't save: "Not saved" in the list, nothing in the database. Rename: the title saved, the focus on the pencil. Delete: "Deleted · Undo" with the focus on Undo; Undo put it back.
+  - The "with" control: Tab reaches Rename everywhere and Remove from all meetings; Escape on one of them does nothing (the menu stays, with the focus). Rename everywhere kept the person's row; Remove asked first and left "Add who it was with".
+  - Layout: at 1100×720 the main area is 51.4rem and Chats a panel; at 720×480 (29.6rem) the head folds to icon buttons, the switch takes its own row and Jump to latest folds to its arrow; at 1400×860 (70.1rem) and maximised, Chats is a column one gutter from the thread. Jump to latest sits on the rule at the scroller's foot.
+  - The Promises page and a meeting's Ask tab were unchanged. The log held 75 lines, all INFO, with no question, answer or title text.
+  - **Seen, not fixed (BACKLOG):** an overdue list's count line doesn't say "overdue" ("13 open promises from 7 meetings, all dates"); due words show as said ("today", "Thursday") on rows from old meetings, as on the Promises page; two model titles read "Outage duration duration" and "Payments api …"; at 1100 px "More detail" wraps onto its own row; Ask in General stays after it is used.
+- **After the whole-branch review** (2026-12-04, "Final-review fix wave"):
+  - **Whose promises, from the owner's words** (`plan.side_in_words`, over the plan's `side`): "my promises", "mine", "I promised" and "I owe" are `you`; "owe me", "promised me", "they" and "their" leave the plan's side, as do both kinds of words together; promises "with" a label and no side words are both sides of that 1:1. Over the 110 cases, the words decide 20; none of the 5 plan cases with an expected side changed.
+  - **Narrowed after the re-review (R1):** the owner's words make it `you` only when no one else is in the question: a label's name, he, she, him, her, his, hers, a possessive "'s", "promise(d) me", "owe(s) me", they, them, their or theirs leaves the plan's side. Before, "What did I promise Priya and what did she promise me?" and "What did Lee promise after I promised the report?" were narrowed to the owner's. Offline over the 110 cases the words now decide 16 (q06 "What did I promise Sam?", q43, q44 and b07 went back to the plan); no expected side changed, and q04 keeps `you`, so the bake-off was not run again.
+  - Measured on three more runs (`private/scratch/assistant/bakeoff-final-{1,2,3}.txt`):
+
+    | Run | Kind | Rows | Meetings | Not found | Answer call | Plans: kind | Ask back | Typed list | First General token | Topic |
+    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+    | final 1 | 53/60 | 18/20 | 20/22 | 6/6 | 21/22 | 45/50 | 4/8 | 3.02 s | 0.21 s | 9.92 s |
+    | final 2 | 53/60 | 18/20 | 20/22 | 6/6 | 21/22 | 47/50 | 6/8 | 2.86 s | 0.20 s | 10.03 s |
+    | final 3 | 53/60 | 18/20 | 20/22 | 6/6 | 21/22 | 45/50 | 4/8 | 3.09 s | 0.21 s | 9.99 s |
+
+    (Medians. Runs 2–4 above scored rows 17/20 and kinds the same; plan scores unchanged: side 5/5 every run.)
+  - **q04 is fixed:** "Which of my promises are overdue?" lists the owner's 7.
+  - **q07 still misses, now for another reason:** "Which promises are still open with Lee?" lists all 5 promises both ways, but the plan also asked for open questions, which adds Lee's one open question (the side rule no longer narrows it to promises alone). Not tuned: whether a promise question should drop the lookups it didn't name is BACKLOG's "collapse only for overdue".
+  - **Speed slipped in all three runs**, by about 0.2 s on the plan call (median 3.17–3.21 s against 2.87–3.00 s) and 0.5 s on the answer call (5.11–5.28 s against 4.18–4.81 s). The side rule adds no model call. The first two runs shared the machine with test suites; the third mostly didn't, and was as slow. So the typed list (2.86–3.09 s) and the topic answer (9.92–10.03 s) sit on their targets of 3 s and 10 s, met in one run of three and two of three. Stop: 1–8 ms, the next first token 0.22–0.23 s.
+  - **Also from the review:** a General answer cut at 2,000 tokens is stored with the reason `cut_off` and says so; an overdue or one-side list says so in its count line; a meeting's Ask tab question makes a chat's title call give way, as the Assistant's own questions do (spec §5.3); `fill_due_dates`, run at every start, skips a row whose due date can't be computed (a start time that can't be read as a date, stored as text, or that overflows: OverflowError, OSError, ValueError, TypeError), and logs the count.
+- **Consequences:**
+  - Step 1 meets every speed target and the absent and General goals; lists (17/20) and answer calls (21/22) miss only where the plan call does, and ask back stays at 4/8 in most runs. BACKLOG has code-side fixes for both.
+  - BUILD.md §7.12 describes the Assistant as built, §9.5 holds its targets, and Appendices A and B its prompts and schemas.

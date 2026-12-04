@@ -4,8 +4,8 @@ the meeting's shared system message while the owner types; for a call too long t
 loads the model and embeds the call's parts instead. Each of the two meetings asked most
 recently keeps its embedder for the session, so a long call's parts are embedded once.
 
-One question at a time is the `JobSlot`, which a person's prep brief takes too (Plan C): while
-either is being written, the other is refused as "busy" (BUILD.md §8.3).
+One question at a time is the `JobSlot`, which an assistant reply takes too: while either is
+being written, the other is refused as "busy" (BUILD.md §8.3).
 
 Nothing slow, and no event, runs while holding the lock. Question and answer text go only to the
 owner's window and the database; logs get codes and counts.
@@ -50,7 +50,7 @@ from evra.store.questions import QuestionStore, StoredQuestion
 log = structlog.get_logger(__name__)
 
 # Why a question is not taken, checked in this order: bad input, a recording under way, a note
-# being written (RC11), another question or brief, then a meeting with nothing transcribed.
+# being written (RC11), another question or a reply, then a meeting with nothing transcribed.
 AskRefusal = Literal["invalid", "recording", "note", "busy", "no_transcript"]
 PREPARE_EVERY_S = 240.0
 EMBEDDERS_KEPT = 2  # meetings whose vectors stay in memory, the most recently asked
@@ -74,15 +74,18 @@ class AskService:
         provider_factory: Callable[[LlmSettings], LlmProvider] = OllamaProvider,
         clock: Callable[[], float] = time.monotonic,
         slot: JobSlot | None = None,
+        title_gives_way: Callable[[], bool] = lambda: False,
     ) -> None:
         self._paths = paths
+        # an Assistant chat's title call gives way, the slot then taken (spec §5.3, app.py)
+        self._title_gives_way = title_gives_way
         self._llm = llm
         self._emit = emit
         self._recording_busy = recording_busy
         self._note_busy = note_busy  # a note being written (app.py)
         self._provider_factory = provider_factory
         self._clock = clock
-        self._slot = slot or JobSlot()  # shared with the prep brief (app.py)
+        self._slot = slot or JobSlot()  # shared with the Assistant (app.py)
         self._lock = threading.Lock()
         self._preparing = False
         self._prepared: dict[str, float] = {}
@@ -96,7 +99,7 @@ class AskService:
             return {"ok": False, "reason": "recording"}
         if self._note_busy():
             return {"ok": False, "reason": "note"}
-        if not self._slot.take():
+        if not self._slot.take() and not self._title_gives_way():
             return {"ok": False, "reason": "busy"}
         late = "recording" if self._recording_busy() else "note" if self._note_busy() else None
         if late is not None:  # one began between those checks and the take: it goes first
@@ -158,7 +161,7 @@ class AskService:
             conn.close()
 
     def shutdown(self) -> None:
-        """The window closed: no question (and, through the shared slot, no brief) starts."""
+        """The window closed: no question (and, through the shared slot, no reply) starts."""
         self._slot.close()
 
     # --- internals -------------------------------------------------------------------------

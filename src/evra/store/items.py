@@ -11,12 +11,18 @@ import json
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date, datetime
 from typing import Literal
 
+import structlog
+
+from evra.notes.due import resolve_due
 from evra.notes.extract import ALL_KINDS, CheckedItem, ItemKind, is_repeat
 from evra.store.meetings import new_id, now_ms
 from evra.store.people import Person
 from evra.store.speakers import OneOnOne, SpeakerStore
+
+log = structlog.get_logger(__name__)
 
 ItemStatus = Literal["open", "done", "dismissed"]
 STATUSES: tuple[ItemStatus, ...] = ("open", "done", "dismissed")
@@ -46,7 +52,21 @@ class Promise:
     id: str
     text: str
     due: str | None
+    due_on: str | None  # the date `due` names, ISO, read against its meeting's day
     owner: Literal["You", "Them"]
+    meeting_id: str
+    meeting_title: str
+    started_at: int
+    person: Person | None
+    utterance_id: str | None
+    start_ms: int | None
+
+
+@dataclass(frozen=True)
+class Record:
+    id: str
+    kind: ItemKind
+    text: str
     meeting_id: str
     meeting_title: str
     started_at: int
@@ -61,6 +81,20 @@ class _Earlier:
     citations: tuple[str, ...]
     status: str
     changed_at: int | None
+
+
+def _local_day(started_at_ms: int) -> date | None:
+    """The meeting's local day; None for a start time no date can be made of (a corrupt row)."""
+    try:
+        return datetime.fromtimestamp(started_at_ms / 1000).date()
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _due_on(phrase: str | None, started_at_ms: int) -> str | None:
+    day = _local_day(started_at_ms)
+    found = None if day is None else resolve_due(phrase, day)
+    return None if found is None else found.isoformat()
 
 
 def _speaker(pair: OneOnOne | None, owner: str | None) -> str | None:
@@ -90,6 +124,9 @@ class ItemStore:
         owned = any(i.owner is not None for i in items)
         pair = SpeakerStore(self._conn).one_on_one(meeting_id) if owned else None
         earlier = self._earlier_actions(meeting_id, generation_id)
+        started = self._conn.execute(
+            "SELECT started_at FROM meeting WHERE id = ?", (meeting_id,)
+        ).fetchone()
         for item in items:
             owner = _speaker(pair, item.owner)
             citations = json.dumps(list(item.citations))
@@ -97,8 +134,8 @@ class ItemStore:
                 status, changed_at = _carried(earlier, item)
                 self._conn.execute(
                     "INSERT INTO action_item (id, meeting_id, generation_id, text,"
-                    " owner_speaker_id, due, status, confidence, citations_json,"
-                    " status_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " owner_speaker_id, due, due_on, status, confidence, citations_json,"
+                    " status_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         new_id(),
                         meeting_id,
@@ -106,6 +143,7 @@ class ItemStore:
                         item.text,
                         owner,
                         item.due,
+                        None if started is None else _due_on(item.due, started["started_at"]),
                         status,
                         item.confidence,
                         citations,
@@ -119,6 +157,33 @@ class ItemStore:
                 " citations_json) VALUES (?, ?, ?, ?, ?, ?)",
                 (new_id(), meeting_id, generation_id, item.text, owner, citations),
             )
+
+    def fill_due_dates(self) -> int:
+        """Read `due_on` for every action item with a due phrase and no date yet (notes saved
+        before the column existed); the count of those it found a date for."""
+        rows = self._conn.execute(
+            "SELECT a.id, a.due, m.started_at FROM action_item a"
+            " JOIN meeting m ON m.id = a.meeting_id"
+            " WHERE a.due IS NOT NULL AND a.due_on IS NULL"
+        ).fetchall()
+        filled = skipped = 0
+        for r in rows:
+            try:  # it runs at every start: a row no date can be read for never fails it
+                day = _local_day(r["started_at"])
+                due_on = None if day is None else _due_on(r["due"], r["started_at"])
+            except (OverflowError, OSError, ValueError, TypeError):
+                day = None
+            if day is None:
+                skipped += 1
+                continue
+            if due_on is not None:
+                self._conn.execute(
+                    "UPDATE action_item SET due_on = ? WHERE id = ?", (due_on, r["id"])
+                )
+                filled += 1
+        if skipped:
+            log.warning("due_dates_skipped", count=skipped)
+        return filled
 
     def for_generation(self, generation_id: str) -> list[StoredItem]:
         """A generation's items: action items, then decisions, then open questions, each in the
@@ -173,8 +238,8 @@ class ItemStore:
 
     def _promises(self, status: str, order: str) -> list[Promise]:
         rows = self._conn.execute(
-            "SELECT a.id, a.text, a.due, a.citations_json, s.label AS owner, m.id AS meeting_id,"
-            " m.title, m.started_at FROM action_item a"
+            "SELECT a.id, a.text, a.due, a.due_on, a.citations_json, s.label AS owner,"
+            " m.id AS meeting_id, m.title, m.started_at FROM action_item a"
             " JOIN generation g ON g.id = a.generation_id AND g.is_current = 1"
             " JOIN speaker s ON s.id = a.owner_speaker_id"
             " JOIN meeting m ON m.id = a.meeting_id"
@@ -192,6 +257,7 @@ class ItemStore:
                     id=r["id"],
                     text=r["text"],
                     due=r["due"],
+                    due_on=r["due_on"],
                     owner="You" if r["owner"] == "You" else "Them",
                     meeting_id=r["meeting_id"],
                     meeting_title=r["title"],
@@ -202,6 +268,36 @@ class ItemStore:
                 )
             )
         return promises
+
+    def current_records(self, kind: Literal["decision", "open_question"]) -> list[Record]:
+        """Every decision or open question from each meeting's current note only, newest meeting
+        first and in the note's order, each with the first transcript line it cites."""
+        table = _TABLES[kind][0]
+        rows = self._conn.execute(
+            f"SELECT a.id, a.text, a.citations_json, m.id AS meeting_id, m.title, m.started_at"
+            f" FROM {table} a JOIN generation g ON g.id = a.generation_id AND g.is_current = 1"
+            f" JOIN meeting m ON m.id = a.meeting_id ORDER BY {_NOTE_ORDER}"
+        ).fetchall()
+        cited = {r["id"]: json.loads(r["citations_json"]) for r in rows}
+        starts = self._line_starts([c for ids in cited.values() for c in ids])
+        people = SpeakerStore(self._conn).people_by_meeting()
+        records: list[Record] = []
+        for r in rows:
+            line = next((c for c in cited[r["id"]] if c in starts), None)
+            records.append(
+                Record(
+                    r["id"],
+                    kind,
+                    r["text"],
+                    r["meeting_id"],
+                    r["title"],
+                    r["started_at"],
+                    people.get(r["meeting_id"]),
+                    line,
+                    None if line is None else starts[line],
+                )
+            )
+        return records
 
     def _line_starts(self, cited: Sequence[str]) -> dict[str, int]:
         """When each cited line starts, for lines in their meeting's current transcript (a

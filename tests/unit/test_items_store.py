@@ -1,8 +1,10 @@
 import sqlite3
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 
 import pytest
+from structlog.testing import capture_logs
 
 from evra.notes.extract import CheckedItem
 from evra.notes.validate import CheckedBullet, CheckedNote
@@ -89,6 +91,103 @@ def test_items_saved_with_the_generation(conn: sqlite3.Connection) -> None:
     assert row["confidence"] == 0.9 and row["status_changed_at"] is None
     assert conn.execute("SELECT raised_by_speaker_id FROM open_question").fetchone()[0] == pair.them
     assert conn.execute("SELECT made_by_speaker_id FROM decision").fetchone()[0] is None
+
+
+def _set_day(conn: sqlite3.Connection, mid: str, day: datetime) -> None:
+    conn.execute(
+        "UPDATE meeting SET started_at = ? WHERE id = ?", (int(day.timestamp() * 1000), mid)
+    )
+
+
+def _due_item(due: str | None) -> CheckedItem:
+    return CheckedItem("action_item", "Send the vendor quote", ("u1",), "You", due, 0.9)
+
+
+def test_save_sets_due_on(conn: sqlite3.Connection) -> None:
+    mid, vid = _meeting(conn)
+    _set_day(conn, mid, datetime(2026, 11, 2, 23, 30))  # Monday, late: the local day counts
+    _save(conn, mid, vid, [_due_item("by Friday"), _due_item("soon"), _due_item(None)])
+    rows = conn.execute("SELECT due, due_on FROM action_item ORDER BY rowid").fetchall()
+    assert [(r["due"], r["due_on"]) for r in rows] == [
+        ("by Friday", "2026-11-06"),
+        ("soon", None),
+        (None, None),
+    ]
+
+
+def test_fill_due_dates_reads_older_rows(conn: sqlite3.Connection) -> None:
+    mid, vid = _meeting(conn)
+    _set_day(conn, mid, datetime(2026, 11, 2, 9, 0))
+    _save(conn, mid, vid, [_due_item(None)])
+    conn.execute("UPDATE action_item SET due = 'next week', due_on = NULL")
+    items = ItemStore(conn)
+    assert items.fill_due_dates() == 1
+    assert conn.execute("SELECT due_on FROM action_item").fetchone()[0] == "2026-11-13"
+    assert items.fill_due_dates() == 0
+
+
+def test_a_meeting_whose_start_cannot_be_read_is_skipped(conn: sqlite3.Connection) -> None:
+    """fill_due_dates runs at every start (app.py): a start time no date can be made of skips its
+    rows and is logged without content, and the app still opens (final review W5)."""
+    good, good_v = _meeting(conn)
+    _set_day(conn, good, datetime(2026, 11, 2, 9, 0))
+    _save(conn, good, good_v, [_due_item(None)])
+    bad, bad_v = _meeting(conn)
+    _save(conn, bad, bad_v, [_due_item(None)])
+    conn.execute("UPDATE meeting SET started_at = ? WHERE id = ?", (10**18, bad))  # far past 9999
+    conn.execute("UPDATE action_item SET due = 'next week', due_on = NULL")
+    with capture_logs() as logs:
+        assert ItemStore(conn).fill_due_dates() == 1
+    dates = conn.execute(
+        "SELECT meeting_id, due_on FROM action_item ORDER BY meeting_id = ?", (bad,)
+    ).fetchall()
+    assert [(r[0], r[1]) for r in dates] == [(good, "2026-11-13"), (bad, None)]
+    assert [(e["event"], e["count"]) for e in logs] == [("due_dates_skipped", 1)]
+    # a note saved for that meeting keeps its items, with no date
+    _save(conn, bad, bad_v, [_due_item("by Friday")])
+
+
+def _one_due(conn: sqlite3.Connection, started_at: object) -> str:
+    mid, vid = _meeting(conn)
+    _save(conn, mid, vid, [_due_item(None)])
+    conn.execute("UPDATE meeting SET started_at = ? WHERE id = ?", (started_at, mid))
+    conn.execute(
+        "UPDATE action_item SET due = 'next week', due_on = NULL WHERE meeting_id = ?", (mid,)
+    )
+    return mid
+
+
+def test_a_start_stored_as_text_is_skipped(conn: sqlite3.Connection) -> None:
+    """re-review R2: a start time stored as text (TypeError) skips its rows, at every start."""
+    _one_due(conn, "2026-11-02")
+    with capture_logs() as logs:
+        assert ItemStore(conn).fill_due_dates() == 0
+    assert conn.execute("SELECT due_on FROM action_item").fetchone()[0] is None
+    assert [(e["event"], e["count"]) for e in logs] == [("due_dates_skipped", 1)]
+
+
+def test_a_date_that_overflows_is_skipped(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """re-review R2: a start near the year 9999 can overflow while its due date is read (resolve_due
+    guards its own sums, so the overflow is made here); the row is skipped, not the start."""
+
+    def overflows(_phrase: str | None, _day: object) -> None:
+        raise OverflowError("date value out of range")
+
+    _one_due(conn, int(datetime(2999, 12, 30, 9, 0).timestamp() * 1000))
+    monkeypatch.setattr("evra.store.items.resolve_due", overflows)
+    with capture_logs() as logs:
+        assert ItemStore(conn).fill_due_dates() == 0
+    assert [(e["event"], e["count"]) for e in logs] == [("due_dates_skipped", 1)]
+
+
+def test_promise_carries_due_on(conn: sqlite3.Connection) -> None:
+    mid, vid = _meeting(conn)
+    _set_day(conn, mid, datetime(2026, 11, 2, 9, 0))
+    _save(conn, mid, vid, [_due_item("tomorrow")])
+    (promise,) = ItemStore(conn).open_promises()
+    assert (promise.due, promise.due_on) == ("tomorrow", "2026-11-03")
 
 
 def test_a_note_whose_items_cannot_be_saved_is_not_saved(conn: sqlite3.Connection) -> None:
@@ -301,3 +400,33 @@ def test_set_aside_promises_are_listed_apart(
     assert items.set_status(quote2.id, "open")
     assert [p.id for p in items.set_aside_promises()] == [fix2.id]
     assert [p.id for p in items.open_promises()] == [quote2.id]
+
+
+def test_current_records(conn: sqlite3.Connection) -> None:
+    first, vid1 = _meeting(conn)
+    second, vid2 = _meeting(conn)
+    _set_day(conn, first, datetime(2026, 11, 2, 10))
+    _set_day(conn, second, datetime(2026, 11, 9, 10))
+    decision = CheckedItem("decision", "Go with the annual plan.", ("u1",), None, None, None)
+    asked = CheckedItem("open_question", "Who owns the review?", ("u2",), "Them", None, None)
+    _save(conn, first, vid1, [decision, asked])
+    _save(conn, second, vid2, [action("Send the quote", ["u1"])])
+    _save(
+        conn,
+        second,
+        vid2,
+        [
+            CheckedItem("decision", "Keep the old vendor.", ("u1",), None, None, None),
+            CheckedItem("decision", "Pay monthly.", ("u2",), None, None, None),
+        ],
+    )
+    store = ItemStore(conn)
+    assert [r.text for r in store.current_records("decision")] == [
+        "Keep the old vendor.",
+        "Pay monthly.",
+        "Go with the annual plan.",
+    ]
+    assert [(r.kind, r.text, r.meeting_id) for r in store.current_records("open_question")] == [
+        ("open_question", "Who owns the review?", first)
+    ]
+    assert store.current_records("decision")[0].person is None

@@ -37,7 +37,9 @@ CITATION_RE = re.compile(r"^(u:[\w-]+|user|n:[\w-]+|m:\d+|d:\d+|w:\d+|g)$")
 _NOTE_LABEL = r"(?:n|user)[.:]\d+"
 _NOTE_CITATION = re.compile(rf"^{_NOTE_LABEL}$")
 _CITED = rf"(?:u:[\w-]+|m:\d+|{_NOTE_LABEL}|user)"
-_INLINE = re.compile(rf"\s*\[({_CITED}(?:\s*,\s*{_CITED})*)\]")
+_CITED_LIST = rf"{_CITED}(?:\s*,\s*{_CITED})*"
+# "[u:3]" or "(m:2)" in the text moves out; round brackets hold m: only, so "(user)" stays text
+_INLINE = re.compile(rf"\s*(?:\[({_CITED_LIST})\]|\((m:\d+(?:\s*,\s*m:\d+)*)\))")
 _WORD = re.compile(rf"[A-Za-z0-9]+(?:['{_RSQUO}][A-Za-z]+)?")
 _NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
 _CAPITALISED = re.compile(r"\b[A-Z][A-Za-z]+\b")
@@ -219,7 +221,7 @@ def _names(text: str, vocabulary: _Vocabulary) -> set[str]:
 def _citations(bullet: NoteBullet) -> tuple[str, list[str]]:
     raw = list(bullet.citations)
     for match in _INLINE.finditer(bullet.text):
-        raw.extend(part.strip() for part in match.group(1).split(","))
+        raw.extend(part.strip() for part in (match.group(1) or match.group(2)).split(","))
     text = " ".join(_INLINE.sub("", bullet.text).split())
     return text, [c.strip().strip("[]").strip() for c in raw]
 

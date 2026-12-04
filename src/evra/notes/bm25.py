@@ -32,6 +32,12 @@ class Bm25:
         for counts in self._counts:
             frequency.update(counts.keys())
         self._idf = {t: math.log(1 + (n - df + 0.5) / (df + 0.5)) for t, df in frequency.items()}
+        self._unseen_idf = math.log(1 + (n + 0.5) / 0.5)  # df 0: the highest IDF there is
+
+    def idf(self, term: str) -> float:
+        """The term's IDF; a term no document holds gets the highest this corpus allows (df 0).
+        An average-length document holding the term once scores exactly this."""
+        return self._idf.get(term, self._unseen_idf)
 
     def scores(self, query: Sequence[str]) -> list[float]:
         terms = set(query)

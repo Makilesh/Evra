@@ -16,9 +16,12 @@ from evra.notes.brief import (
     brief_settings,
     write_brief,
 )
+from evra.notes.brief_sources import _record_kinds, open_records_text, owed
 from evra.notes.context import LOOKALIKE_GT, LOOKALIKE_LT
 from evra.notes.errors import NoteTooLong
+from evra.notes.extract import ALL_KINDS
 from evra.notes.validate import CheckedBullet, Grounder
+from evra.store.items import StoredItem
 from tests.unit.notes.fakes import FakeProvider
 
 LAST = datetime(2026, 11, 24, 10, 0).timestamp() * 1000
@@ -70,6 +73,13 @@ def test_brief_cites_meetings() -> None:
     )
     assert result.sources == tuple(SOURCES)
     assert (result.model, result.prompt_version) == ("fake:1b", "a13-v3")  # no A0: not one meeting
+    # what the catch-up answer reports: the points the check removed and the call's counts
+    assert (result.dropped, result.tokens_in, result.tokens_out, result.cached_tokens) == (
+        1,
+        100,
+        50,
+        0,
+    )
     [call] = provider.calls
     system, user = call
     assert (system.role, user.role) == ("system", "user")
@@ -327,6 +337,32 @@ def test_the_brief_reads_three_meetings_with_a_short_reply_and_wait() -> None:
     assert (settings.model, settings.num_ctx, settings.keep_alive) == ("fake:1b", 32768, "30s")
     thinking = brief_settings(llm.model_copy(update={"think": True}))
     assert thinking.max_output_tokens == 4096  # thinking needs the note's room
+
+
+def test_a_task_is_led_once_by_who_owes_it_and_says_its_due_date_once() -> None:
+    """A note's open task as the brief reads it (A13 v3's only source of promises)."""
+    assert owed("Send the quote", "You", "by Friday") == "You: Send the quote (due by Friday)"
+    assert owed("Them: tell marketing", "Them", None) == "Them: tell marketing"
+    assert owed("you : book the room by Monday", "You", "by Monday") == (
+        "You: book the room by Monday"
+    )
+    assert owed("Share the deck", None, "soon") == "Share the deck (due soon)"  # no one took it
+
+
+def test_a_note_from_a_removed_template_lists_its_records_in_the_kinds_own_order() -> None:
+    """A note keeps its template's id; a template removed since gives no section order, so its
+    records are read in the kinds' own order (tasks, decisions, questions)."""
+    assert _record_kinds("a-template-since-removed") == list(ALL_KINDS)
+    items = [
+        StoredItem("q", "open_question", "Can the limit go to 500?", None, None, ("u",), "open"),
+        StoredItem("d", "decision", "Hire two contractors.", None, None, ("u",), "open"),
+        StoredItem("t", "action_item", "Send the quote", "You", "Friday", ("u",), "open"),
+    ]
+    assert open_records_text(items, "a-template-since-removed").splitlines() == [
+        "- You: Send the quote (due Friday)",
+        "- Decision: Hire two contractors.",
+        "- Open question: Can the limit go to 500?",
+    ]
 
 
 def test_grounder_without_nearby() -> None:

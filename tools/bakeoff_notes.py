@@ -34,15 +34,23 @@ import contextlib
 import json
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from evra.config import LlmSettings
 from evra.console import safe_console
+from evra.llm.cancel import Cancel
 from evra.llm.ollama import OllamaProvider
-from evra.llm.provider import ChatMessage, ChatResult, LlmError, LlmProvider
+from evra.llm.provider import (
+    ChatChunk,
+    ChatMessage,
+    ChatResult,
+    LlmError,
+    LlmProvider,
+    Sampling,
+)
 from evra.llm.schemas import NoteBullet, NoteDraft
 from evra.notes.context import build_context
 from evra.notes.extract import CheckedItem, Extraction
@@ -151,11 +159,33 @@ class Recorder:
         schema: Mapping[str, Any],
         *,
         max_output_tokens: int | None = None,
+        cancel: Cancel | None = None,
     ) -> ChatResult:
-        result = self.inner.chat_json(model, messages, schema, max_output_tokens=max_output_tokens)
+        result = self.inner.chat_json(
+            model, messages, schema, max_output_tokens=max_output_tokens, cancel=cancel
+        )
         self.replies.append(result.content)
         self.calls.append((messages[-1].content[:80], result.seconds, result.tokens_out))
         return result
+
+    def chat_stream(
+        self,
+        model: str,
+        messages: Sequence[ChatMessage],
+        *,
+        sampling: Sampling,
+        think: bool,
+        max_output_tokens: int,
+        cancel: Cancel | None = None,
+    ) -> Iterator[ChatChunk]:
+        return self.inner.chat_stream(
+            model,
+            messages,
+            sampling=sampling,
+            think=think,
+            max_output_tokens=max_output_tokens,
+            cancel=cancel,
+        )
 
     def embed(self, model: str, texts: Sequence[str]) -> list[list[float]]:
         return self.inner.embed(model, texts)
@@ -165,6 +195,9 @@ class Recorder:
 
     def load(self, model: str) -> None:
         self.inner.load(model)
+
+    def gpu_share(self, model: str) -> float | None:
+        return self.inner.gpu_share(model)
 
 
 def load_case(path: Path) -> Case:

@@ -34,8 +34,11 @@ def default_steps() -> list[Step]:
     uv = shutil.which("uv") or "uv"
     npm = shutil.which("npm") or "npm"
     steps = [
-        Step("ruff lint", [uv, "run", "python", "-m", "ruff", "check", "."]),
-        Step("ruff format", [uv, "run", "python", "-m", "ruff", "format", "--check", "."]),
+        Step("ruff lint", [uv, "run", "python", "-m", "ruff", "check", "--no-cache", "."]),
+        Step(
+            "ruff format",
+            [uv, "run", "python", "-m", "ruff", "format", "--check", "--no-cache", "."],
+        ),
         Step("mypy", [uv, "run", "python", "-m", "mypy"]),
         Step("pytest", [uv, "run", "python", "-m", "pytest", "-q"]),
         Step("frontend lint", [npm, "--prefix", "frontend", "run", "lint"]),

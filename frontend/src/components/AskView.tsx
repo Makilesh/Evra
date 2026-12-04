@@ -28,16 +28,16 @@ export function AskView({ questions, utterances, isLive, noteWriting = false, on
   const [announced, setAnnounced] = useState("");
 
   // A question refused while a recording or a note ran can be asked once the note job ends, with
-  // its note or without (RC14, as on a person's page), so its refusal goes then.
+  // its note or without (RC14), so its refusal goes then.
   const [wasWriting, setWasWriting] = useState(noteWriting);
   if (noteWriting !== wasWriting) {
     setWasWriting(noteWriting);
     if (!noteWriting && (refusal === "recording" || refusal === "note")) setRefusal(null);
   }
-  // One slot serves questions and briefs, so a busy refusal is stale once either ends.
+  // One slot serves questions and Assistant replies, so a busy refusal is stale once either ends.
   useEffect(() => {
     const clear = () => setRefusal((r) => (r === "busy" ? null : r));
-    const offs = [onEvent("question.updated", clear), onEvent("brief.updated", clear)];
+    const offs = [onEvent("question.updated", clear), onEvent("chats.changed", clear)];
     return () => offs.forEach((off) => off());
   }, []);
   const busy = isLive || questions.some((q) => q.state === "asking");

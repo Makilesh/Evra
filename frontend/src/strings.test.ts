@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { AskFailureReason, BriefFailureReason } from "@/bridge";
+import type { AskFailureReason, Stage } from "@/bridge";
 import {
   askFailureText,
   askRefusalText,
-  briefFailureText,
   canAskAgain,
   canRetry,
   noteFailureText,
@@ -57,7 +56,7 @@ describe("asking", () => {
 
   it("says why a question was not asked", () => {
     expect(askRefusalText("invalid")).toBe("Type a question of up to 500 characters.");
-    expect(askRefusalText("busy")).toBe("Evra is busy answering a question or writing a brief. Ask again when it's done.");
+    expect(askRefusalText("busy")).toBe("Evra is still answering another question.");
     expect(askRefusalText("recording")).toBe("You can ask once the recording ends.");
     expect(askRefusalText("note")).toBe("You can ask once the note is written.");
     expect(askRefusalText("no_transcript")).toBe("There's no transcript to ask about yet.");
@@ -93,34 +92,66 @@ describe("note stages", () => {
   });
 });
 
-describe("people and briefs", () => {
-  it("counts a person's open promises both ways, leaving out a side with none", () => {
-    expect(strings.promisedCounts(2, 1)).toBe("You promised 2 · They promised 1");
-    expect(strings.promisedCounts(0, 3)).toBe("They promised 3");
-    expect(strings.promisedCounts(1, 0)).toBe("You promised 1");
-    expect(strings.promisedCounts(0, 0)).toBe("");
+describe("the Assistant's counts", () => {
+  it("agree with their numbers", () => {
+    expect(strings.countLine("promises", 4, 3, "16–22 Nov")).toBe("4 open promises from 3 meetings, 16–22 Nov");
+    expect(strings.countLine("promises", 1, 1, "all dates")).toBe("1 open promise from 1 meeting, all dates");
+    expect(strings.countLine("promises", 0, 0, "16–22 Nov")).toBe("No open promises, 16–22 Nov");
+    expect(strings.countLine("decisions", 2, 1, "9–15 Nov")).toBe("2 decisions from 1 meeting, 9–15 Nov");
+    expect(strings.countLine("open_questions", 1, 2, "all dates")).toBe("1 open question from 2 meetings, all dates");
+    expect(strings.countLine("meetings", 1, 1, "all dates")).toBe("1 meeting, all dates");
+    expect(strings.countLine("meetings", 0, 0, "16–22 Nov")).toBe("No meetings, 16–22 Nov");
+    expect(strings.doneSince(2)).toBe("2 done or set aside since");
   });
 
-  it("dates a brief, and waits for a recording or a note", () => {
-    expect(strings.briefWritten("Tue 3 Nov")).toBe("Written Tue 3 Nov");
-    expect(strings.briefAfterRecording).toBe("You can write a brief once the recording ends.");
-    expect(strings.briefAfterNote).toBe("You can write a brief once the note is written.");
-  });
-
-  it("explains a failed brief in brief words, sharing the Ollama texts with the note", () => {
-    expect(briefFailureText("cut_off")).toBe("The model ran out of room while writing the brief.");
-    expect(briefFailureText("invalid")).toBe("The model didn't return a valid brief.");
-    // ticking promises can't shorten it: a brief reads three notes, each with a room of its own
-    expect(briefFailureText("too_long")).toBe(
-      "The notes of your 1:1s with them are too long for a brief with the model's settings.",
+  it("say overdue and whose promises when the list is only those", () => {
+    const line = (n: number, side: "you" | "them" | "both", overdue: boolean) =>
+      strings.countLine("promises", n, 7, "all dates", { side, overdue });
+    expect(line(13, "both", true)).toBe("13 overdue promises from 7 meetings, all dates");
+    expect(line(1, "both", true)).toBe("1 overdue promise from 7 meetings, all dates");
+    expect(line(0, "both", true)).toBe("No overdue promises, all dates");
+    expect(line(4, "you", false)).toBe("4 open promises of yours from 7 meetings, all dates");
+    expect(line(4, "them", false)).toBe("4 open promises to you from 7 meetings, all dates");
+    expect(line(2, "you", true)).toBe("2 overdue promises of yours from 7 meetings, all dates");
+    expect(line(0, "them", true)).toBe("No overdue promises to you, all dates");
+    expect(line(4, "both", false)).toBe("4 open promises from 7 meetings, all dates");
+    // only promises have a side
+    expect(strings.countLine("decisions", 2, 1, "9–15 Nov", { side: "you", overdue: false })).toBe(
+      "2 decisions from 1 meeting, 9–15 Nov",
     );
-    expect(briefFailureText("timeout")).toBe("The model took too long to write the brief.");
-    expect(briefFailureText("ollama_down")).toBe(noteFailureText("ollama_down"));
-    expect(briefFailureText("cloud_model")).toBe(noteFailureText("cloud_model"));
-    expect(briefFailureText("model_missing")).toBe(askFailureText("model_missing"));
-    const reasons: BriefFailureReason[] = ["too_long", "nothing_supported", "no_transcript", "llm_error", "unknown"];
-    for (const reason of [...reasons, undefined]) {
-      expect(briefFailureText(reason)).toMatch(/brief/);
-    }
+  });
+
+  it("say what was read: notes, or the lines of meetings", () => {
+    expect(strings.coverage(9, "1–30 Nov", 3, "notes")).toBe("Searched 9 meetings · 1–30 Nov · read 3 notes");
+    expect(strings.coverage(1, "all dates", 1, "notes")).toBe("Searched 1 meeting · all dates · read 1 note");
+    expect(strings.coverage(9, "1–30 Nov", 1, "lines")).toBe("Searched 9 meetings · 1–30 Nov · read lines from 1 meeting");
+    expect(strings.notFound(8, "1–30 Nov")).toBe("Searched 8 meetings, 1–30 Nov: nothing on this.");
+    expect(strings.notFound(1, "all dates")).toBe("Searched 1 meeting, all dates: nothing on this.");
+    expect(strings.pointsRemoved(4, "notes")).toBe("4 points removed: not in the notes");
+    expect(strings.pointsRemoved(1, "lines")).toBe("1 point removed: not in what was said");
+  });
+
+  it("name each step of an answer", () => {
+    const step = (stage: Stage, count: number | null, source: "notes" | "lines" = "notes") =>
+      strings.assistantStage(stage, count, source);
+    expect(step("planning", null)).toBe("Planning");
+    expect(step("reading", 3)).toBe("Reading 3 notes");
+    expect(step("reading", 1)).toBe("Reading 1 note");
+    expect(step("reading", null)).toBe("Reading notes"); // a catch-up
+    expect(step("reading", 2, "lines")).toBe("Reading lines from 2 meetings");
+    expect(step("checking", 4)).toBe("Checking 4 points");
+    expect(step("checking", 1)).toBe("Checking 1 point");
+    expect(step("folding", null)).toBe("Folding earlier turns");
+    expect(step("writing", null)).toBe("Writing");
+    expect(step("loading", null)).toBe("Loading the model…");
+  });
+});
+
+describe("the person behind a meeting's 'with' line", () => {
+  it("names them in the rename and remove controls", () => {
+    expect(strings.renameEverywhere("Priya")).toBe("Rename Priya everywhere");
+    expect(strings.removeFromAll("Priya")).toBe("Remove Priya from all meetings");
+    expect(strings.removeConfirm("Priya")).toBe("Remove Priya from all meetings? They will show as Them again.");
+    expect(strings.removeFailed).toBe("Evra couldn't remove them. Try again.");
   });
 });

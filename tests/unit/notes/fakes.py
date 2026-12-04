@@ -3,10 +3,12 @@ import math
 import re
 import sqlite3
 import zlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
-from evra.llm.provider import ChatMessage, ChatResult
+from evra.llm.cancel import Cancel
+from evra.llm.provider import ChatChunk, ChatMessage, ChatResult, Sampling
+from evra.llm.stream import stop_if_set
 from evra.notes.validate import CheckedBullet, CheckedNote, CheckedSection
 from evra.store.meetings import MeetingStore, Utterance
 from evra.store.notes import NoteStore
@@ -76,10 +78,21 @@ def _hash_vector(text: str, dims: int = 64) -> list[float]:
     return [x / norm for x in vector]
 
 
+STREAM_CHARS = 5  # a string in `FakeProvider.streams` is sent this many characters a chunk
+
+
 class FakeProvider:
     name = "fake"
 
-    def __init__(self, replies: list[str], tokens_in: int = 100, truncated: bool = False) -> None:
+    def __init__(
+        self,
+        replies: list[str],
+        tokens_in: int = 100,
+        truncated: bool = False,
+        *,
+        streams: list[str | list[ChatChunk]] | None = None,
+        gpu: float | None = 1.0,
+    ) -> None:
         self.replies = list(replies)
         self.truncated = truncated
         self.tokens_in = tokens_in
@@ -88,6 +101,11 @@ class FakeProvider:
         self.loaded: list[str] = []
         self.embed_calls: list[list[str]] = []
         self.reply_room: list[int | None] = []  # each chat call's own reply room, if any
+        # each chat_stream call's reply: a string is cut into chunks, then a done chunk
+        self.streams: list[str | list[ChatChunk]] = list(streams or [])
+        # each chat_stream call: (messages, sampling, think, max_output_tokens)
+        self.stream_calls: list[tuple[list[ChatMessage], Sampling, bool, int]] = []
+        self.gpu = gpu  # gpu_share's answer: None is "not loaded", below 1.0 partly on the CPU
 
     def load(self, model: str) -> None:
         self.loaded.append(model)
@@ -99,10 +117,52 @@ class FakeProvider:
         schema: Mapping[str, Any],
         *,
         max_output_tokens: int | None = None,
+        cancel: Cancel | None = None,
     ) -> ChatResult:
+        stop_if_set(cancel)  # stopped before it starts: nothing is sent or recorded
         self.calls.append(list(messages))
         self.reply_room.append(max_output_tokens)
         return ChatResult(self.replies.pop(0), self.tokens_in, 50, 0.5, self.truncated)
+
+    def chat_stream(
+        self,
+        model: str,
+        messages: Sequence[ChatMessage],
+        *,
+        sampling: Sampling,
+        think: bool,
+        max_output_tokens: int,
+        cancel: Cancel | None = None,
+    ) -> Iterator[ChatChunk]:
+        """The next of `streams`: a string as STREAM_CHARS-character text chunks and a done
+        chunk, a list as it is. A set `cancel` raises LlmCancelled before the next chunk."""
+        self.stream_calls.append((list(messages), sampling, think, max_output_tokens))
+        stream = self.streams.pop(0)
+        if isinstance(stream, str):
+            chunks = [
+                ChatChunk(stream[i : i + STREAM_CHARS]) for i in range(0, len(stream), STREAM_CHARS)
+            ]
+            chunks.append(
+                ChatChunk(
+                    done=True,
+                    tokens_in=self.tokens_in,
+                    tokens_out=50,
+                    seconds=0.5,
+                    truncated=self.truncated,
+                )
+            )
+        else:
+            chunks = list(stream)
+        return self._sent(chunks, cancel)
+
+    @staticmethod
+    def _sent(chunks: list[ChatChunk], cancel: Cancel | None) -> Iterator[ChatChunk]:
+        for chunk in chunks:
+            stop_if_set(cancel)
+            yield chunk
+
+    def gpu_share(self, model: str) -> float | None:
+        return self.gpu
 
     def embed(self, model: str, texts: Sequence[str]) -> list[list[float]]:
         self.embed_calls.append(list(texts))

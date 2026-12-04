@@ -163,15 +163,15 @@ it("prepares the meeting once on open", () => {
 it("shows a refusal", async () => {
   view({ onAsk: vi.fn(async () => "busy" as const) });
   await userEvent.click(screen.getByRole("button", { name: "What did I promise?" }));
-  expect(await screen.findByText("Evra is busy answering a question or writing a brief. Ask again when it's done.")).toBeInTheDocument();
+  expect(await screen.findByText("Evra is still answering another question.")).toBeInTheDocument();
 });
 
-it.each(["brief.updated", "question.updated"])("drops a busy refusal when %s arrives", async (event) => {
+it.each(["chats.changed", "question.updated"])("drops a busy refusal when %s arrives", async (event) => {
   view({ onAsk: vi.fn(async () => "busy" as const) });
   await userEvent.click(screen.getByRole("button", { name: "What did I promise?" }));
-  const sentence = "Evra is busy answering a question or writing a brief. Ask again when it's done.";
+  const sentence = "Evra is still answering another question.";
   expect(await screen.findByText(sentence)).toBeInTheDocument();
-  act(() => emit(event, { person_id: "p1", state: "written" }));
+  act(() => emit(event, {}));
   expect(screen.queryByText(sentence)).toBeNull();
 });
 

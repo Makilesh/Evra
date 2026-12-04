@@ -15,7 +15,7 @@ def test_build_app_creates_dirs_logs_and_migrated_db(tmp_path: Path) -> None:
     app = build_app(paths, debug=False)
     assert paths.db_path.exists()
     conn = connect(paths.db_path)
-    assert current_version(conn) == 4
+    assert current_version(conn) == 5
     conn.close()
     assert (paths.log_dir / "evra.log").exists()
     assert app.api.app_info()["name"] == "Evra"
@@ -175,6 +175,9 @@ def test_closing_the_window_shuts_the_meeting_service_down(
 
 
 def test_recover_runs_at_start(tmp_path: Path) -> None:
+    """Evra closed mid-answer: at the next start a question on the Ask tab, and an assistant
+    answer still asking or streaming, are failed / interrupted, never answering forever."""
+    from evra.store.chats import ChatStore
     from evra.store.meetings import MeetingStore
     from evra.store.migrate import migrate
     from evra.store.questions import QuestionStore
@@ -187,46 +190,92 @@ def test_recover_runs_at_start(tmp_path: Path) -> None:
         title="t", mode="one_on_one", situation="call_headphones", template="one_on_one"
     )
     qid = QuestionStore(conn).add(mid, "When?").id
+    chats = ChatStore(conn)
+    chat = chats.create(mode="general", title="Hi?")
+    asking = chats.add(chat.id, role="assistant", mode="general", state="asking").id
+    streaming = chats.add(chat.id, role="assistant", mode="general", state="streaming").id
+    answered = chats.add(chat.id, role="assistant", mode="general", state="answered").id
     conn.close()
     build_app(paths, debug=False)
     conn = connect(paths.db_path)
     stored = QuestionStore(conn).get(qid)
+    messages = {m.id: (m.state, m.reason) for m in ChatStore(conn).messages(chat.id)}
     conn.close()
     assert (stored.state, stored.reason) == ("failed", "interrupted")
+    assert messages == {
+        asking: ("failed", "interrupted"),
+        streaming: ("failed", "interrupted"),
+        answered: ("answered", None),
+    }
 
 
-def test_the_brief_and_asking_share_one_job_at_a_time(tmp_path: Path) -> None:
-    """The window's people calls reach the people service, which takes the same slot as asking:
-    once the app is closing, a brief is refused like a question."""
+def test_the_assistant_and_asking_share_one_job_at_a_time(tmp_path: Path) -> None:
+    """The window's assistant calls reach the assistant service, which takes the same slot as
+    asking: once the app is closing, a question there is refused like one on the Ask tab."""
     app = build_app(AppPaths.under(tmp_path), debug=False)
-    assert app.api.write_brief("nobody") == {"ok": False, "reason": "unknown"}
-    assert app.api.person_page("nobody") is None
+    assert app.api.ask_assistant(None, "general", "   ", True, None, None) == {
+        "ok": False,
+        "reason": "invalid",
+    }
+    assert app.api.list_chats() == [] and app.api.open_chat("nobody") is None
     app.asker.shutdown()
-    assert app.api.write_brief("nobody") == {"ok": False, "reason": "busy"}
+    assert app.api.ask_assistant(None, "general", "Hi?", True, None, None) == {
+        "ok": False,
+        "reason": "busy",
+    }
+    assert app.api.prepare_assistant("general") == {"ok": False}
 
 
-def test_a_brief_waits_for_a_recording_as_a_question_does(
+def test_the_assistant_waits_for_a_recording_as_a_question_does(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """RC9: one recording rule for both: while a recording stops, both are refused."""
     app = build_app(AppPaths.under(tmp_path), debug=False)
     monkeypatch.setattr(app.service, "state", lambda: {"state": "stopping"})
-    assert app.api.write_brief("nobody") == {"ok": False, "reason": "recording"}
-    assert app.api.ask_meeting("m", "When?") == {"ok": False, "reason": "recording"}
+    refused = {"ok": False, "reason": "recording"}
+    assert app.api.ask_assistant(None, "general", "Hi?", True, None, None) == refused
+    assert app.api.ask_meeting("m", "When?") == refused
 
 
-def test_asking_and_a_brief_wait_for_a_note_job(
+def test_asking_and_the_assistant_wait_for_a_note_job(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """RC11: one note-job check from app.py for both: while a note is written, both wait."""
     app = build_app(AppPaths.under(tmp_path), debug=False)
     monkeypatch.setattr(app.service, "state", lambda: {"state": "processing"})
-    assert app.api.write_brief("nobody") == {"ok": False, "reason": "note"}
-    assert app.api.ask_meeting("m", "When?") == {"ok": False, "reason": "note"}
+    refused = {"ok": False, "reason": "note"}
+    assert app.api.ask_assistant(None, "general", "Hi?", True, None, None) == refused
+    assert app.api.ask_meeting("m", "When?") == refused
 
 
-def test_one_slot_for_asking_the_brief_and_the_note_job(tmp_path: Path) -> None:
-    """app.py hands one slot to all three, so a note job waits for the question or the brief that
-    holds it (DECISIONS "A note job waits for a question or a brief")."""
+def test_one_slot_for_asking_the_assistant_and_the_note_job(tmp_path: Path) -> None:
+    """app.py hands one slot to all three, so a note job waits for the question or the reply
+    that holds it (DECISIONS "A note job waits for a question or a brief")."""
     app = build_app(AppPaths.under(tmp_path), debug=False)
-    assert app.service._slot is app.asker._slot is app.people._slot
+    assert app.service._slot is app.asker._slot is app.assistant._slot
+
+
+def test_closing_the_window_shuts_the_assistant_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from evra.services.assistant import AssistantService
+
+    closed: list[bool] = []
+    monkeypatch.setattr(AssistantService, "shutdown", lambda self: closed.append(True))
+
+    def fake_opener(
+        *,
+        url: str,
+        api: BridgeApi,
+        bus: EventBus,
+        debug: bool,
+        storage_dir: Path,
+        theme: str,
+    ) -> None:
+        return None
+
+    paths = AppPaths.under(tmp_path / "home")
+    code = run_app(
+        dev=False, debug=False, paths=paths, web_dir=_built_ui(tmp_path), opener=fake_opener
+    )
+    assert (code, closed) == (0, [True])

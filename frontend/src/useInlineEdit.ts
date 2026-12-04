@@ -1,4 +1,4 @@
-import { type ChangeEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type ChangeEvent, type FocusEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { strings } from "@/strings";
 
 interface InlineEditOptions<R> {
@@ -11,14 +11,18 @@ interface InlineEditOptions<R> {
   refusalText: (reason: R) => string | null;
   /** An empty draft is a save (who a 1:1 was with: no one); otherwise it asks for a name. */
   allowEmpty?: boolean;
+  /** The focus moving to this element (null: out of the window) leaves the input open; for
+   *  controls that belong to it. The caller closes it when the focus leaves them (`close`). */
+  keepsOpen?: (next: Element | null) => boolean;
 }
 
 /** One in-place name editor: a button opens an input; Enter saves the trimmed draft and Escape
- *  cancels, either putting the focus back on the button; a blur closes it. Every refusal says why
+ *  cancels, either putting the focus back on the button; a blur closes it, unless the focus moves
+ *  to something the caller says belongs to the input (`keepsOpen`). Every refusal says why
  *  under the input, which stays open (`aria-invalid`): the caller's words, else "type a name" for
  *  an empty one, else "couldn't save" (a refusal it has no words for, or a save that threw). A
  *  held Enter saves once and never opens the input again. */
-export function useInlineEdit<R>({ initial, save, refusalText, allowEmpty = false }: InlineEditOptions<R>) {
+export function useInlineEdit<R>({ initial, save, refusalText, allowEmpty = false, keepsOpen }: InlineEditOptions<R>) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(initial);
   const [refusal, setRefusal] = useState("");
@@ -87,8 +91,8 @@ export function useInlineEdit<R>({ initial, save, refusalText, allowEmpty = fals
       }
       if (event.key === "Escape") end(true);
     },
-    onBlur: () => {
-      if (open.current) end(false);
+    onBlur: (event: FocusEvent<HTMLInputElement>) => {
+      if (open.current && !keepsOpen?.(event.relatedTarget)) end(false);
     },
   };
   // Spread onto the button that opens the input (it gets the focus back). A held Enter's repeats
@@ -100,5 +104,14 @@ export function useInlineEdit<R>({ initial, save, refusalText, allowEmpty = fals
       if (event.repeat) event.preventDefault();
     },
   };
-  return { editing, refusal, refusalId, opener, input };
+  // Closes it, as a blur does or (`focusButton`) as Escape does; nothing when it is closed.
+  function close(focusButton = false) {
+    if (open.current) end(focusButton);
+  }
+  // Starts the draft over from `value`, with no refusal showing.
+  function reset(value: string) {
+    setDraft(value);
+    setRefusal("");
+  }
+  return { editing, refusal, refusalId, opener, input, close, reset };
 }

@@ -97,23 +97,48 @@ export function PromisesIcon(props: IconProps) {
   );
 }
 
-// Two people, one a step behind the other: the people you have 1:1s with.
-export function PeopleIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <circle cx="6" cy="5.25" r="2.25" />
-      <path d="M2.25 13c0-2.2 1.6-3.75 3.75-3.75s3.75 1.55 3.75 3.75" />
-      <path d="M10.25 3.15a2.25 2.25 0 0 1 0 4.2" />
-      <path d="M11.75 9.6c1.25.45 2 1.6 2 3.4" />
-    </Icon>
-  );
-}
-
 export function SearchIcon(props: IconProps) {
   return (
     <Icon {...props}>
       <circle cx="7" cy="7" r="4.25" />
       <path d="M10.25 10.25L13.5 13.5" />
+    </Icon>
+  );
+}
+
+// A speech bubble with two lines inside: the Assistant in the rail, and its Chats.
+export function ChatIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M3.75 2.75h8.5a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H7.5l-2.75 2.5v-2.5h-1a1.5 1.5 0 0 1-1.5-1.5v-5a1.5 1.5 0 0 1 1.5-1.5z" />
+      <path d="M5.25 5.75h5.5M5.25 8h3" />
+    </Icon>
+  );
+}
+
+export function PlusIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M8 3.25v9.5M3.25 8h9.5" />
+    </Icon>
+  );
+}
+
+// A circular arrow: an answer written again.
+export function RegenerateIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12.6 5A5.25 5.25 0 1 0 13.25 8" />
+      <path d="M12.85 1.9V5H9.75" />
+    </Icon>
+  );
+}
+
+// A down arrow, drawn at 12px: Jump to latest.
+export function DownIcon(props: IconProps) {
+  return (
+    <Icon width={12} height={12} {...props}>
+      <path d="M8 3v9.25M4.25 8.5L8 12.25l3.75-3.75" />
     </Icon>
   );
 }

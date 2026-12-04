@@ -1,14 +1,14 @@
 import { useEffect, useId, useState, type ReactNode, type Ref } from "react";
 import type { Levels, MicList, RecordingPhase, RecordingState } from "@/bridge";
 import { Banner } from "@/components/Banner";
-import { ChevronIcon, PeopleIcon, PromisesIcon, SettingsIcon } from "@/components/icons";
+import { ChatIcon, ChevronIcon, PromisesIcon, SettingsIcon } from "@/components/icons";
 import { LevelMeter } from "@/components/LevelMeter";
 import { formatClock } from "@/format";
 import { strings } from "@/strings";
 import type { StartError } from "@/useEvra";
 
-/** What the pad shows. "people" is the People page, or a person's page when one is chosen. */
-export type Page = "meeting" | "settings" | "promises" | "people";
+/** What the pad shows. */
+export type Page = "meeting" | "settings" | "promises" | "assistant";
 
 interface RailProps {
   appName: string;
@@ -159,14 +159,18 @@ export function Rail({
             </span>
           ) : null}
         </button>
+        {/* Right under Promises, drawn the same way, with its chord as Settings shows its own. */}
         <button
           type="button"
-          onClick={() => onOpenPage("people")}
-          aria-current={page === "people" ? "page" : undefined}
+          onClick={() => onOpenPage("assistant")}
+          aria-current={page === "assistant" ? "page" : undefined}
           className={RAIL_LINK}
         >
-          <PeopleIcon />
-          {strings.people}
+          <ChatIcon />
+          {strings.assistant}
+          <span aria-hidden="true" className="kbd ml-auto font-medium max-[860px]:hidden short:hidden">
+            {strings.assistantShortcut}
+          </span>
         </button>
       </div>
 

@@ -2,6 +2,43 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-04 — The Assistant page, step 1: built and measured (branch `assistant-page`)
+
+- **Built** (fedf42e..5e12f45 and this entry's commit): migration 0005 with `due_on` (c599d5b); chats kept in the database or in memory (3a4dd09); a streamed chat call with Stop (880c1c6); every prompt in one order, counted, old turns folded (44eafee, S20); General answers streamed (c04d2d3); list answers, slash commands and starters (867e8a9); topic, detail and catch-up answers, checked (34459b2, 7c5a0db); one reply, planned and answered by code (078c0d4); choices and chips (8664d70); the service and bridge, People leaving the backend (b6497b9); an answer's steps (8d7d210); DESIGN.md's Assistant section (45dba10); People leaving the window and the "with" control's rename and remove (6c0d9ad); the page (4ee7bf3, 5aca904, a8c0fe9, fce720e, 0744a36, d1bae0e, 2daab0a).
+- **Measured** (Task 14): the bake-off's `--questions` runs 60 questions through the whole reply (4626ba3). Four runs on gemma4:12b: kind 53/60, rows 17/20, not found 6/6, answer call 21/22, no General question searched; a typed list answer 2.7–2.9 s median, the first General token 0.2 s, a topic answer 9.1–9.3 s median, Stop 1 ms. Every speed target met; every list exact (17/20) and ask back (4/8 in three runs) missed, all on the plan call. DECISIONS "The Assistant, step 1 measured" has the tables.
+- **Fixed by measuring:** a detail answer's live stage says it reads lines (4c5a3b6); a list asked by side or overdue lists promises only (fa3e47f); the topic bar calibrated to 0.85 (0.5 by words alone) and line numbers skipping at gaps, so a nearby line is never across one (0c1ff66); "promises", "decide" and "decisions" offer My meetings (eef44f0); a citation in round brackets moved out of the text (5e12f45). Stop's comments say what it does (e486aee).
+- **The real window** (a scratch data folder with the fixture, the built UI): Ctrl+J, the four starters, tick and Undo, an absent topic and Ask in General, Stop and Shorter, a chat opened mid-answer, the Chats panel and column, Don't save, rename, delete and Undo, the "with" control, and the page at 1100×720, 720×480, 1400×860 and maximised all did what DESIGN.md says. The log held no question, answer or title text.
+- **Docs:** BUILD.md §2 D14, §3, §6.5, §7.10, §7.11, a new §7.12, §8.2–§8.4, §9.1, §9.5 and Appendices A (A14–A16, A19–A21) and B (`AssistantPlan`, `AssistantAnswer`); BACKLOG's Assistant section; CLAUDE.md's bake-off line.
+- **Checks:** `tools/check.py`'s steps all pass (Smart App Control blocks the worktree's venv python, so the Python steps ran on uv's base interpreter with the venv's packages).
+- **Next:** the whole-branch review, then the owner decides on merging into `develop`; step 2 (search, Look deeper, Think first, instructions).
+
+## 2026-12-03 — The Assistant page, step 1: the page drawn (branch `assistant-page`)
+
+- **DESIGN.md:** a new Assistant section settles the page before any window code: the rail item (Ctrl J), the head with its title and Chats list, the thread on the note sheet (questions as band rows, list answers as the rows themselves, grounded points with their meetings or lines, General answers labelled and streamed), the box with its switch, `/` picker and Don't save, the empty thread's starters, and every honest state. People and a person's page leave it; the "with" control gains Rename everywhere and Remove from all meetings, asked first in place.
+- **The Chats list's width:** a column from a 68rem page (a window about 1,350px wide), a panel below that, so the thread keeps the sheet's three columns with a point cell of about 300px beside the column, and the default 1100px window keeps the whole sheet.
+- **Mockups:** twelve states (A1–A12) in light and dark, at 1100×720 and 720×480, with the column at 1440×900, drawn from the built tokens on the assistant test set's synthetic meetings and looked at in a headless browser. Published as a private artifact for the owner to look at, outside the repository.
+
+## 2026-12-01 — The Assistant page: design approved; step 0 (branch `assistant-page`, from `develop`)
+
+- **Merged:** `small-window-fixes` into `develop` (`69287c7`). `main` stays at `a86c9c8`.
+- **Asked for:** remove People, since Evra can't know who the owner talks with, and put a local assistant in its place: one that talks about every meeting, note and promise, answers ordinary questions with the model on the laptop, and does what a good local assistant does, all on the machine. Two research rounds sit behind it, kept in `private/research/`: open-source meeting and note apps, then the general local-LLM apps people run on their own machines.
+- **Chosen:** C8a–C12a ("yeah good continue"): the typed "with" name stays as a label, a visible My meetings · General switch, conversations kept, nothing leaves the PC, and memory only what the owner writes.
+- **Designed:** `docs/superpowers/specs/2026-12-01-assistant-page-design.md` (`b74a35e`). The owner answered "sure" to "APPROVE C13a, or CONTINUE", read as APPROVE with C13a: a research run starts only when the owner starts it.
+- **Planned** (`cb452c7`, with the spec's approval): `docs/superpowers/plans/2026-12-01-assistant-step-0-groundwork.md` (6 tasks) and `2026-12-01-assistant-step-1-page.md` (14 tasks). The owner chose E1 ("do it"): step 0 run here, step 1 with a fresh agent and a review per task.
+- **Step 0, the decisions:** eleven DECISIONS entries, from "The Assistant replaces People (C8a)" to "A research run starts only when the owner starts it (C13a)", with pointers from "People without voiceprints" and "Prep brief (A13)". BACKLOG has "The Assistant, later".
+- **Step 0, the spike** (DECISIONS "The Assistant spike"): gemma4:12b on the owner's running Ollama, its model unloaded after. Stop frees Ollama (the next request in 0.16 s mid-stream, 0.89 s mid-read, 0.14 s for a non-streamed call); `truncate: false` turns the silent cut into a 400; per-request sampling reloads nothing; `think: false` leaves no marker; one Look deeper call takes 6 s; `run_js` takes 1.4 ms at p95 at ten events a second; Ctrl+J reaches the page. The list answer's target became ≤ 3 s typed (≤ 0.5 s from a starter); the others stay.
+- **Step 0, the test meetings** (`5890155`): eight synthetic 10-minute 1:1s across November with three made-up people, written by gemma4:12b around planted lines and noted by Evra's own note job. Twenty promises (ten each side, every due form step 1 reads plus "soon" and "before the launch"), eight decisions, four open questions, two facts said twice and six topics never mentioned. A meeting is kept only when every planted line came back as its record; four lines were reworded until they did.
+- **Step 0, the plan call** (`e1e3af1`): A20, the My meetings system block; A14, the plan from numbered lists; dates read by code (`evra.assistant.dates`).
+- **Step 0, the question set** (`83e0186`): 60 questions with hand-checked expected rows and 50 plan cases.
+- **Step 0, the bake-off** (DECISIONS "The plan call (A14) measured"): `tools/bakeoff_assistant.py`. A14 v3 is kept after three revisions: kind 46/50, every injected action refused, general 8/8, decline 4/4, dates 5/5, median 2.19 s; asking back 5/8 misses its target of 6.
+- **Step 0, reviewed** (Opus, the whole of step 0): with fixes, no Critical. Fixed in one pass, each with a test that failed first:
+  - a lint error a stale ruff cache hid (`tools/check.py` now runs ruff without its cache);
+  - the plan's meetings scored on every case;
+  - A14 v5, measured on three contrast cases;
+  - the owner's everyday date words read ("the past week", "Tuesday's", "on Nov 16"), with a crash on "²" gone;
+  - the fixture's meetings last 10 minutes again.
+  - DECISIONS "The plan call (A14) measured" records what step 1 must do with the plan's meetings and unread date words.
+
 ## 2026-11-30 — Small window fixes (branch `small-window-fixes`, from `develop`)
 
 - **Merged:** `put-back-and-owners` into `develop` (`4008cb3`). All nine checks passed on the merge: a first run failed mypy and pytest once, and both passed alone and on the rerun. `main` stays at `a86c9c8`.

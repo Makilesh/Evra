@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -91,11 +92,6 @@ def _meeting(db: Path, title: str = "Weekly 1:1") -> str:
         conn.close()
 
 
-def _named(listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The people as {"id", "name"}, without when each was last met (test_bridge_people.py)."""
-    return [{"id": p["id"], "name": p["name"]} for p in listed]
-
-
 def _payload_from(script: str) -> Any:
     prefix = 'window.__evraEmit && window.__evraEmit("app.hello", '
     assert script.startswith(prefix) and script.endswith(");")
@@ -107,20 +103,29 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
     public = sorted(n for n in dir(api) if not n.startswith("_"))
     assert public == [
         "app_info",
+        "ask_assistant",
         "ask_meeting",
+        "assistant_starters",
+        "choose",
+        "continue_chat",
+        "delete_chat",
         "get_meeting",
         "get_settings",
+        "list_chats",
         "list_meetings",
         "list_mics",
         "list_note_models",
         "list_people",
         "list_promises",
+        "open_chat",
         "open_data_folder",
-        "person_page",
         "ping",
         "prepare_ask",
+        "prepare_assistant",
         "recording_state",
+        "regenerate",
         "remove_person",
+        "rename_chat",
         "rename_meeting",
         "rename_person",
         "request_hello",
@@ -131,7 +136,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "set_theme",
         "start_recording",
         "stop_recording",
-        "write_brief",
+        "stop_reply",
         "write_note",
     ]
 
@@ -304,75 +309,6 @@ def test_notes_are_saved_and_come_back_with_the_meeting(tmp_path: Path) -> None:
     assert again is not None and again["notes"] == []
 
 
-def test_who_a_1on1_was_with_is_set_by_name(tmp_path: Path) -> None:
-    api, db = _api(tmp_path)
-    mid, other = _meeting(db), _meeting(db, "Design review")
-    reply = api.set_meeting_person(mid, "  Priya ")
-    priya = reply["with"]
-    assert reply == {"ok": True, "with": {"id": priya["id"], "name": "Priya"}}
-    assert api.set_meeting_person(other, "PRIYA") == {"ok": True, "with": priya}  # the same one
-    assert _named(api.list_people()) == [priya]
-    detail = api.get_meeting(mid)
-    assert detail is not None and detail["with"] == priya
-    assert [m["with_name"] for m in api.list_meetings()] == ["Priya", "Priya"]
-    assert api.set_meeting_person(mid, "") == {"ok": True, "with": None}
-    assert api.set_meeting_person(other, None) == {"ok": True, "with": None}
-    assert [m["with_name"] for m in api.list_meetings()] == [None, None]
-    assert _named(api.list_people()) == [priya]  # unlinked, not forgotten: removing is its own call
-
-
-def test_set_meeting_person_refuses_you_and_bad_names(tmp_path: Path) -> None:
-    api, db = _api(tmp_path)
-    mid = _meeting(db)
-    assert api.set_meeting_person(mid, " you ") == {"ok": False, "reason": "reserved"}
-    for bad in ["   ", "x" * 81, 5, ["Priya"]]:
-        assert api.set_meeting_person(mid, bad) == {"ok": False, "reason": "invalid"}  # type: ignore[arg-type]
-    assert api.set_meeting_person(5, "Priya") == {"ok": False}  # type: ignore[arg-type]
-    assert api.set_meeting_person("nope", "Priya") == {"ok": False}  # no such meeting
-    assert api.list_people() == []  # a refused call leaves no one behind
-
-
-def test_people_are_renamed_and_removed(tmp_path: Path) -> None:
-    api, db = _api(tmp_path)
-    mid = _meeting(db)
-    priya = api.set_meeting_person(mid, "Priya")["with"]
-    sam = api.set_meeting_person(_meeting(db), "Sam")["with"]
-    for person_id, name, reason in [
-        (sam["id"], " priya", "taken"),
-        (priya["id"], "YOU", "reserved"),
-        (priya["id"], "  ", "invalid"),
-        (priya["id"], None, "invalid"),
-        ("nope", "Dana", "unknown"),
-        (5, "Dana", "unknown"),
-    ]:
-        assert api.rename_person(person_id, name) == {"ok": False, "reason": reason}  # type: ignore[arg-type]
-    assert api.rename_person(priya["id"], "Priya  Shah") == {"ok": True}
-    detail = api.get_meeting(mid)
-    assert detail is not None and detail["with"] == {"id": priya["id"], "name": "Priya Shah"}
-    assert api.remove_person(priya["id"]) == {"ok": True}
-    assert api.remove_person(priya["id"]) == {"ok": False}
-    assert api.remove_person(5) == {"ok": False}  # type: ignore[arg-type]
-    assert _named(api.list_people()) == [sam]
-    detail = api.get_meeting(mid)
-    assert detail is not None and detail["with"] is None
-
-
-def test_names_never_reach_the_log(tmp_path: Path) -> None:
-    """A person's name is content: the people calls log ids and counts only."""
-    api, db = _api(tmp_path)
-    mid = _meeting(db)
-    with structlog.testing.capture_logs() as logs:
-        person = api.set_meeting_person(mid, "Priya")["with"]
-        api.set_meeting_person(mid, "You")
-        api.list_people()
-        api.rename_person(person["id"], "Priyanka")
-        api.get_meeting(mid)
-        api.list_meetings()
-        api.remove_person(person["id"])
-    assert [e["event"] for e in logs] == ["meeting_person_set"]
-    assert "priya" not in json.dumps(logs).lower()
-
-
 def test_recording_calls_go_to_the_service_and_bad_input_is_refused(tmp_path: Path) -> None:
     control = StubControl()
     api, _ = _api(tmp_path, control=control)
@@ -495,3 +431,85 @@ def test_prepare_ask_refuses_non_strings(tmp_path: Path) -> None:
     assert api.ask_meeting(5, "q") == {"ok": False, "reason": "invalid"}  # type: ignore[arg-type]
     assert api.ask_meeting("m", None) == {"ok": False, "reason": "invalid"}  # type: ignore[arg-type]
     assert asker.calls == []
+
+
+class StubAssistant:
+    """Records each call the bridge makes on it, by name, and answers with that name."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[object, ...]]] = []
+
+    def __getattr__(self, name: str) -> Callable[..., Any]:
+        def call(*args: object) -> Any:
+            self.calls.append((name, args))
+            return [{"id": "c1"}] if name == "list_chats" else {"ok": True, "call": name}
+
+        return call
+
+
+# the bridge's call, its arguments, and the service's call they become
+PASSED: list[tuple[str, tuple[object, ...], str]] = [
+    ("open_chat", ("c1",), "open_chat"),
+    ("assistant_starters", (), "starters"),
+    ("ask_assistant", (None, "meetings", "Overdue?", True, "overdue", "p1"), "ask"),
+    ("ask_assistant", ("c1", "general", "Hi?", False, None, None), "ask"),
+    ("stop_reply", ("m1",), "stop"),
+    ("regenerate", ("m1", "shorter"), "regenerate"),
+    ("choose", ("m1", "chip", 0, "Only overdue"), "choose"),
+    ("rename_chat", ("c1", "Budget"), "rename"),
+    ("delete_chat", ("c1",), "delete"),
+    ("continue_chat", ("c1",), "continue_chat"),
+    ("prepare_assistant", ("general",), "prepare"),
+]
+INVALID = {"ok": False, "reason": "invalid"}
+WRONG_TYPES: list[tuple[str, tuple[object, ...], object]] = [
+    ("open_chat", (5,), None),
+    ("ask_assistant", (5, "general", "Hi?", True, None, None), INVALID),
+    ("ask_assistant", (None, 5, "Hi?", True, None, None), INVALID),
+    ("ask_assistant", (None, "general", None, True, None, None), INVALID),
+    ("ask_assistant", (None, "general", "Hi?", "yes", None, None), INVALID),
+    ("ask_assistant", (None, "general", "Hi?", True, 5, None), INVALID),
+    ("ask_assistant", (None, "general", "Hi?", True, None, ["p1"]), INVALID),
+    ("stop_reply", (5,), INVALID),
+    ("regenerate", (5, "again"), INVALID),
+    ("regenerate", ("m1", None), INVALID),
+    ("choose", (5, "chip", 0, "Only overdue"), INVALID),
+    ("choose", ("m1", 5, 0, "Only overdue"), INVALID),
+    ("choose", ("m1", "chip", "0", "Only overdue"), INVALID),
+    ("choose", ("m1", "chip", True, "Only overdue"), INVALID),
+    ("choose", ("m1", "chip", 0, None), INVALID),
+    ("rename_chat", (5, "Budget"), INVALID),
+    ("rename_chat", ("c1", 5), INVALID),
+    ("delete_chat", (None,), INVALID),
+    ("continue_chat", (["c1"],), INVALID),
+    ("prepare_assistant", (5,), {"ok": False}),
+]
+
+
+def test_assistant_calls_pass_through(tmp_path: Path) -> None:
+    assistant = StubAssistant()
+    api = _api(tmp_path, assistant=assistant)[0]
+    assert api.list_chats() == [{"id": "c1"}]
+    for name, args, call in PASSED:
+        assert getattr(api, name)(*args) == {"ok": True, "call": call}, name
+    assert assistant.calls == [("list_chats", ())] + [(c, a) for _, a, c in PASSED]
+
+
+def test_bridge_refuses_wrong_types(tmp_path: Path) -> None:
+    assistant = StubAssistant()
+    api = _api(tmp_path, assistant=assistant)[0]
+    for name, args, refused in WRONG_TYPES:
+        assert getattr(api, name)(*args) == refused, (name, args)
+    assert assistant.calls == []  # refused before the service is asked
+    alone = _api(tmp_path / "alone")[0]  # no assistant: nothing to list, open or start
+    assert (alone.list_chats(), alone.open_chat("c1")) == ([], None)
+    assert not any(alone.assistant_starters().values())
+    for name, args, _ in PASSED[2:]:
+        assert getattr(alone, name)(*args) in (INVALID, {"ok": False}), name
+
+
+def test_person_page_and_write_brief_are_gone(tmp_path: Path) -> None:
+    api = _api(tmp_path)[0]
+    assert not hasattr(api, "person_page") and not hasattr(api, "write_brief")
+    with pytest.raises(TypeError):
+        _api(tmp_path / "people", people=object())  # no people service to hand it

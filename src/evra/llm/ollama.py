@@ -5,10 +5,14 @@ Ollama's REST API is spoken with the standard library (the `ollama` package's HT
 in an MPL-2.0 dependency). Proxies are never used and redirects are refused, so a transcript
 cannot leave the machine. Endpoints and fields were checked against Ollama 0.34.4 and the
 official client's source: POST /api/chat, GET /api/tags, GET /api/ps, POST /api/generate.
+
+The assistant's calls (every stream, and a JSON call given a `cancel`) go over
+`evra.llm.stream`, which another thread can cut; the rest keep `OllamaHttp`.
 """
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import ipaddress
 import json
@@ -16,13 +20,15 @@ import math
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
 from evra.config import LlmSettings
 from evra.constants import APP_NAME
+from evra.llm.cancel import Cancel
 from evra.llm.provider import (
+    ChatChunk,
     ChatMessage,
     ChatResult,
     LlmConfigError,
@@ -31,7 +37,9 @@ from evra.llm.provider import (
     LlmNotLocal,
     LlmTimeout,
     LlmUnavailable,
+    Sampling,
 )
+from evra.llm.stream import OllamaConnection, OllamaStatus, stop_if_set
 
 
 def is_loopback_url(url: str) -> bool:
@@ -70,6 +78,54 @@ def _unit(vector: list[float]) -> list[float]:
     return [x / norm for x in vector] if norm else vector
 
 
+def _sampled(sampling: Sampling) -> dict[str, float]:
+    """The sampling's options, only those it sets. They reload nothing (the spike's Q4)."""
+    options = {"temperature": sampling.temperature}
+    if sampling.top_p is not None:
+        options["top_p"] = sampling.top_p
+    if sampling.top_k is not None:
+        options["top_k"] = sampling.top_k
+    return options
+
+
+def _seconds(nanoseconds: Any) -> float:
+    return float(nanoseconds or 0) / 1e9
+
+
+def _chunk(line: Mapping[str, Any]) -> ChatChunk:
+    """One NDJSON line of /api/chat: its deltas, and the counts on the last line. With `think:
+    false` the text holds no thought marker (the spike's Q1), so nothing is stripped."""
+    message = line.get("message")
+    if not isinstance(message, dict):
+        message = {}
+    text = str(message.get("content") or "")
+    thinking = str(message.get("thinking") or "")
+    if not line.get("done"):
+        return ChatChunk(text=text, thinking=thinking)
+    return ChatChunk(
+        text=text,
+        thinking=thinking,
+        done=True,
+        tokens_in=int(line.get("prompt_eval_count") or 0),
+        tokens_out=int(line.get("eval_count") or 0),
+        cached_tokens=int(line.get("prompt_eval_cached_count") or 0),
+        seconds=_seconds(line.get("total_duration")),
+        load_seconds=_seconds(line.get("load_duration")),
+        truncated=line.get("done_reason") == "length",
+    )
+
+
+@contextlib.contextmanager
+def _model_named(model: str) -> Iterator[None]:
+    """A 404 on the assistant's connection names the missing model, as `_call` does."""
+    try:
+        yield
+    except OllamaStatus as exc:
+        if exc.code == 404:
+            raise LlmModelMissing(model) from None
+        raise
+
+
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args: Any, **kwargs: Any) -> None:
         return None  # urllib then raises HTTPError for the 3xx
@@ -104,6 +160,7 @@ class OllamaProvider:
         *,
         http: Any = None,
         clock: Callable[[], float] = time.perf_counter,
+        connection: Callable[[], OllamaConnection] | None = None,
     ) -> None:
         if not is_loopback_url(settings.ollama_url):
             raise LlmConfigError(
@@ -114,6 +171,11 @@ class OllamaProvider:
         self._clock = clock
         self._http: Any = http or OllamaHttp(settings.ollama_url, timeout_s=settings.timeout_s)
         self._tags: list[Mapping[str, Any]] | None = None
+        # the assistant's calls: a connection each, which a Cancel can cut (`evra.llm.stream`)
+        self._connection = connection or self._new_connection
+
+    def _new_connection(self) -> OllamaConnection:
+        return OllamaConnection(self._settings.ollama_url, timeout_s=self._settings.timeout_s)
 
     def chat_json(
         self,
@@ -122,28 +184,35 @@ class OllamaProvider:
         schema: Mapping[str, Any],
         *,
         max_output_tokens: int | None = None,
+        cancel: Cancel | None = None,
     ) -> ChatResult:
+        """With `cancel` (the assistant's calls), the same body goes over a connection another
+        thread can cut, with `truncate: false`: a prompt over the context raises LlmTooLong
+        instead of being cut. Without it, the call is the note's, as it always was."""
+        stop_if_set(cancel)  # before the local-model check too: a stopped call sends nothing
         self._ensure_local(model)
         s = self._settings
         started = self._clock()
-        response = self._call(
-            "POST",
-            "/api/chat",
-            {
-                "model": model,
-                "messages": [{"role": m.role, "content": m.content} for m in messages],
-                "stream": False,
-                "format": dict(schema),
-                "options": {
-                    "num_ctx": s.num_ctx,
-                    "temperature": 0,
-                    "num_predict": max_output_tokens or s.max_output_tokens,
-                },
-                "keep_alive": s.keep_alive,
-                "think": s.think,
+        body = {
+            "model": model,
+            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "stream": False,
+            "format": dict(schema),
+            "options": {
+                "num_ctx": s.num_ctx,
+                "temperature": 0,
+                "num_predict": max_output_tokens or s.max_output_tokens,
             },
-            model=model,
-        )
+            "keep_alive": s.keep_alive,
+            "think": s.think,
+        }
+        if cancel is None:
+            response = self._call("POST", "/api/chat", body, model=model)
+        else:
+            with _model_named(model):
+                response = self._connection().post_json(
+                    "/api/chat", {**body, "truncate": False}, cancel=cancel
+                )
         message = response.get("message") or {}
         return ChatResult(
             content=str(message.get("content") or ""),
@@ -153,6 +222,54 @@ class OllamaProvider:
             truncated=response.get("done_reason") == "length",
             cached_tokens=int(response.get("prompt_eval_cached_count") or 0),
         )
+
+    def chat_stream(
+        self,
+        model: str,
+        messages: Sequence[ChatMessage],
+        *,
+        sampling: Sampling,
+        think: bool,
+        max_output_tokens: int,
+        cancel: Cancel | None = None,
+    ) -> Iterator[ChatChunk]:
+        """The assistant's streamed reply: a chunk per line of Ollama's, its text and thinking
+        deltas apart, then a `done` chunk with the counts. The runner options are the settings'
+        on every call (any other num_ctx would reload the model); the sampling sends only what it
+        sets. `truncate: false` refuses a prompt over the context (LlmTooLong) instead of cutting
+        it. An error line raises LlmError without its text; a set `cancel` raises LlmCancelled."""
+        stop_if_set(cancel)  # before the local-model check too: a stopped call sends nothing
+        self._ensure_local(model)
+        s = self._settings
+        lines = self._connection().post_lines(
+            "/api/chat",
+            {
+                "model": model,
+                "messages": [{"role": m.role, "content": m.content} for m in messages],
+                "stream": True,
+                "options": {
+                    "num_ctx": s.num_ctx,
+                    "num_predict": max_output_tokens,
+                    **_sampled(sampling),
+                },
+                "keep_alive": s.keep_alive,
+                "think": think,
+                "truncate": False,
+            },
+            cancel=cancel,
+        )
+        try:
+            with _model_named(model):
+                for line in lines:
+                    if "error" in line:
+                        raise LlmError("Ollama sent an error")
+                    chunk = _chunk(line)
+                    yield chunk
+                    if chunk.done:
+                        return
+        finally:
+            lines.close()  # ends the call at once, whether done, failed or dropped
+        raise LlmError("Ollama ended the reply before it was done")
 
     def embed(self, model: str, texts: Sequence[str]) -> list[list[float]]:
         """One POST /api/embed for all texts. Ollama does not document normalised output, so

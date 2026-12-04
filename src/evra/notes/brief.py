@@ -22,6 +22,7 @@ from typing import Literal
 import structlog
 
 from evra.config import LlmSettings
+from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_prompt
 from evra.llm.provider import ChatMessage, ChatResult, LlmProvider
 from evra.llm.schemas import PrepBrief
@@ -41,7 +42,7 @@ BriefState = Literal["written", "unchecked"]
 _MARKER = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 _LEAD = re.compile(r"^([^:\n]{1,60}):[*_]*\s+")
 _LEAD_WORDS = 4  # or the person's name's words, when it has more
-# A task among a note's records, led by its stored owner (`services.people.owed`), and the due
+# A task among a note's records, led by its stored owner (`notes.brief_sources.owed`), and the due
 # date `owed` adds, which is not what the task is about.
 _TASK = re.compile(r"^- (You|Them): (.+)$", re.MULTILINE)
 _DUE = re.compile(r"\s*\(due [^)]*\)\s*$", re.IGNORECASE)
@@ -70,6 +71,10 @@ class BriefResult:
     model: str
     prompt_version: str
     seconds: float
+    dropped: int = 0  # the points the check removed
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cached_tokens: int = 0
 
 
 def brief_settings(llm: LlmSettings) -> LlmSettings:
@@ -149,10 +154,12 @@ def write_brief(
     person: str,
     sources: Sequence[BriefSource],
     settings: LlmSettings,
+    cancel: Cancel | None = None,
 ) -> BriefResult:
     """The brief for the next 1:1 with `person`, from `sources` (newest first). One call (a
     cut-off reply raises NoteCutOff, invalid JSON gets one A9 repair); a prompt too long for
-    `settings` raises NoteTooLong. "unchecked" when no point passes the check."""
+    `settings` raises NoteTooLong. "unchecked" when no point passes the check. `cancel` (the
+    assistant's catch-up) lets another thread stop the call (LlmCancelled)."""
     if not sources:
         raise ValueError("a brief needs the note of at least one 1:1")
     messages, version = brief_messages(person, sources)
@@ -174,6 +181,7 @@ def write_brief(
         max_output_tokens=settings.max_output_tokens,
         invalid_event="brief_json_invalid",
         after_first=too_long,
+        cancel=cancel,
     )
     if reply.repair_version:
         version = f"{version}+{reply.repair_version}"
@@ -203,4 +211,15 @@ def write_brief(
         meetings=len(sources),
         seconds=round(reply.seconds, 1),
     )
-    return BriefResult(state, tuple(kept), tuple(sources), model, version, reply.seconds)
+    return BriefResult(
+        state,
+        tuple(kept),
+        tuple(sources),
+        model,
+        version,
+        reply.seconds,
+        dropped=sum(dropped.values()),
+        tokens_in=reply.tokens_in,
+        tokens_out=reply.tokens_out,
+        cached_tokens=reply.cached_tokens,
+    )
