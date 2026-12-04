@@ -36,6 +36,7 @@ log = structlog.get_logger(__name__)
 
 # An Ollama model name ("gemma4:12b", "hf.co/user/model:Q4_K_M"): no spaces, no control characters.
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}")
+SETUP_CHOICE = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # a profile in models.yaml, or "transcripts"
 THEMES: dict[str, Theme] = {"light": "light", "dark": "dark", "system": "system"}
 
 
@@ -142,6 +143,20 @@ class Assistant(Protocol):
     def prepare(self, mode: object) -> dict[str, Any]: ...
 
 
+class Setup(Protocol):
+    """First-run setup (`evra.setup.service.SetupService`)."""
+
+    def state(self) -> dict[str, Any]: ...
+
+    def check(self) -> dict[str, Any]: ...
+
+    def start(self, profile_id: str) -> dict[str, Any]: ...
+
+    def stop(self) -> dict[str, Any]: ...
+
+    def skip(self) -> dict[str, Any]: ...
+
+
 class BridgeApi:
     def __init__(
         self,
@@ -153,6 +168,7 @@ class BridgeApi:
         db_path: Path,
         asker: Asker | None = None,
         assistant: Assistant | None = None,
+        setup: Setup | None = None,
         mic_lister: Callable[[], MicList] = list_mics,
         folder_opener: Callable[[Path], None] = open_folder,
     ) -> None:
@@ -162,6 +178,7 @@ class BridgeApi:
         self._control = control
         self._asker = asker
         self._assistant = assistant
+        self._setup = setup
         self._db_path = db_path
         self._mic_lister = mic_lister
         self._open_folder = folder_opener
@@ -418,6 +435,9 @@ class BridgeApi:
             "theme": settings.theme,
             "note_model": settings.llm.model,
             "default_note_model": LlmSettings().model,
+            "embedding_model": settings.llm.embedding_model,
+            "engine": settings.llm.engine,
+            "setup_profile": settings.setup.profile,
             "data_dir": str(self._db_path.parent),
             "version": self._version,
         }
@@ -437,6 +457,43 @@ class BridgeApi:
 
     def list_note_models(self) -> dict[str, Any]:
         return self._control.note_models()
+
+    # --- first-run setup (evra.setup): the window's setup page -----------------------------
+
+    def setup_state(self) -> dict[str, Any]:
+        """Whether setup is behind the owner, the run in progress (or the last one), and the
+        last look at the PC. Without a setup service the app counts as set up."""
+        if self._setup is None:
+            return {"done": True, "profile": "", "run": None, "check": None}
+        return self._setup.state()
+
+    def check_setup(self) -> dict[str, Any]:
+        """Look at the PC and suggest a setup. Downloads nothing."""
+        if self._setup is None:
+            return {"ok": False}
+        return {"ok": True, **self._setup.check()}
+
+    def start_setup(self, profile: str) -> dict[str, Any]:
+        """Download and check what `profile` needs: the owner chose it and pressed the
+        button. Progress comes as `setup.state` and `setup.progress` events."""
+        if (
+            self._setup is None
+            or not isinstance(profile, str)
+            or not SETUP_CHOICE.fullmatch(profile)
+        ):
+            return {"ok": False, "reason": "invalid"}
+        return self._setup.start(profile)
+
+    def stop_setup(self) -> dict[str, Any]:
+        if self._setup is None:
+            return {"ok": False}
+        return self._setup.stop()
+
+    def skip_setup(self) -> dict[str, Any]:
+        """Set up later: the app opens; notes wait until the owner sets them up."""
+        if self._setup is None:
+            return {"ok": False}
+        return self._setup.skip()
 
     def open_data_folder(self) -> dict[str, Any]:
         try:

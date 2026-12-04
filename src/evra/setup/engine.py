@@ -36,7 +36,9 @@ import structlog
 from evra.config import LlmSettings
 from evra.llm.admin import OllamaAdmin
 from evra.llm.ollama import OllamaProvider
-from evra.llm.provider import LlmError, LlmUnavailable
+from evra.llm.provider import EngineFailed, LlmError
+from evra.paths import AppPaths
+from evra.setup.install import EngineRelease
 
 log = structlog.get_logger(__name__)
 
@@ -49,11 +51,6 @@ STARTS_PER_TRY = 2  # a second start, in case the first met a passing problem
 LOG_HEAD = 64 * 1024  # Ollama names its port in the first few lines of its log
 # routes.go: slog.Info(fmt.Sprintf("Listening on %s (version %s)", ln.Addr(), version.Version))
 LISTENING = re.compile(rb"Listening on 127\.0\.0\.1:(\d{1,5}) ")
-
-
-class EngineFailed(LlmUnavailable):
-    """Evra's copy of Ollama is not installed, or did not start. Seen by the notes and the
-    Assistant as any Ollama that is not running."""
 
 
 class Process(Protocol):
@@ -270,6 +267,9 @@ class ManagedOllama:
             job.close()  # ends the model runners Ollama started too
 
 
+ENGINE_LOG = "ollama.log"
+
+
 class Engine:
     """What the services use to reach Ollama: the owner's, or Evra's own copy."""
 
@@ -315,6 +315,24 @@ class Engine:
     def stop(self) -> None:
         if self._managed is not None:
             self._managed.stop()
+
+
+def app_engine(paths: AppPaths) -> Engine:
+    """The Engine of the shipped catalogue's release: for the commands that run without the
+    window. Evra's own copy, when the settings use it, starts for the command and ends with it
+    (the job object)."""
+    from evra.setup.catalog import load  # the catalogue reads the engine's manifest
+
+    return engine_for(paths, load().engine.release)
+
+
+def engine_for(paths: AppPaths, release: EngineRelease) -> Engine:
+    """The app's Engine: the owner's Ollama, or Evra's copy of `release` in the data folder
+    (once first-run setup has installed it), with its models and its log in Evra's folders."""
+    managed = ManagedOllama(
+        release.exe(paths.engine_dir), paths.llm_models_dir, paths.log_dir / ENGINE_LOG
+    )
+    return Engine(managed)
 
 
 class _WindowsJob:

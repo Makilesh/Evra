@@ -211,9 +211,12 @@ class MeetingService:
         if recording is None:
             return {"ok": False}
         self._stop_ticker()
-        self._warm_note_model()
+        # after "Set up later" or "Transcripts only" no AI model is set up: no warm-up, no note
+        notes_off = self._settings.setup.notes_off
+        if not notes_off:
+            self._warm_note_model()
         try:
-            result = recording.stop(state="processing")
+            result = recording.stop(state="ready" if notes_off else "processing")
         except Exception as exc:  # capture failed while closing: the meeting is still kept
             log.warning("recording_stop_failed", error=type(exc).__name__)
             if recording.meeting_id is not None:
@@ -233,6 +236,9 @@ class MeetingService:
                 "hints": hints,
             },
         )
+        if notes_off:
+            log.info("note_not_written", reason="not_set_up")
+            return self._back_to_idle({"ok": True})
         with self._lock:
             closing = self._closing
             if not closing:
@@ -262,7 +268,8 @@ class MeetingService:
 
     def write_note(self, meeting_id: str) -> dict[str, Any]:
         with self._lock:
-            allowed = self._state == "idle" and not self._closing
+            idle = self._state == "idle" and not self._closing
+            allowed = idle and not self._settings.setup.notes_off  # no model, no note
             payload = self._set("processing", meeting_id) if allowed else self._payload()
         self._announce(payload)
         if not allowed:

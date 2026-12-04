@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 import structlog
 
 from evra.asr.engine import Segment
@@ -13,7 +14,7 @@ from evra.audio.vad import SpeechSegmenter
 from evra.capture.fake import FakeSource
 from evra.capture.session import CaptureSession
 from evra.capture.sources import MicUnavailableError
-from evra.config import LlmSettings, Settings, load_settings
+from evra.config import LlmSettings, Settings, SetupSettings, load_settings
 from evra.llm.provider import ChatMessage, ChatResult, LlmModelMissing, LlmProvider, LlmUnavailable
 from evra.modelstore import ModelError
 from evra.notes.title import TITLE_TIMEOUT_S, has_placeholder_title
@@ -464,6 +465,34 @@ def test_no_speech_means_no_note(tmp_path: Path) -> None:
     time.sleep(0.3)
     service.stop()
     assert events.wait_for("note.failed") == {"meeting_id": mid, "reason": "no_transcript"}
+
+
+@pytest.mark.parametrize("profile", ["later", "transcripts"])
+def test_with_no_ai_model_set_up_a_recording_keeps_its_transcript_and_gets_no_note(
+    tmp_path: Path, profile: str
+) -> None:
+    asked: list[str] = []  # every provider Evra makes: the warm-up's and the note's
+
+    def provider(settings: LlmSettings) -> LlmProvider:
+        asked.append(settings.model)
+        return FakeProvider(NOTE)
+
+    setup = SetupSettings(done=True, profile=profile)
+    service, events, _, paths = make(tmp_path, provider=provider, settings=Settings(setup=setup))
+    mid = service.start("")["meeting_id"]
+    events.wait_for("transcript.utterance")
+    assert service.stop() == {"ok": True}
+    events.wait_for("recording.state", state="idle")
+    assert events.states() == ["loading", "recording", "stopping", "idle"]
+    assert "note.stage" not in events.names() and "note.failed" not in events.names()
+    assert service.write_note(mid) == {"ok": False}  # the Write note button is hidden too
+    meetings, notes, close = _db(paths)
+    try:
+        assert meetings.get_meeting(mid)["state"] == "ready"
+        assert notes.current_note(mid) is None
+    finally:
+        close()
+    assert asked == []
 
 
 def test_closing_the_window_while_recording_saves_the_meeting(tmp_path: Path) -> None:

@@ -20,6 +20,7 @@ import structlog
 
 from evra.config import LlmSettings
 from evra.llm.provider import (
+    EngineFailed,
     LlmCancelled,
     LlmModelMissing,
     LlmNotLocal,
@@ -71,6 +72,7 @@ class SavedNote:
 
 
 _REASONS: tuple[tuple[type[BaseException], str], ...] = (
+    (EngineFailed, "engine_down"),  # Evra's own engine: before its parent, LlmUnavailable
     (LlmUnavailable, "ollama_down"),
     (LlmModelMissing, "model_missing"),
     (LlmNotLocal, "cloud_model"),

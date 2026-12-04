@@ -48,15 +48,25 @@ class LlmSettings(BaseModel):
     ask_timeout_s: float = Field(default=180.0, gt=0)  # a hung Ollama blocks asking this long
 
 
+# The setups with no AI model: "Set up later" and "Transcripts only" (evra.setup's LATER and
+# TRANSCRIPTS). Recordings then keep their transcript and get no note.
+NO_MODEL_SETUPS = frozenset({"later", "transcripts"})
+
+
 class SetupSettings(BaseModel):
     """First-run setup (`evra.setup`): whether it is behind the owner, and what they chose."""
 
     model_config = ConfigDict(extra="ignore")
 
-    done: bool = False  # finished, or skipped for transcripts only, or an install from before it
-    # the setup chosen: a profile in models.yaml ("best", "balanced", "light"), "transcripts"
-    # (no AI model), or "" (set up by hand, before first-run setup existed)
+    done: bool = False  # finished, or put off, or an install from before first-run setup
+    # the setup chosen: a profile in models.yaml ("best", "light"), "transcripts" (no AI
+    # model), "later" (put off: no AI model yet), or "" (set up by hand, before first-run setup)
     profile: str = ""
+
+    @property
+    def notes_off(self) -> bool:
+        """No AI model is set up, so a recording keeps its transcript and gets no note."""
+        return self.profile in NO_MODEL_SETUPS
 
 
 class Settings(BaseModel):

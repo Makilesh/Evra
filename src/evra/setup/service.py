@@ -23,7 +23,7 @@ import structlog
 from evra.config import LlmSettings, Settings, SetupSettings
 from evra.llm.admin import OllamaAdmin, PullFailed, version_at_least
 from evra.llm.cancel import Cancel
-from evra.llm.provider import LlmCancelled, LlmError
+from evra.llm.provider import EngineFailed, LlmCancelled, LlmError
 from evra.modelstore import (
     DiskFull,
     DownloadStopped,
@@ -35,7 +35,7 @@ from evra.modelstore import (
 from evra.paths import AppPaths
 from evra.setup import hardware, verify
 from evra.setup.catalog import Catalog, Profile
-from evra.setup.engine import Engine, EngineFailed, models_on_disk
+from evra.setup.engine import Engine, models_on_disk
 from evra.setup.install import groups_for, install, installed_groups, remove_other_versions
 from evra.setup.recommend import TRANSCRIPTS, Have, Option, lighter, options, recommend
 
@@ -48,6 +48,11 @@ Failure = Literal["network", "disk", "not_found", "engine", "damaged", "check", 
 LATER = "later"  # the owner put setup off: notes stay off until they set it up in Settings
 PROGRESS_EVERY_S = 0.25
 MB = 1_000_000
+# A note model on the processor reads slowly: one pass of an hour-long call took 524 s on a
+# laptop's (DECISIONS.md, first-run setup), and a question reads the whole call too. A slower PC
+# must not time out where this one did not.
+CPU_TIMEOUT_S = 1800.0
+CPU_ASK_TIMEOUT_S = 900.0
 
 
 @dataclass
@@ -92,6 +97,7 @@ class Check:
                 "found": self.found_version,
                 "usable": self.found_usable,
                 "installed": self.found_installed,
+                "download_mb": self.have.engine_mb,  # 0 with the owner's Ollama, or once installed
             },
             "options": [asdict(o) for o in self.choices],
             "recommended": self.recommended,
@@ -160,7 +166,7 @@ class SetupService:
 
     @property
     def engine_dir(self) -> Path:
-        return self._paths.data_dir / "engine"
+        return self._paths.engine_dir
 
     # --- what the window asks ------------------------------------------------------------
 
@@ -493,8 +499,17 @@ class SetupService:
             raise OSError("settings not saved")
 
     def _llm_for(self, found: Check, profile: Profile) -> LlmSettings:
+        """The profile's settings, with the time a call may take where it runs on this PC."""
         base = self._settings().llm.model_copy(update={"engine": found.engine_kind})
-        return profile.llm_settings(base)
+        option = next((o for o in found.choices if o.id == profile.id), None)
+        on_cpu = option is not None and option.runs_on == "cpu"
+        default = LlmSettings()
+        return profile.llm_settings(base).model_copy(
+            update={
+                "timeout_s": CPU_TIMEOUT_S if on_cpu else default.timeout_s,
+                "ask_timeout_s": CPU_ASK_TIMEOUT_S if on_cpu else default.ask_timeout_s,
+            }
+        )
 
     def _ollama_url(self, found: Check) -> str:
         if found.engine_kind == "external":

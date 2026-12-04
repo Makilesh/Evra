@@ -106,6 +106,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "ask_assistant",
         "ask_meeting",
         "assistant_starters",
+        "check_setup",
         "choose",
         "continue_chat",
         "delete_chat",
@@ -134,9 +135,13 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "set_meeting_person",
         "set_note_model",
         "set_theme",
+        "setup_state",
+        "skip_setup",
         "start_recording",
+        "start_setup",
         "stop_recording",
         "stop_reply",
+        "stop_setup",
         "write_note",
     ]
 
@@ -347,6 +352,9 @@ def test_settings_show_the_theme_note_model_folder_and_version(tmp_path: Path) -
         "theme": "light",
         "note_model": "gemma4:12b",
         "default_note_model": "gemma4:12b",
+        "embedding_model": "qwen3-embedding:0.6b",
+        "engine": "external",
+        "setup_profile": "",
         "data_dir": str(db.parent),
         "version": "0.1.0",
     }
@@ -513,3 +521,54 @@ def test_person_page_and_write_brief_are_gone(tmp_path: Path) -> None:
     assert not hasattr(api, "person_page") and not hasattr(api, "write_brief")
     with pytest.raises(TypeError):
         _api(tmp_path / "people", people=object())  # no people service to hand it
+
+
+class StubSetup:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, ...]] = []
+
+    def state(self) -> dict[str, Any]:
+        return {"done": False, "profile": "", "run": {"state": "idle"}, "check": None}
+
+    def check(self) -> dict[str, Any]:
+        self.calls.append(("check",))
+        return {"recommended": "best", "options": []}
+
+    def start(self, profile_id: str) -> dict[str, Any]:
+        self.calls.append(("start", profile_id))
+        return {"ok": True}
+
+    def stop(self) -> dict[str, Any]:
+        self.calls.append(("stop",))
+        return {"ok": True}
+
+    def skip(self) -> dict[str, Any]:
+        self.calls.append(("skip",))
+        return {"ok": True}
+
+
+def test_setup_calls_go_to_the_setup_service(tmp_path: Path) -> None:
+    setup = StubSetup()
+    api, _ = _api(tmp_path, setup=setup)
+    assert api.setup_state()["done"] is False
+    assert api.check_setup() == {"ok": True, "recommended": "best", "options": []}
+    assert api.start_setup("light") == {"ok": True}
+    assert api.stop_setup() == {"ok": True}
+    assert api.skip_setup() == {"ok": True}
+    assert setup.calls == [("check",), ("start", "light"), ("stop",), ("skip",)]
+
+
+@pytest.mark.parametrize("profile", [None, 3, "", "Best", "best; rm", "a" * 40, "../x"])
+def test_a_setup_choice_of_the_wrong_shape_is_refused(tmp_path: Path, profile: Any) -> None:
+    setup = StubSetup()
+    api, _ = _api(tmp_path, setup=setup)
+    assert api.start_setup(profile) == {"ok": False, "reason": "invalid"}
+    assert setup.calls == []
+
+
+def test_without_a_setup_service_the_app_counts_as_set_up(tmp_path: Path) -> None:
+    api, _ = _api(tmp_path)
+    assert api.setup_state()["done"] is True
+    assert api.check_setup() == {"ok": False}
+    assert api.start_setup("best") == {"ok": False, "reason": "invalid"}
+    assert api.stop_setup() == {"ok": False} and api.skip_setup() == {"ok": False}

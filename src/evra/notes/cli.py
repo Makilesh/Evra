@@ -11,8 +11,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from evra.config import LlmSettings, load_settings
-from evra.llm.ollama import OllamaProvider
+from evra.constants import APP_NAME
 from evra.llm.provider import (
+    EngineFailed,
     LlmConfigError,
     LlmError,
     LlmModelMissing,
@@ -28,6 +29,7 @@ from evra.notes.title import has_placeholder_title, name_meeting, title_settings
 from evra.notes.writer import NoteCutOff, NoteInvalid, NoteTooLong
 from evra.paths import AppPaths
 from evra.services.views import note_view
+from evra.setup.engine import app_engine
 from evra.store.db import connect
 from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
@@ -38,6 +40,7 @@ from evra.store.speakers import SpeakerStore, names_for
 from evra.transcribe.cli import format_ms
 
 FALLBACK_MODEL = "gemma4:12b"
+ENGINE_DOWN = f"{APP_NAME}'s AI engine is not set up, or did not start. Run: evra setup"
 
 
 def cite_marks(citations: tuple[str, ...], starts: Mapping[str, int]) -> str:
@@ -81,7 +84,7 @@ def note_command(
     conn = connect(paths.db_path)
     try:
         migrate(conn)
-        return _run(args, conn, settings, provider)
+        return _run(args, conn, paths, settings, provider)
     finally:
         conn.close()
 
@@ -89,6 +92,7 @@ def note_command(
 def _run(
     args: argparse.Namespace,
     conn: sqlite3.Connection,
+    paths: AppPaths,
     settings: LlmSettings,
     provider: LlmProvider | None,
 ) -> int:
@@ -115,7 +119,7 @@ def _run(
         return 2
     model = args.model or settings.model
     try:
-        llm = provider or OllamaProvider(settings)
+        llm = provider or app_engine(paths).provider(settings)
         if not model:
             installed = llm.installed_models()
             example = installed[0] if installed else FALLBACK_MODEL
@@ -138,6 +142,9 @@ def _run(
     except KeyboardInterrupt:
         _err("Stopped; nothing saved.")
         return 130
+    except EngineFailed:
+        _err(ENGINE_DOWN)
+        return 2
     except LlmUnavailable:
         _err("Ollama is not running. Start it (it lives in the system tray) and try again.")
         return 2
@@ -219,7 +226,7 @@ def titles_command(
             return 0
         named = 0
         try:
-            llm = provider or OllamaProvider(settings)
+            llm = provider or app_engine(paths).provider(settings)
             for meeting in todo:
                 title = name_meeting(
                     conn, str(meeting["id"]), provider=llm, model=model, settings=settings
@@ -229,6 +236,9 @@ def titles_command(
                 else:
                     print(f"{meeting['title']} -> {title}")
                     named += 1
+        except EngineFailed:
+            _err(ENGINE_DOWN)
+            return 2
         except LlmUnavailable:
             _err("Ollama is not running. Start it (it lives in the system tray) and try again.")
             return 2

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from evra.config import LlmSettings, Settings
+from evra.config import NO_MODEL_SETUPS, LlmSettings, Settings, SetupSettings
 from evra.llm.admin import InstalledModel, PullFailed
 from evra.llm.cancel import Cancel
 from evra.llm.provider import ChatMessage, ChatResult, LlmCancelled, LlmUnavailable
@@ -14,7 +14,8 @@ from evra.modelstore import MARKER, DiskFull, ModelSpec
 from evra.paths import AppPaths
 from evra.setup.catalog import Catalog, LlmModel, Profile, load
 from evra.setup.hardware import Gpu, Hardware
-from evra.setup.service import SetupService
+from evra.setup.recommend import TRANSCRIPTS
+from evra.setup.service import LATER, SetupService
 
 SHIPPED = load()
 SPEECH = ModelSpec("speech-1", "https://example.invalid/s.onnx", None, "MIT", (), 10, "")
@@ -216,6 +217,7 @@ def test_the_check_suggests_a_setup_and_downloads_nothing(world: World) -> None:
     parts = [f for f in SHIPPED.engine.release.files if f.group in ("core", "vulkan", "cuda_v13")]
     engine_mb = -(-sum(f.packed for f in parts) // 1_000_000)
     assert 500 < engine_mb < 600  # an RTX 50 card: CUDA 13 only, not the whole 1.46 GB zip
+    assert engine["download_mb"] == engine_mb  # the page names the engine's own download
     big = found["options"][0]
     assert big["download_mb"] == 10 + engine_mb + 8_000 + 600  # speech, engine, both models
     assert found["pc"]["gpu"] == "RTX" and found["speech_mb"] == 10
@@ -241,6 +243,27 @@ def test_a_full_run_downloads_checks_and_saves_the_setup(world: World) -> None:
     assert world.engine.provider_settings[-1].model == "big:1"
 
 
+def test_a_setup_on_the_processor_gives_each_call_longer(world: World) -> None:
+    world.hardware = pc(vram=0)  # no graphics card: small runs on the processor
+    found = world.service().check()
+    assert found["options"][1]["runs_on"] == "cpu"
+    run(world, "small")
+    llm = world.settings.llm
+    assert (llm.timeout_s, llm.ask_timeout_s) == (1800.0, 900.0)
+
+
+def test_a_setup_on_the_graphics_card_keeps_the_usual_time(world: World) -> None:
+    world.settings = world.settings.model_copy(
+        update={"llm": LlmSettings(timeout_s=1800.0, ask_timeout_s=900.0)}  # a processor setup
+    )
+    run(world, "big")
+    llm = world.settings.llm
+    assert (llm.timeout_s, llm.ask_timeout_s) == (
+        LlmSettings().timeout_s,
+        LlmSettings().ask_timeout_s,
+    )
+
+
 def test_progress_events_carry_the_bytes(world: World) -> None:
     run(world, "big")
     progress = [p for name, p in world.events if name == "setup.progress"]
@@ -253,6 +276,7 @@ def test_the_owners_ollama_is_used_when_it_is_new_enough(world: World) -> None:
     world.owner_models = {"embed:1"}
     found = world.service().check()
     assert found["engine"]["kind"] == "external" and found["engine"]["usable"]
+    assert found["engine"]["download_mb"] == 0
     run(world, "big")
     assert world.installs == []  # no engine of Evra's own
     assert world.pulls == [(LlmSettings().ollama_url, "big:1")]  # embed:1 is there already
@@ -369,3 +393,10 @@ def test_state_reports_the_run_and_the_check(world: World) -> None:
     service.check()
     state = service.state()
     assert not state["done"] and state["check"]["recommended"] == "big"
+
+
+def test_set_up_later_and_transcripts_only_are_the_setups_that_turn_notes_off() -> None:
+    assert {LATER, TRANSCRIPTS} == NO_MODEL_SETUPS  # config.py repeats the two names
+    assert SetupSettings(profile=LATER).notes_off and SetupSettings(profile=TRANSCRIPTS).notes_off
+    assert not SetupSettings(profile="best").notes_off
+    assert not SetupSettings().notes_off  # an install from before first-run setup keeps notes
