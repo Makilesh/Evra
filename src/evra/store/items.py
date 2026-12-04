@@ -168,10 +168,14 @@ class ItemStore:
         ).fetchall()
         filled = skipped = 0
         for r in rows:
-            if _local_day(r["started_at"]) is None:  # it runs at every start: never fail it
+            try:  # it runs at every start: a row no date can be read for never fails it
+                day = _local_day(r["started_at"])
+                due_on = None if day is None else _due_on(r["due"], r["started_at"])
+            except (OverflowError, OSError, ValueError, TypeError):
+                day = None
+            if day is None:
                 skipped += 1
                 continue
-            due_on = _due_on(r["due"], r["started_at"])
             if due_on is not None:
                 self._conn.execute(
                     "UPDATE action_item SET due_on = ? WHERE id = ?", (due_on, r["id"])

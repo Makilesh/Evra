@@ -147,6 +147,41 @@ def test_a_meeting_whose_start_cannot_be_read_is_skipped(conn: sqlite3.Connectio
     _save(conn, bad, bad_v, [_due_item("by Friday")])
 
 
+def _one_due(conn: sqlite3.Connection, started_at: object) -> str:
+    mid, vid = _meeting(conn)
+    _save(conn, mid, vid, [_due_item(None)])
+    conn.execute("UPDATE meeting SET started_at = ? WHERE id = ?", (started_at, mid))
+    conn.execute(
+        "UPDATE action_item SET due = 'next week', due_on = NULL WHERE meeting_id = ?", (mid,)
+    )
+    return mid
+
+
+def test_a_start_stored_as_text_is_skipped(conn: sqlite3.Connection) -> None:
+    """re-review R2: a start time stored as text (TypeError) skips its rows, at every start."""
+    _one_due(conn, "2026-11-02")
+    with capture_logs() as logs:
+        assert ItemStore(conn).fill_due_dates() == 0
+    assert conn.execute("SELECT due_on FROM action_item").fetchone()[0] is None
+    assert [(e["event"], e["count"]) for e in logs] == [("due_dates_skipped", 1)]
+
+
+def test_a_date_that_overflows_is_skipped(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """re-review R2: a start near the year 9999 can overflow while its due date is read (resolve_due
+    guards its own sums, so the overflow is made here); the row is skipped, not the start."""
+
+    def overflows(_phrase: str | None, _day: object) -> None:
+        raise OverflowError("date value out of range")
+
+    _one_due(conn, int(datetime(2999, 12, 30, 9, 0).timestamp() * 1000))
+    monkeypatch.setattr("evra.store.items.resolve_due", overflows)
+    with capture_logs() as logs:
+        assert ItemStore(conn).fill_due_dates() == 0
+    assert [(e["event"], e["count"]) for e in logs] == [("due_dates_skipped", 1)]
+
+
 def test_promise_carries_due_on(conn: sqlite3.Connection) -> None:
     mid, vid = _meeting(conn)
     _set_day(conn, mid, datetime(2026, 11, 2, 9, 0))
