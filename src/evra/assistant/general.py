@@ -54,6 +54,7 @@ class GeneralResult:
     seconds: float
     load_seconds: float
     prompt_version: str
+    cut: bool = False  # ended at GENERAL_OUTPUT_TOKENS, mid-answer
 
 
 def general_user(question: str, now: datetime, steer: Steer | None = None) -> str:
@@ -80,12 +81,14 @@ def answer_general(
     steer: Steer | None = None,
 ) -> GeneralResult:
     """Stream the answer, calling `on_delta(text, thinking)` for each chunk that carries any. A
-    stop gives the text so far (state "stopped", zero counts); other LlmErrors propagate."""
+    stop gives the text so far (state "stopped", zero counts); an answer cut at its length limit
+    is `cut`. Other LlmErrors propagate."""
     version = load_part("a16_general").version
     messages = compose(system, turns, general_user(question, now, steer)).messages
     started = time.perf_counter()
     written: list[str] = []
     done = None
+    cut = False
     stream = provider.chat_stream(
         model,
         messages,
@@ -99,6 +102,7 @@ def answer_general(
             if chunk.text or chunk.thinking:
                 written.append(chunk.text)
                 on_delta(chunk.text, chunk.thinking)
+            cut = cut or chunk.truncated
             if chunk.done:
                 done = chunk
     except LlmCancelled:
@@ -120,10 +124,12 @@ def answer_general(
         seconds=seconds,
         load_seconds=done.load_seconds if done else 0.0,
         prompt_version=version,
+        cut=cut and state == "answered",
     )
     log.info(
         "general_answered",
         state=result.state,
+        cut=result.cut,
         tokens_in=result.tokens_in,
         tokens_out=result.tokens_out,
         cached_tokens=result.cached_tokens,

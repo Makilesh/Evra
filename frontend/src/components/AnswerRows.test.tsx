@@ -352,3 +352,17 @@ it("a General answer that sounds like the meetings offers to ask them", async ()
   await userEvent.click(within(answer).getByRole("button", { name: "Ask My meetings instead" }));
   expect(api.ask_assistant).toHaveBeenCalledWith("c1", "meetings", QUESTION.text, true, null, null);
 });
+
+it("a General answer cut at its length limit keeps its text and says it was cut", async () => {
+  const cut = chatMessage({ id: "a1", kind: "answer", state: "answered", text: "def f():", reason: "cut_off" });
+  await openChat({ chat: CHAT, messages: [QUESTION, cut], meter: null });
+  const answer = exchange(QUESTION.text);
+  expect(answer).toHaveTextContent("def f():");
+  expect(answer).toHaveTextContent("Cut off at the answer's length limit.");
+});
+
+it("a whole General answer says nothing about a limit", async () => {
+  const whole = chatMessage({ id: "a1", kind: "answer", state: "answered", text: "Done." });
+  await openChat({ chat: CHAT, messages: [QUESTION, whole], meter: null });
+  expect(exchange(QUESTION.text)).not.toHaveTextContent("Cut off");
+});

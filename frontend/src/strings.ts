@@ -237,14 +237,29 @@ export const strings = {
   askInGeneral: "Ask in General",
   askMyMeetings: "Ask My meetings instead",
   notInMeetings: "This isn't in your meetings.",
-  /** A list's count line: "4 open promises from 3 meetings, 16–22 Nov", "No open promises, 16–22 Nov". */
-  countLine: (what: AnswerList["what"], n: number, meetings: number, range: string) => {
-    const [one, many] = LISTED[what];
+  /** A list's count line: "4 open promises from 3 meetings, 16–22 Nov", "No open promises, 16–22 Nov".
+   *  A promise list of one side or overdue only says so: "13 overdue promises", "4 open promises of
+   *  yours", "2 overdue promises to you". */
+  countLine: (
+    what: AnswerList["what"],
+    n: number,
+    meetings: number,
+    range: string,
+    only?: Pick<AnswerList, "side" | "overdue">,
+  ) => {
+    let [one, many] = LISTED[what];
+    if (what === "promises" && only) {
+      const whose = only.side === "you" ? " of yours" : only.side === "them" ? " to you" : "";
+      const state = only.overdue ? "overdue" : "open";
+      [one, many] = [`${state} promise${whose}`, `${state} promises${whose}`];
+    }
     if (n === 0) return `No ${many}, ${range}`;
     const from = what === "meetings" ? "" : ` from ${counted(meetings, "meeting")}`;
     return `${counted(n, one, many)}${from}, ${range}`;
   },
   doneSince: (n: number) => `${n} done or set aside since`,
+  /** Under a General answer stored as `answered` with the reason `cut_off`. */
+  cutOff: "Cut off at the answer's length limit.",
   chipOnlyOverdue: "Only overdue",
   chipTheirsOnly: "Theirs only",
   chipMineOnly: "Mine only",

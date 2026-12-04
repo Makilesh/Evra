@@ -104,6 +104,23 @@ describe("the Assistant's counts", () => {
     expect(strings.doneSince(2)).toBe("2 done or set aside since");
   });
 
+  it("say overdue and whose promises when the list is only those", () => {
+    const line = (n: number, side: "you" | "them" | "both", overdue: boolean) =>
+      strings.countLine("promises", n, 7, "all dates", { side, overdue });
+    expect(line(13, "both", true)).toBe("13 overdue promises from 7 meetings, all dates");
+    expect(line(1, "both", true)).toBe("1 overdue promise from 7 meetings, all dates");
+    expect(line(0, "both", true)).toBe("No overdue promises, all dates");
+    expect(line(4, "you", false)).toBe("4 open promises of yours from 7 meetings, all dates");
+    expect(line(4, "them", false)).toBe("4 open promises to you from 7 meetings, all dates");
+    expect(line(2, "you", true)).toBe("2 overdue promises of yours from 7 meetings, all dates");
+    expect(line(0, "them", true)).toBe("No overdue promises to you, all dates");
+    expect(line(4, "both", false)).toBe("4 open promises from 7 meetings, all dates");
+    // only promises have a side
+    expect(strings.countLine("decisions", 2, 1, "9–15 Nov", { side: "you", overdue: false })).toBe(
+      "2 decisions from 1 meeting, 9–15 Nov",
+    );
+  });
+
   it("say what was read: notes, or the lines of meetings", () => {
     expect(strings.coverage(9, "1–30 Nov", 3, "notes")).toBe("Searched 9 meetings · 1–30 Nov · read 3 notes");
     expect(strings.coverage(1, "all dates", 1, "notes")).toBe("Searched 1 meeting · all dates · read 1 note");

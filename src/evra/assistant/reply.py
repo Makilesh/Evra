@@ -244,6 +244,7 @@ class _Reply:
         self.calls.append(result)
         offer = {"offer": "meetings"} if sounds_like_meetings(question, names) else None
         reason = (self.cancel.reason or "stopped") if result.state == "stopped" else None
+        reason = "cut_off" if result.cut else reason  # kept, with a line saying it was cut
         return self._outcome(result.state, "answer", offer, text=result.text, reason=reason)
 
     def _meetings(

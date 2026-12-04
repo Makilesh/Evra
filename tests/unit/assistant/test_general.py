@@ -171,3 +171,10 @@ def test_a_failing_consumer_closes_the_stream() -> None:
 )
 def test_sounds_like_meetings(question: str, labels: list[str], expected: bool) -> None:
     assert sounds_like_meetings(question, labels) is expected
+
+
+def test_an_answer_cut_at_its_length_limit_says_so() -> None:
+    cut, _ = run(FakeProvider([], truncated=True, streams=["def f():\n    return"]))
+    assert (cut.state, cut.cut, cut.text) == ("answered", True, "def f():\n    return")
+    whole, _ = run(FakeProvider([], streams=["Done."]))
+    assert whole.cut is False

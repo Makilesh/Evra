@@ -473,3 +473,14 @@ def test_the_log_has_no_text(db: Db) -> None:
     dumped = json.dumps(logs).lower()
     for word in ("payments", "1,200", "france", "paris", "okafor", "priya"):
         assert word not in dumped, word
+
+
+def test_a_general_answer_cut_off_is_stored_with_why(db: Db) -> None:
+    path, _ = db
+    provider = FakeProvider([], truncated=True, streams=["A long answer that ends mid"])
+    outcome, _ = run(provider, path, Request(mode="general", text="Write me a long essay"))
+    assert (outcome.state, outcome.reason, outcome.text) == (
+        "answered",
+        "cut_off",
+        "A long answer that ends mid",
+    )

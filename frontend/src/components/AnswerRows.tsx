@@ -240,6 +240,7 @@ function General({ message, question, last, actions }: AnswerRowsProps) {
       <Line className="pt-1">
         <Markdown text={message.text} />
       </Line>
+      {message.state === "answered" && message.reason === "cut_off" && <Line className={cn(META, "pt-1")}>{strings.cutOff}</Line>}
       {message.state === "stopped" && (
         <div className="sheet-row mt-2 bg-band">
           <p className="sheet-point pt-[11px] pb-3">{stoppedText(message)}</p>
@@ -368,7 +369,7 @@ function Lists({ message, actions }: { message: ChatMessage; actions: AnswerActi
       {message.lists.map((list, n) => (
         <Fragment key={n}>
           <Lead
-            text={strings.countLine(list.what, list.count, list.meetings, dateRange(list.from, list.to))}
+            text={strings.countLine(list.what, list.count, list.meetings, dateRange(list.from, list.to), list)}
             stages={n === 0 ? message.stages : []}
             source="notes"
           />
