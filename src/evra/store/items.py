@@ -14,11 +14,15 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal
 
+import structlog
+
 from evra.notes.due import resolve_due
 from evra.notes.extract import ALL_KINDS, CheckedItem, ItemKind, is_repeat
 from evra.store.meetings import new_id, now_ms
 from evra.store.people import Person
 from evra.store.speakers import OneOnOne, SpeakerStore
+
+log = structlog.get_logger(__name__)
 
 ItemStatus = Literal["open", "done", "dismissed"]
 STATUSES: tuple[ItemStatus, ...] = ("open", "done", "dismissed")
@@ -79,12 +83,17 @@ class _Earlier:
     changed_at: int | None
 
 
-def _local_day(started_at_ms: int) -> date:
-    return datetime.fromtimestamp(started_at_ms / 1000).date()
+def _local_day(started_at_ms: int) -> date | None:
+    """The meeting's local day; None for a start time no date can be made of (a corrupt row)."""
+    try:
+        return datetime.fromtimestamp(started_at_ms / 1000).date()
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def _due_on(phrase: str | None, started_at_ms: int) -> str | None:
-    found = resolve_due(phrase, _local_day(started_at_ms))
+    day = _local_day(started_at_ms)
+    found = None if day is None else resolve_due(phrase, day)
     return None if found is None else found.isoformat()
 
 
@@ -157,14 +166,19 @@ class ItemStore:
             " JOIN meeting m ON m.id = a.meeting_id"
             " WHERE a.due IS NOT NULL AND a.due_on IS NULL"
         ).fetchall()
-        filled = 0
+        filled = skipped = 0
         for r in rows:
+            if _local_day(r["started_at"]) is None:  # it runs at every start: never fail it
+                skipped += 1
+                continue
             due_on = _due_on(r["due"], r["started_at"])
             if due_on is not None:
                 self._conn.execute(
                     "UPDATE action_item SET due_on = ? WHERE id = ?", (due_on, r["id"])
                 )
                 filled += 1
+        if skipped:
+            log.warning("due_dates_skipped", count=skipped)
         return filled
 
     def for_generation(self, generation_id: str) -> list[StoredItem]:

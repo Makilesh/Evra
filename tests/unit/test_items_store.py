@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from structlog.testing import capture_logs
 
 from evra.notes.extract import CheckedItem
 from evra.notes.validate import CheckedBullet, CheckedNote
@@ -123,6 +124,27 @@ def test_fill_due_dates_reads_older_rows(conn: sqlite3.Connection) -> None:
     assert items.fill_due_dates() == 1
     assert conn.execute("SELECT due_on FROM action_item").fetchone()[0] == "2026-11-13"
     assert items.fill_due_dates() == 0
+
+
+def test_a_meeting_whose_start_cannot_be_read_is_skipped(conn: sqlite3.Connection) -> None:
+    """fill_due_dates runs at every start (app.py): a start time no date can be made of skips its
+    rows and is logged without content, and the app still opens (final review W5)."""
+    good, good_v = _meeting(conn)
+    _set_day(conn, good, datetime(2026, 11, 2, 9, 0))
+    _save(conn, good, good_v, [_due_item(None)])
+    bad, bad_v = _meeting(conn)
+    _save(conn, bad, bad_v, [_due_item(None)])
+    conn.execute("UPDATE meeting SET started_at = ? WHERE id = ?", (10**18, bad))  # far past 9999
+    conn.execute("UPDATE action_item SET due = 'next week', due_on = NULL")
+    with capture_logs() as logs:
+        assert ItemStore(conn).fill_due_dates() == 1
+    dates = conn.execute(
+        "SELECT meeting_id, due_on FROM action_item ORDER BY meeting_id = ?", (bad,)
+    ).fetchall()
+    assert [(r[0], r[1]) for r in dates] == [(good, "2026-11-13"), (bad, None)]
+    assert [(e["event"], e["count"]) for e in logs] == [("due_dates_skipped", 1)]
+    # a note saved for that meeting keeps its items, with no date
+    _save(conn, bad, bad_v, [_due_item("by Friday")])
 
 
 def test_promise_carries_due_on(conn: sqlite3.Connection) -> None:
