@@ -437,6 +437,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=True,
         help="choose parts and check points by meaning too (the app's way)",
     )
+    parser.add_argument("--ollama-url", default=LlmSettings().ollama_url, help="another Ollama")
     args = parser.parse_args(argv)
     path = FIXTURES / f"{args.fixture}.json"
     if not path.is_file():
@@ -450,7 +451,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     case = repeat_case(load_case(path), args.hours)
     print(f"# {case.name}: {len(case.utterances)} lines, by meaning too: {_yes(args.embed)}")
     runs = [
-        run_model(model, case, probes, LlmSettings(), show=args.show, embed=args.embed)
+        run_model(
+            model,
+            case,
+            probes,
+            LlmSettings(ollama_url=args.ollama_url),
+            show=args.show,
+            embed=args.embed,
+        )
         for model in args.models
     ]
     print()

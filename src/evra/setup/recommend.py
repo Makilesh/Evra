@@ -1,8 +1,9 @@
-"""Which setup suits this PC: the profile with the best notes that runs well on it.
+"""Which setup suits this PC: the first profile (the largest model first) that runs well on it.
 
-A profile runs on the GPU when the graphics card has the memory the profile lists (both models
-fully in graphics memory: an hour-long call's note in about a minute), on the processor when
-the PC has the memory listed for that (several minutes a note), or not at all. The suggestion is
+A profile runs on the GPU when the graphics card has the memory the profile lists (the note
+model fully in graphics memory: an hour-long call's note in about a minute), on the processor
+when the PC has the memory listed for that (an hour-long call's note in about 17 minutes), or
+not at all. The suggestion is
 the first profile that runs on the GPU, else the first that runs on the processor, else
 transcripts only; one that does not fit on the disk is never suggested. The check after the
 downloads measures how the note model really runs, and suggests a lighter profile if it is slow.

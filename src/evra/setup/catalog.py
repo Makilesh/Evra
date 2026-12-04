@@ -4,7 +4,7 @@
 - `engine`: the Ollama release Evra runs when the PC has no Ollama of its own, pinned by a
   manifest of every file's SHA-256 (`evra.setup.install`);
 - `llm_models`: the Ollama models a setup may pull, with what they weigh and their licence;
-- `profiles`: the setups, best notes first: a note model and an embedding model, the context
+- `profiles`: the setups, the largest model first: a note model and an embedding model, the context
   they run at, and the memory they need (graphics memory to run on the GPU, or the PC's memory
   to run on the processor).
 
@@ -80,7 +80,7 @@ class Catalog:
     speech: tuple[ModelSpec, ...]
     engine: EngineSpec
     llm_models: dict[str, LlmModel]
-    profiles: tuple[Profile, ...]  # best notes first
+    profiles: tuple[Profile, ...]  # the largest model first
 
     def profile(self, profile_id: str) -> Profile | None:
         return next((p for p in self.profiles if p.id == profile_id), None)

@@ -241,10 +241,10 @@ def case_lists(
     return turns, plan_lists(conn, rows)
 
 
-def run_plans(model: str, *, show: bool) -> int:
+def run_plans(model: str, *, show: bool, base: LlmSettings | None = None) -> int:
     conn, ids, fixture = fresh_database(f"{time.strftime('%Y%m%d-%H%M%S')}-plans")
     try:
-        provider = OllamaProvider(ask_settings(LlmSettings()))
+        provider = OllamaProvider(ask_settings(base or LlmSettings()))
         system = meetings_system(today=NOW.date())
         warm_turns, warm_lists = case_lists(conn, {"rows": []}, ids, fixture)
         make_plan(
@@ -300,13 +300,13 @@ def run_plans(model: str, *, show: bool) -> int:
         conn.close()
 
 
-def run_questions(model: str, *, show: bool) -> int:
+def run_questions(model: str, *, show: bool, base: LlmSettings | None = None) -> int:
     """Every question of questions.json through run_reply, warm (one uncounted question in each
     mode first), then Stop on a General answer at its first piece."""
     run = f"{time.strftime('%Y%m%d-%H%M%S')}-questions"
     conn, ids, fixture = fresh_database(run)
     conn.close()
-    llm = assistant_settings(LlmSettings(model=model))
+    llm = assistant_settings((base or LlmSettings()).model_copy(update={"model": model}))
     asker = Asker(OllamaProvider(llm), RUNS / f"{run}.db", llm, lambda: NOW)
     asker.ask(None, "general", "Hello")
     asker.ask(None, "meetings", "Hello")
@@ -367,7 +367,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--plans", action="store_true", help="score the plan call (the default)")
     parser.add_argument("--questions", action="store_true", help="answer the questions (step 1)")
     parser.add_argument("--show", action="store_true", help="print each plan and answer")
+    parser.add_argument("--ollama-url", default=LlmSettings().ollama_url, help="another Ollama")
     args = parser.parse_args(argv)
+    base = LlmSettings(ollama_url=args.ollama_url)
     if args.check:
         conn, ids, _ = fresh_database(f"{time.strftime('%Y%m%d-%H%M%S')}-check")
         try:
@@ -386,9 +388,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("name at least one model, or use --check")
     for model in args.models:
         if args.plans or not args.questions:
-            run_plans(model, show=args.show)
+            run_plans(model, show=args.show, base=base)
         if args.questions:
-            run_questions(model, show=args.show)
+            run_questions(model, show=args.show, base=base)
     return 0
 
 

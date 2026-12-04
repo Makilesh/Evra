@@ -38,7 +38,7 @@ def suggested(hardware: Hardware, free_mb: int = PLENTY, have: Have = NOTHING_YE
 
 
 def test_the_shipped_catalogue_lists_every_model_its_profiles_use() -> None:
-    assert [p.id for p in SHIPPED.profiles] == ["best", "balanced", "light"]
+    assert [p.id for p in SHIPPED.profiles] == ["best", "light"]
     for profile in SHIPPED.profiles:
         for model in profile.models:
             assert SHIPPED.llm_models[model].licence in ("Apache-2.0", "MIT")
@@ -56,8 +56,8 @@ def test_profiles_ask_for_less_memory_as_they_go() -> None:
     [
         (pc(vram=12_227), "best"),  # a 12 GB card: the default model, fully on the GPU
         (pc(vram=16_376), "best"),
-        (pc(vram=10_240), "balanced"),  # 10 GB: gemma4 (about 8.8 GiB) would be too tight
-        (pc(vram=8_188), "balanced"),  # the common 8 GB card
+        (pc(vram=10_240), "light"),  # 10 GB: gemma4:12b used 9,215 MiB of a 12 GB card
+        (pc(vram=8_188), "light"),  # the common 8 GB card
         (pc(vram=6_144), "light"),  # a 6 GB laptop card
         (pc(vram=4_096, ram=16_000), "light"),  # too small a card: the processor
         (pc(ram=16_000), "light"),  # no graphics card, 16 GB of memory
@@ -81,8 +81,7 @@ def test_where_each_profile_runs() -> None:
 
 
 def test_a_lighter_profile_after_a_slow_check() -> None:
-    assert lighter(SHIPPED, "best", pc(vram=12_227)) == "balanced"
-    assert lighter(SHIPPED, "balanced", pc(vram=8_188)) == "light"
+    assert lighter(SHIPPED, "best", pc(vram=12_227)) == "light"
     assert lighter(SHIPPED, "light", pc(vram=8_188)) is None
     assert lighter(SHIPPED, "best", pc(ram=8_000)) is None  # nothing lighter runs here
     assert lighter(SHIPPED, "nope", pc(vram=12_227)) is None

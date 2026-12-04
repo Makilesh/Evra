@@ -53,11 +53,6 @@ llm_models:
     licence: Apache-2.0
     size_mb: 8022
     attribution: "Notes can use Google Gemma 4 12B (Apache 2.0), from the Ollama library."
-  - id: qwen3.5:9b
-    source: {type: url, url: https://ollama.com/library/qwen3.5}
-    licence: Apache-2.0
-    size_mb: 6551
-    attribution: "Notes can use Qwen3.5 9B by Alibaba Cloud (Apache 2.0), from the Ollama library."
   - id: qwen3.5:4b
     source: {type: url, url: https://ollama.com/library/qwen3.5}
     licence: Apache-2.0
@@ -69,10 +64,12 @@ llm_models:
     size_mb: 640
     attribution: "Search uses Qwen3-Embedding 0.6B by Alibaba Cloud (Apache 2.0), from the Ollama library."
 
-# First-run setup's choices, best notes first. Each runs on the GPU when the card has `gpu_mb`
-# of graphics memory (MiB, as Windows reports the card; the note model at `num_ctx` measured on
-# Ollama 0.34.4, with room for Windows and the search model), on the processor when the PC has
-# `ram_mb` of memory (0: too slow there, never offered), or not at all.
+# First-run setup's choices, the largest model first. Each runs on the GPU when the card has
+# `gpu_mb` of graphics memory (MiB, as Windows reports the card: the note model at `num_ctx` as
+# measured on Ollama 0.34.4, plus room for Windows), on the processor when the PC has
+# `ram_mb` of memory (0: too slow there, never offered), or not at all. No middle profile: no
+# 7-9B model measured wrote an hour-long call's note within the reply limit (DECISIONS.md
+# "First-run setup profiles").
 profiles:
   - id: best
     note_model: gemma4:12b
@@ -80,13 +77,6 @@ profiles:
     num_ctx: 32768
     context_budget: 28400
     gpu_mb: 11000
-    ram_mb: 0
-  - id: balanced
-    note_model: qwen3.5:9b
-    embedding_model: qwen3-embedding:0.6b
-    num_ctx: 32768
-    context_budget: 28400
-    gpu_mb: 7900
     ram_mb: 0
   - id: light
     note_model: qwen3.5:4b
