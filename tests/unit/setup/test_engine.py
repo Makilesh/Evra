@@ -1,3 +1,5 @@
+import os
+import socket
 import subprocess
 import sys
 import threading
@@ -15,15 +17,16 @@ from evra.setup.engine import (
     Engine,
     EngineFailed,
     ManagedOllama,
-    free_port,
     kill_on_exit,
+    listener_pid,
+    listening_port,
     managed_env,
 )
 
 
 class FakeProcess:
-    def __init__(self) -> None:
-        self.pid = 4242
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
         self.exit_code: int | None = None
         self.killed = False
 
@@ -39,19 +42,34 @@ class FakeProcess:
 
 
 class Launches:
-    """Records each start: the command, its environment and its log file."""
+    """Records each start (the command, its environment, its log file) and, as Ollama does,
+    writes the port Windows gave it into the log: the next of `ports`."""
 
-    def __init__(self, die_at_once: bool = False) -> None:
+    def __init__(self, die_at_once: bool = False, ports: list[int] | None = None) -> None:
         self.calls: list[tuple[list[str], dict[str, str], Path]] = []
         self.processes: list[FakeProcess] = []
         self.die_at_once = die_at_once
+        self.ports = list(ports or [52001, 52002, 52003, 52004])
+        self.owners: dict[int, int] = {}  # port -> pid
 
     def __call__(self, args: list[str], env: dict[str, str], log_file: Path) -> FakeProcess:
         self.calls.append((args, env, log_file))
-        process = FakeProcess()
+        process = FakeProcess(pid=4242 + len(self.processes))
+        self.processes.append(process)
+        log_file.parent.mkdir(parents=True, exist_ok=True)
         if self.die_at_once:
             process.exit_code = 1
-        self.processes.append(process)
+            log_file.write_text("Error: something went wrong\n", encoding="utf-8")
+            return process
+        port = self.ports.pop(0)
+        self.owners[port] = process.pid
+        log_file.write_text(
+            'time=2026-12-05T01:37:53.046+05:30 level=INFO source=routes.go:2007 msg="Ollama'
+            ' cloud disabled: true"\n'
+            "time=2026-12-05T01:37:53.047+05:30 level=INFO source=routes.go:2061"
+            f' msg="Listening on 127.0.0.1:{port} (version 0.34.4)"\n',
+            encoding="utf-8",
+        )
         return process
 
 
@@ -76,19 +94,18 @@ def managed(
     launches: Launches,
     *,
     admin: Callable[[str], Any] = FakeAdmin,
-    ports: list[int] | None = None,
+    owner: Callable[[int], int | None] | None = None,
 ) -> ManagedOllama:
     exe = tmp_path / "engine" / "ollama-0.34.4" / "ollama.exe"
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"MZ")
-    left = list(ports or [52001, 52002, 52003, 52004])
     return ManagedOllama(
         exe,
         tmp_path / "models" / "llm",
         tmp_path / "logs" / "ollama.log",
         launcher=launches,
         admin=admin,
-        port=lambda: left.pop(0),
+        owner=owner or launches.owners.get,
         job=lambda process: None,
         sleep=lambda seconds: None,
     )
@@ -101,7 +118,7 @@ def test_starts_serve_on_a_port_of_its_own_with_its_own_store(tmp_path: Path) ->
     assert url == "http://127.0.0.1:52001"
     args, env, log_file = launches.calls[0]
     assert args == [str(tmp_path / "engine" / "ollama-0.34.4" / "ollama.exe"), "serve"]
-    assert env["OLLAMA_HOST"] == "127.0.0.1:52001"
+    assert env["OLLAMA_HOST"] == "127.0.0.1:0"  # Windows picks the port as Ollama binds it
     assert env["OLLAMA_MODELS"] == str(tmp_path / "models" / "llm")
     assert env["OLLAMA_NO_CLOUD"] == "1"
     assert log_file == tmp_path / "logs" / "ollama.log"
@@ -132,7 +149,7 @@ def test_a_server_that_exits_at_once_is_tried_again_then_given_up(tmp_path: Path
     engine = managed(tmp_path, launches)
     with pytest.raises(EngineFailed):
         engine.ensure_started()
-    assert len(launches.calls) == 2  # once more on another port (the port may have been taken)
+    assert len(launches.calls) == 2  # once more, in case the first met a passing problem
     assert isinstance(EngineFailed("x"), LlmUnavailable)  # the notes' "not running" path
 
 
@@ -167,27 +184,66 @@ def test_stop_kills_it(tmp_path: Path) -> None:
     assert engine.url == ""
 
 
+def test_a_port_another_program_listens_on_is_never_used(tmp_path: Path) -> None:
+    FakeAdmin.tries = {}
+    launches = Launches()
+    engine = managed(tmp_path, launches, owner=lambda port: 999)  # not the server Evra started
+    with pytest.raises(EngineFailed):
+        engine.ensure_started()
+    assert FakeAdmin.tries == {}  # nothing was sent to it
+    assert all(p.killed for p in launches.processes)
+
+
+def test_a_port_that_cannot_be_checked_is_not_used(tmp_path: Path) -> None:
+    def unreadable(port: int) -> int | None:
+        raise OSError("GetExtendedTcpTable failed: 87")
+
+    FakeAdmin.tries = {}
+    launches = Launches()
+    with pytest.raises(EngineFailed):
+        managed(tmp_path, launches, owner=unreadable).ensure_started()
+    assert FakeAdmin.tries == {}
+
+
+def test_the_port_comes_from_the_servers_log(tmp_path: Path) -> None:
+    log_file = tmp_path / "ollama.log"
+    assert listening_port(log_file) is None  # not started yet
+    log_file.write_text('level=INFO msg="total blobs: 0"\n', encoding="utf-8")
+    assert listening_port(log_file) is None  # not listening yet
+    log_file.write_text('msg="Listening on 127.0.0.1:5331', encoding="utf-8")
+    assert listening_port(log_file) is None  # a line still being written
+    log_file.write_text('msg="Listening on 127.0.0.1:53311 (version 0.34.4)"\n', encoding="utf-8")
+    assert listening_port(log_file) == 53311
+    log_file.write_text('msg="Listening on 0.0.0.0:53311 (version 0.34.4)"\n', encoding="utf-8")
+    assert listening_port(log_file) is None  # only ever the loopback address
+
+
 def test_the_owners_ollama_settings_never_reach_evras_copy() -> None:
     env = managed_env(
         {
-            "PATH": "C:\\Windows",
+            "PATH": "C:/Windows",
             "OLLAMA_HOST": "0.0.0.0",
             "OLLAMA_ORIGINS": "*",
             "ollama_debug": "1",
         },
-        port=52001,
         models_dir=Path("D:/m"),
     )
     assert env == {
-        "PATH": "C:\\Windows",
-        "OLLAMA_HOST": "127.0.0.1:52001",
+        "PATH": "C:/Windows",
+        "OLLAMA_HOST": "127.0.0.1:0",
         "OLLAMA_MODELS": str(Path("D:/m")),
         "OLLAMA_NO_CLOUD": "1",
     }
 
 
-def test_free_port_is_a_port() -> None:
-    assert 1024 <= free_port() <= 65535
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' TCP table")
+def test_listener_pid_finds_this_process_listening() -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        assert listener_pid(port) == os.getpid()
+    assert listener_pid(port) is None
 
 
 def test_external_engine_uses_the_settings_address(tmp_path: Path) -> None:

@@ -3,18 +3,25 @@
 Either the owner's own Ollama ("external": a server already answering at `llm.ollama_url`, as
 before), or a copy Evra runs itself ("managed"): Ollama's official Windows build in Evra's data
 folder, its models in Evra's models folder. The managed copy is `ollama serve` as a child
-process, started when first needed (or at start-up, in the background), on a port of its own on
-127.0.0.1, with the owner's OLLAMA_* settings left out and Ollama's cloud models off. It is put
-in a Windows job object that closes with Evra, so it never outlives Evra, even after a crash.
-The listener is Ollama's, bound to the loopback address only (DECISIONS, "First-run setup").
+process, started when first needed (or at start-up, in the background), with the owner's
+OLLAMA_* settings left out (so nothing, not even a debug setting, makes it log a prompt) and
+Ollama's cloud models off. It is put in a Windows job object that closes with Evra, so it never
+outlives Evra, even after a crash.
 
-Measured with Ollama 0.34.4 (`spikes/ollama_managed.py`): /api/version answers as soon as the
-server starts; finding the GPUs then takes about 17 s, which the first model load waits for.
+It listens on 127.0.0.1 only, on a port Windows picks as it binds (OLLAMA_HOST=127.0.0.1:0), so
+no other program can take the port between a check and the start. Evra reads the port from the
+server's log and, before sending it anything, checks with Windows that the process listening
+there is the one it started (DECISIONS, "First-run setup").
+
+Measured with Ollama 0.34.4 (`spikes/ollama_managed.py`, `spikes/ollama_port_zero.py`): the
+server logs its port and answers /api/version within a second of the start; finding the GPUs
+then takes about 17 s, which the first model load waits for.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -34,9 +41,14 @@ from evra.llm.provider import LlmError, LlmUnavailable
 log = structlog.get_logger(__name__)
 
 LOOPBACK = "127.0.0.1"
-READY_TIMEOUT_S = 30.0  # /api/version answers within a second of the start (spike)
-POLL_S = 0.25
-STARTS_PER_TRY = 2  # a second start on a new port, in case another program took the first
+READY_TIMEOUT_S = (
+    30.0  # it answers within a second (spike); a virus scan of a first start is slower
+)
+POLL_S = 0.1
+STARTS_PER_TRY = 2  # a second start, in case the first met a passing problem
+LOG_HEAD = 64 * 1024  # Ollama names its port in the first few lines of its log
+# routes.go: slog.Info(fmt.Sprintf("Listening on %s (version %s)", ln.Addr(), version.Version))
+LISTENING = re.compile(rb"Listening on 127\.0\.0\.1:(\d{1,5}) ")
 
 
 class EngineFailed(LlmUnavailable):
@@ -72,22 +84,26 @@ def launch(args: list[str], env: dict[str, str], log_file: Path) -> Process:
         )
 
 
-def free_port() -> int:
-    """A port no program is listening on now, on the loopback address."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind((LOOPBACK, 0))
-        port: int = probe.getsockname()[1]
-        return port
-
-
-def managed_env(base: Mapping[str, str], *, port: int, models_dir: Path) -> dict[str, str]:
+def managed_env(base: Mapping[str, str], *, models_dir: Path) -> dict[str, str]:
     """The child's environment: this process's, minus every OLLAMA_* setting the owner may
-    have made for their own Ollama (its host, origins, model folder...), plus Evra's."""
+    have made for their own Ollama (its host, origins, model folder, debug logging...), plus
+    Evra's: loopback on a port Windows picks, Evra's model folder, no cloud models."""
     env = {key: value for key, value in base.items() if not key.upper().startswith("OLLAMA_")}
-    env["OLLAMA_HOST"] = f"{LOOPBACK}:{port}"
+    env["OLLAMA_HOST"] = f"{LOOPBACK}:0"
     env["OLLAMA_MODELS"] = str(models_dir)
     env["OLLAMA_NO_CLOUD"] = "1"
     return env
+
+
+def listening_port(log_file: Path) -> int | None:
+    """The port the server says it listens on, from the start of its log; None until it says."""
+    try:
+        with log_file.open("rb") as f:
+            head = f.read(LOG_HEAD)
+    except OSError:
+        return None
+    match = LISTENING.search(head)
+    return int(match.group(1)) if match else None
 
 
 class Job(Protocol):
@@ -113,7 +129,7 @@ class ManagedOllama:
         *,
         launcher: Launcher = launch,
         admin: Callable[[str], Any] = OllamaAdmin,
-        port: Callable[[], int] = free_port,
+        owner: Callable[[int], int | None] = lambda port: listener_pid(port),
         job: Callable[[Any], Job | None] = kill_on_exit,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
@@ -123,7 +139,7 @@ class ManagedOllama:
         self._log_file = log_file
         self._launch = launcher
         self._admin = admin
-        self._port = port
+        self._owner = owner
         self._job_for = job
         self._sleep = sleep
         self._clock = clock
@@ -137,6 +153,10 @@ class ManagedOllama:
         return self._exe.is_file()
 
     @property
+    def models_dir(self) -> Path:
+        return self._models_dir
+
+    @property
     def url(self) -> str:
         """The running server's address; "" when it is not running."""
         return self._url if self._process is not None and self._process.poll() is None else ""
@@ -145,7 +165,7 @@ class ManagedOllama:
         """The running server's address, after starting it if it is not running (again, if it
         stopped). EngineFailed when it is not installed or does not answer."""
         with self._lock:
-            if self._process is not None and self._process.poll() is None:
+            if self._process is not None and self._process.poll() is None and self._url:
                 return self._url
             if not self.installed:
                 raise EngineFailed("the AI engine is not installed")
@@ -156,33 +176,58 @@ class ManagedOllama:
             raise EngineFailed("the AI engine did not start")
 
     def _start(self, ready_timeout_s: float) -> bool:
-        port = self._port()
         self._models_dir.mkdir(parents=True, exist_ok=True)
-        env = managed_env(os.environ, port=port, models_dir=self._models_dir)
+        env = managed_env(os.environ, models_dir=self._models_dir)
         process = self._launch([str(self._exe), "serve"], env, self._log_file)
-        self._process, self._url = process, f"http://{LOOPBACK}:{port}"
+        self._process = process
         try:
             self._job = self._job_for(process)
         except OSError as exc:  # the server still runs; it may outlive a crash of Evra
             log.warning("engine_job_failed", error=type(exc).__name__)
-        admin = self._admin(self._url)
-        deadline = self._clock() + ready_timeout_s
-        while True:
-            if process.poll() is not None:
-                log.warning("engine_exited", code=process.poll(), port=port)
-                break
-            try:
-                version = admin.version()
-            except LlmError:
-                if self._clock() >= deadline:
-                    log.warning("engine_silent", port=port)
-                    break
-                self._sleep(POLL_S)
-                continue
-            log.info("engine_started", port=port, version=version)
+        url = self._wait_until_ready(process, self._clock() + ready_timeout_s)
+        if url:
+            self._url = url
             return True
         self._end()
         return False
+
+    def _wait_until_ready(self, process: Process, deadline: float) -> str:
+        """The server's address once it listens on a port of its own and answers; "" when it
+        exits, does not answer by `deadline`, or the port turns out to be another program's."""
+        port: int | None = None
+        admin: Any = None
+        while process.poll() is None:
+            if port is None and (port := listening_port(self._log_file)) is not None:
+                if not self._listens_on(port, process):
+                    return ""
+                admin = self._admin(f"http://{LOOPBACK}:{port}")
+            if admin is not None:
+                try:
+                    version = admin.version()
+                except LlmError:
+                    pass
+                else:
+                    log.info("engine_started", port=port, version=version)
+                    return f"http://{LOOPBACK}:{port}"
+            if self._clock() >= deadline:
+                log.warning("engine_silent", port=port)
+                return ""
+            self._sleep(POLL_S)
+        log.warning("engine_exited", code=process.poll())
+        return ""
+
+    def _listens_on(self, port: int, process: Process) -> bool:
+        """Whether `process` is the program listening on 127.0.0.1:`port`: Evra sends meeting
+        text to this address, so it must be the server it started and no other."""
+        try:
+            owner = self._owner(port)
+        except OSError as exc:
+            log.warning("engine_port_unchecked", port=port, error=type(exc).__name__)
+            return False
+        if owner != process.pid:
+            log.warning("engine_port_not_its_own", port=port, owner=owner, pid=process.pid)
+            return False
+        return True
 
     def stop(self) -> None:
         with self._lock:
@@ -333,3 +378,57 @@ class _WindowsJob:
         handle, self._handle = self._handle, None
         if handle:
             self._kernel32.CloseHandle(handle)
+
+
+def listener_pid(port: int) -> int | None:
+    """The process a connection to 127.0.0.1:`port` reaches, by Windows' table of listening
+    TCP sockets (GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER): the socket bound to
+    127.0.0.1 itself if there is one (Windows prefers it), else one bound to every address.
+    None when nobody listens there, or off Windows. OSError when the table cannot be read."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class Row(ctypes.Structure):  # MIB_TCPROW_OWNER_PID
+        _fields_ = [
+            ("dwState", wintypes.DWORD),
+            ("dwLocalAddr", wintypes.DWORD),
+            ("dwLocalPort", wintypes.DWORD),
+            ("dwRemoteAddr", wintypes.DWORD),
+            ("dwRemotePort", wintypes.DWORD),
+            ("dwOwningPid", wintypes.DWORD),
+        ]
+
+    af_inet, tcp_table_owner_pid_listener, no_error, insufficient_buffer = 2, 3, 0, 122
+    get_table = ctypes.WinDLL("iphlpapi").GetExtendedTcpTable
+    get_table.argtypes = [
+        wintypes.LPVOID,
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.BOOL,
+        wintypes.ULONG,
+        ctypes.c_int,
+        wintypes.ULONG,
+    ]
+    get_table.restype = wintypes.DWORD
+    size = wintypes.DWORD(0)
+    result = insufficient_buffer
+    buffer = ctypes.create_string_buffer(0)
+    for _ in range(4):  # the table can grow between the size call and the read
+        buffer = ctypes.create_string_buffer(max(size.value, 4))
+        result = get_table(
+            buffer, ctypes.byref(size), False, af_inet, tcp_table_owner_pid_listener, 0
+        )
+        if result != insufficient_buffer:
+            break
+    if result != no_error:
+        raise OSError(f"GetExtendedTcpTable failed: {result}")
+    count = wintypes.DWORD.from_buffer(buffer).value
+    rows = (Row * count).from_buffer(buffer, ctypes.sizeof(wintypes.DWORD))
+    loopback = int.from_bytes(socket.inet_aton(LOOPBACK), "little")
+    owners = {
+        row.dwLocalAddr: int(row.dwOwningPid)
+        for row in rows
+        if socket.ntohs(row.dwLocalPort & 0xFFFF) == port and row.dwLocalAddr in (loopback, 0)
+    }
+    return owners.get(loopback, owners.get(0))
