@@ -1,9 +1,9 @@
 [project]
 name = "evra"
 version = "0.1.0"
-description = "Local-first meeting notes with an in-meeting expert"
+description = "Local-first meeting notes for Windows: on-device transcription and cited notes with a local LLM"
 readme = "README.md"
-license = "LicenseRef-FSL-1.1-ALv2"
+license = "FSL-1.1-ALv2"
 license-files = ["LICENSE.md"]
 requires-python = ">=3.12,<3.13"
 dependencies = [

@@ -1,6 +1,6 @@
 # BUILD.md — Evra: local-first meeting notes with an in-meeting expert
 
-> **Version 4 · Phase 1 spec complete · 24 September 2026 · awaiting owner review.**
+> **Version 4 · Phase 1 spec agreed 24 September 2026 (§2 changes since are in `DECISIONS.md`).**
 > Rewritten collaboratively from the agent-written v3 (archived at `docs/archive/BUILD_PROMPT.v3.md`).
 > v3 is **reference material only** — nothing in it is binding unless it has been carried into this file.
 > Phases 2–4 are outlined in §3 and `BACKLOG.md`; each gets its own spec before it is built.
@@ -24,7 +24,7 @@
 | §10 Phase 1 milestones and checkpoints | Agreed |
 | §11 Rules for the builder | Agreed |
 
-Build status: Phase 1 M0 done (tag `p1-m0-done`).
+Build status: kept in `PROGRESS.md`.
 
 Tracking files (kept current by whoever builds):
 
