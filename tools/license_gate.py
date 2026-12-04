@@ -173,6 +173,11 @@ def npm_components(lock: Mapping[str, Any]) -> list[Component]:
 
 
 def model_components(catalogue: Mapping[str, Any]) -> list[Component]:
+    """Everything Evra downloads: the speech models, the AI engine (Ollama's official build,
+    for a PC without Ollama) and the Ollama models first-run setup may pull."""
+    entries = [*(catalogue.get("models") or []), *(catalogue.get("llm_models") or [])]
+    if catalogue.get("engine"):
+        entries.append(catalogue["engine"])
     return [
         Component(
             "model",
@@ -182,7 +187,7 @@ def model_components(catalogue: Mapping[str, Any]) -> list[Component]:
             True,
             str(m.get("attribution", "")),
         )
-        for m in catalogue.get("models") or []
+        for m in entries
     ]
 
 

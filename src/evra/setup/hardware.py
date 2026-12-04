@@ -200,11 +200,12 @@ def _take[T, K](items: list[T], wanted: K, key: Callable[[T], K]) -> T | None:
 
 
 def free_mb(path: Path) -> int:
-    """Free space on the drive that holds `path` (or would: the nearest folder that exists)."""
+    """Free space, in decimal megabytes (as downloads are counted), on the drive that holds
+    `path` (or would: the nearest folder that exists)."""
     existing = path
     while not existing.exists() and existing.parent != existing:
         existing = existing.parent
-    return shutil.disk_usage(existing).free // MIB
+    return shutil.disk_usage(existing).free // 1_000_000
 
 
 # --- Windows -------------------------------------------------------------------------------

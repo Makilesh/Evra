@@ -453,6 +453,10 @@ class MeetingService:
         if mic_name != self._settings.mic_name:
             self._change_settings(lambda s: s.model_copy(update={"mic_name": mic_name}))
 
+    def change_settings(self, change: Callable[[Settings], Settings]) -> bool:
+        """Change settings from elsewhere in the app (first-run setup), as Settings does."""
+        return self._change_settings(change)
+
     def _change_settings(self, change: Callable[[Settings], Settings]) -> bool:
         """Change one value and save. The file is read again first, so settings edited while
         the app runs are kept; the lock keeps two changes from crossing."""

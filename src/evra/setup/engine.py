@@ -84,14 +84,19 @@ def launch(args: list[str], env: dict[str, str], log_file: Path) -> Process:
         )
 
 
-def managed_env(base: Mapping[str, str], *, models_dir: Path) -> dict[str, str]:
+def managed_env(base: Mapping[str, str], *, models_dir: Path, home: Path) -> dict[str, str]:
     """The child's environment: this process's, minus every OLLAMA_* setting the owner may
     have made for their own Ollama (its host, origins, model folder, debug logging...), plus
-    Evra's: loopback on a port Windows picks, Evra's model folder, no cloud models."""
+    Evra's: loopback on a port Windows picks, Evra's model folder, no cloud (no calls to
+    ollama.com but model downloads), downloads kept across restarts (Ollama otherwise deletes
+    a part over an hour old when it starts), and a home folder of its own, so the key pair
+    Ollama writes on its first start stays in Evra's data folder."""
     env = {key: value for key, value in base.items() if not key.upper().startswith("OLLAMA_")}
     env["OLLAMA_HOST"] = f"{LOOPBACK}:0"
     env["OLLAMA_MODELS"] = str(models_dir)
     env["OLLAMA_NO_CLOUD"] = "1"
+    env["OLLAMA_NOPRUNE"] = "1"
+    env["USERPROFILE"] = str(home)  # Go's os.UserHomeDir on Windows; Windows' own APIs ignore it
     return env
 
 
@@ -104,6 +109,22 @@ def listening_port(log_file: Path) -> int | None:
         return None
     match = LISTENING.search(head)
     return int(match.group(1)) if match else None
+
+
+def models_on_disk(models_dir: Path) -> frozenset[str]:
+    """The models in an Ollama models folder, read from their manifests (what Ollama itself
+    lists at /api/tags), without starting it. A pull writes the manifest last, so a model whose
+    download did not finish is not listed. Names as Ollama gives them: "gemma4:12b", or
+    "owner/model:tag" outside the library."""
+    root = models_dir / "manifests" / "registry.ollama.ai"
+    if not root.is_dir():
+        return frozenset()
+    names: set[str] = set()
+    for manifest in root.glob("*/*/*"):
+        if manifest.is_file():
+            namespace, model, tag = manifest.parts[-3:]
+            names.add(f"{model}:{tag}" if namespace == "library" else f"{namespace}/{model}:{tag}")
+    return frozenset(names)
 
 
 class Job(Protocol):
@@ -127,6 +148,7 @@ class ManagedOllama:
         models_dir: Path,
         log_file: Path,
         *,
+        home: Path | None = None,
         launcher: Launcher = launch,
         admin: Callable[[str], Any] = OllamaAdmin,
         owner: Callable[[int], int | None] = lambda port: listener_pid(port),
@@ -137,6 +159,7 @@ class ManagedOllama:
         self._exe = exe
         self._models_dir = models_dir
         self._log_file = log_file
+        self._home = home or exe.parent.parent / "home"  # engine/home, beside the versions
         self._launch = launcher
         self._admin = admin
         self._owner = owner
@@ -177,7 +200,8 @@ class ManagedOllama:
 
     def _start(self, ready_timeout_s: float) -> bool:
         self._models_dir.mkdir(parents=True, exist_ok=True)
-        env = managed_env(os.environ, models_dir=self._models_dir)
+        self._home.mkdir(parents=True, exist_ok=True)
+        env = managed_env(os.environ, models_dir=self._models_dir, home=self._home)
         process = self._launch([str(self._exe), "serve"], env, self._log_file)
         self._process = process
         try:

@@ -121,6 +121,8 @@ def test_starts_serve_on_a_port_of_its_own_with_its_own_store(tmp_path: Path) ->
     assert env["OLLAMA_HOST"] == "127.0.0.1:0"  # Windows picks the port as Ollama binds it
     assert env["OLLAMA_MODELS"] == str(tmp_path / "models" / "llm")
     assert env["OLLAMA_NO_CLOUD"] == "1"
+    assert env["USERPROFILE"] == str(tmp_path / "engine" / "home")  # its key pair stays in Evra's
+    assert (tmp_path / "engine" / "home").is_dir()
     assert log_file == tmp_path / "logs" / "ollama.log"
     assert (tmp_path / "models" / "llm").is_dir()
 
@@ -227,12 +229,15 @@ def test_the_owners_ollama_settings_never_reach_evras_copy() -> None:
             "ollama_debug": "1",
         },
         models_dir=Path("D:/m"),
+        home=Path("D:/e/home"),
     )
     assert env == {
         "PATH": "C:/Windows",
         "OLLAMA_HOST": "127.0.0.1:0",
         "OLLAMA_MODELS": str(Path("D:/m")),
         "OLLAMA_NO_CLOUD": "1",
+        "OLLAMA_NOPRUNE": "1",
+        "USERPROFILE": str(Path("D:/e/home")),
     }
 
 

@@ -30,3 +30,68 @@ models:
     size_mb: 670
     loaded: during_meeting
     attribution: "Speech recognition uses NVIDIA Parakeet TDT 0.6B v3 (CC BY 4.0), converted to ONNX int8 by the sherpa-onnx project."
+
+# The AI engine first-run setup installs when the PC has no Ollama of its own (evra.setup.install):
+# Ollama's official Windows build, fetched from its GitHub release file by file (only the parts
+# this PC can use), every file checked against the SHA-256 pinned in `manifest`
+# (src/evra/setup/manifests/, written by tools/pin_engine.py). `minimum`: the oldest Ollama of the
+# owner's that Evra uses instead of installing its own.
+engine:
+  id: ollama
+  version: "0.34.4"
+  minimum: "0.34.4"
+  manifest: ollama-windows-amd64-0.34.4.json
+  source: {type: url, url: https://github.com/ollama/ollama/releases/tag/v0.34.4}
+  licence: MIT
+  attribution: "The AI engine is Ollama (MIT) with the llama.cpp it bundles (MIT), downloaded from Ollama's official release; on NVIDIA PCs that release includes NVIDIA's CUDA runtime libraries, under NVIDIA's own licence."
+
+# The Ollama models a setup may pull, as Ollama 0.34.4 downloads them (every layer of the tag,
+# decimal MB, rounded up). Measured 2026-12-05 (DECISIONS.md "First-run setup profiles").
+llm_models:
+  - id: gemma4:12b
+    source: {type: url, url: https://ollama.com/library/gemma4}
+    licence: Apache-2.0
+    size_mb: 8022
+    attribution: "Notes can use Google Gemma 4 12B (Apache 2.0), from the Ollama library."
+  - id: qwen3.5:9b
+    source: {type: url, url: https://ollama.com/library/qwen3.5}
+    licence: Apache-2.0
+    size_mb: 6551
+    attribution: "Notes can use Qwen3.5 9B by Alibaba Cloud (Apache 2.0), from the Ollama library."
+  - id: qwen3.5:4b
+    source: {type: url, url: https://ollama.com/library/qwen3.5}
+    licence: Apache-2.0
+    size_mb: 3325
+    attribution: "Notes can use Qwen3.5 4B by Alibaba Cloud (Apache 2.0), from the Ollama library."
+  - id: qwen3-embedding:0.6b
+    source: {type: url, url: https://ollama.com/library/qwen3-embedding}
+    licence: Apache-2.0
+    size_mb: 640
+    attribution: "Search uses Qwen3-Embedding 0.6B by Alibaba Cloud (Apache 2.0), from the Ollama library."
+
+# First-run setup's choices, best notes first. Each runs on the GPU when the card has `gpu_mb`
+# of graphics memory (MiB, as Windows reports the card; the note model at `num_ctx` measured on
+# Ollama 0.34.4, with room for Windows and the search model), on the processor when the PC has
+# `ram_mb` of memory (0: too slow there, never offered), or not at all.
+profiles:
+  - id: best
+    note_model: gemma4:12b
+    embedding_model: qwen3-embedding:0.6b
+    num_ctx: 32768
+    context_budget: 28400
+    gpu_mb: 11000
+    ram_mb: 0
+  - id: balanced
+    note_model: qwen3.5:9b
+    embedding_model: qwen3-embedding:0.6b
+    num_ctx: 32768
+    context_budget: 28400
+    gpu_mb: 7900
+    ram_mb: 0
+  - id: light
+    note_model: qwen3.5:4b
+    embedding_model: qwen3-embedding:0.6b
+    num_ctx: 32768
+    context_budget: 28400
+    gpu_mb: 5600
+    ram_mb: 14500

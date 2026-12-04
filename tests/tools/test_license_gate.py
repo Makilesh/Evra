@@ -129,6 +129,27 @@ def test_model_components_and_register() -> None:
     assert "| pydantic | 1.0 | MIT |" in register
 
 
+def test_the_engine_and_ollama_models_are_gated_too() -> None:
+    catalogue = {
+        "models": [],
+        "engine": {
+            "id": "ollama",
+            "source": {"type": "url", "url": "https://github.com/ollama/ollama/releases"},
+            "licence": "MIT",
+        },
+        "llm_models": [
+            {
+                "id": "gemma4:12b",
+                "source": {"type": "ollama", "url": "https://ollama.com/library/gemma4"},
+                "licence": "Apache-2.0",
+            },
+            {"id": "custom:4b", "source": {"type": "ollama", "url": "x"}, "licence": "Custom"},
+        ],
+    }
+    names = {c.name: c.licence for c in model_components(catalogue)}
+    assert names == {"ollama": "MIT", "gemma4:12b": "Apache-2.0", "custom:4b": "Custom"}
+
+
 def test_register_shows_overridden_licence(policy: Policy) -> None:
     overridden = Policy(
         allowed_runtime=policy.allowed_runtime,

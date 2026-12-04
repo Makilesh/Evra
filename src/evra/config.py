@@ -48,6 +48,17 @@ class LlmSettings(BaseModel):
     ask_timeout_s: float = Field(default=180.0, gt=0)  # a hung Ollama blocks asking this long
 
 
+class SetupSettings(BaseModel):
+    """First-run setup (`evra.setup`): whether it is behind the owner, and what they chose."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    done: bool = False  # finished, or skipped for transcripts only, or an install from before it
+    # the setup chosen: a profile in models.yaml ("best", "balanced", "light"), "transcripts"
+    # (no AI model), or "" (set up by hand, before first-run setup existed)
+    profile: str = ""
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -58,6 +69,7 @@ class Settings(BaseModel):
     audio_retention: Retention = "30d"
     theme: Theme = "light"
     llm: LlmSettings = Field(default_factory=LlmSettings)
+    setup: SetupSettings = Field(default_factory=SetupSettings)
 
     @field_validator("theme", mode="before")
     @classmethod
