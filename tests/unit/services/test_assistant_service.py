@@ -475,3 +475,28 @@ def test_points_show_their_meetings_and_lines(h: Harness) -> None:
     assert again is not None
     [shown] = again["messages"][1]["points"]
     assert (shown["meetings"][0]["title"], shown["lines"]) == ("Payments, renamed", [])
+
+
+def test_an_ask_tab_question_during_the_title_call_is_taken(h: Harness) -> None:
+    """Spec §5.3: a question that arrives during a chat's title call waits the second or two and
+    is never refused; a meeting's Ask tab shares the slot, so its question makes the call give way
+    as the Assistant's own do (final review W4)."""
+    provider = Fake(streams=["A monad wraps a value."], titles=["Monads"], hold_title=True)
+    service = h.service(provider)
+    first = service.ask(None, "general", "What is a monad?")
+    assert provider.held.wait(WAIT_S)  # the answer is stored; the title call holds the slot
+    asker = AskService(
+        paths=h.paths,
+        llm=lambda: LLM,
+        emit=lambda _name, _payload: True,
+        recording_busy=lambda: False,
+        note_busy=lambda: False,
+        provider_factory=lambda _s: Fake(replies=['{"found": false, "points": []}']),
+        slot=h.slot,
+        title_gives_way=service.take_from_title,
+    )
+    assert asker.ask(h.ids["m2"], "What was decided?")["ok"] is True
+    assert h.slot.wait_free(WAIT_S) == "free"  # the question was answered and let go
+    h.ended()
+    assert service.list_chats()[0]["title"] == "What is a monad?"  # the title stays
+    assert first["ok"] is True

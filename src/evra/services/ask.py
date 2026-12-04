@@ -74,8 +74,11 @@ class AskService:
         provider_factory: Callable[[LlmSettings], LlmProvider] = OllamaProvider,
         clock: Callable[[], float] = time.monotonic,
         slot: JobSlot | None = None,
+        title_gives_way: Callable[[], bool] = lambda: False,
     ) -> None:
         self._paths = paths
+        # an Assistant chat's title call gives way, the slot then taken (spec §5.3, app.py)
+        self._title_gives_way = title_gives_way
         self._llm = llm
         self._emit = emit
         self._recording_busy = recording_busy
@@ -96,7 +99,7 @@ class AskService:
             return {"ok": False, "reason": "recording"}
         if self._note_busy():
             return {"ok": False, "reason": "note"}
-        if not self._slot.take():
+        if not self._slot.take() and not self._title_gives_way():
             return {"ok": False, "reason": "busy"}
         late = "recording" if self._recording_busy() else "note" if self._note_busy() else None
         if late is not None:  # one began between those checks and the take: it goes first

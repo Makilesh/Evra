@@ -330,7 +330,7 @@ class AssistantService:
             return _refused("recording")
         if self._note_busy():
             return _refused("note")
-        if not self._slot.take() and not self._take_from_title():
+        if not self._slot.take() and not self.take_from_title():
             return self._busy()
         late: AssistantRefusal | None = (
             "recording" if self._recording_busy() else "note" if self._note_busy() else None
@@ -340,8 +340,9 @@ class AssistantService:
             return _refused(late)
         return None
 
-    def _take_from_title(self) -> bool:
-        """A stored answer's title call gives way; the slot is taken once free (GIVE_WAY_S)."""
+    def take_from_title(self) -> bool:
+        """A stored answer's title call gives way; the slot is taken once free (GIVE_WAY_S).
+        A meeting's Ask tab takes it this way too (app.py), so its question is never refused."""
         running = self._reply()
         if running is None or not running.give_way():
             return False

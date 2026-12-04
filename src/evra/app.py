@@ -90,6 +90,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         recording_busy=recording_busy,
         note_busy=note_busy,
         slot=slot,
+        title_gives_way=lambda: assistant.take_from_title(),  # made just below
     )
     asker.recover()
     assistant = AssistantService(
