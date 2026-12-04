@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { AskFailureReason, Stage } from "@/bridge";
 import {
   askFailureText,
@@ -6,6 +6,8 @@ import {
   canAskAgain,
   canRetry,
   noteFailureText,
+  setEngineKind,
+  size,
   strings,
 } from "@/strings";
 
@@ -25,6 +27,7 @@ describe("cloud_model failure", () => {
 
 describe("asking", () => {
   const reasons: AskFailureReason[] = [
+    "engine_down",
     "ollama_down",
     "model_missing",
     "cloud_model",
@@ -153,5 +156,41 @@ describe("the person behind a meeting's 'with' line", () => {
     expect(strings.removeFromAll("Priya")).toBe("Remove Priya from all meetings");
     expect(strings.removeConfirm("Priya")).toBe("Remove Priya from all meetings? They will show as Them again.");
     expect(strings.removeFailed).toBe("Evra couldn't remove them. Try again.");
+  });
+});
+
+describe("Evra's own AI engine", () => {
+  afterEach(() => setEngineKind("external"));
+
+  it("says the engine isn't set up, and where to set it up, without naming Ollama", () => {
+    expect(noteFailureText("engine_down")).toBe(
+      "Evra's AI engine isn't set up, or didn't start. Set up AI models in Settings, then try again.",
+    );
+    expect(canRetry("engine_down")).toBe(true);
+  });
+
+  it("speaks of Evra's engine, not the owner's Ollama, once setup installed it", () => {
+    setEngineKind("managed");
+    expect(noteFailureText("ollama_down")).toBe("Evra's AI engine stopped. Try again to start it.");
+    expect(noteFailureText("model_missing", "qwen3.5:9b")).toBe("The note model isn't downloaded. Set up AI models in Settings.");
+    expect(askFailureText("model_missing")).toBe("The note model isn't downloaded. Set up AI models in Settings.");
+    for (const reason of ["ollama_down", "model_missing", "engine_down"] as const) {
+      expect(noteFailureText(reason)).not.toMatch(/ollama/i);
+    }
+  });
+
+  it("keeps the Ollama texts for the owner's own Ollama", () => {
+    expect(noteFailureText("ollama_down")).toMatch(/^Ollama isn't running/);
+    expect(noteFailureText("model_missing", "qwen3.5:9b")).toBe("The note model isn't installed. Run: ollama pull qwen3.5:9b");
+  });
+});
+
+describe("download sizes", () => {
+  it("read in MB below a GB, and in GB with one decimal above", () => {
+    expect(size(740)).toBe("740 MB");
+    expect(size(8_022)).toBe("8.0 GB");
+    expect(size(12_345)).toBe("12.3 GB");
+    expect(size(120_400)).toBe("120 GB"); // a disk's free space: no decimal that big
+    expect(size(0.4)).toBe("1 MB"); // never "0 MB" for something still to download
   });
 });

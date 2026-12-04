@@ -1,14 +1,17 @@
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { AssistantView } from "@/components/AssistantView";
+import { notesOff } from "@/bridge";
 import { Banner } from "@/components/Banner";
 import { MeetingList } from "@/components/MeetingList";
 import { MeetingView } from "@/components/MeetingView";
 import { PromisesView } from "@/components/PromisesView";
 import { Rail, type Page } from "@/components/Rail";
 import { SettingsView } from "@/components/SettingsView";
+import { SetupView } from "@/components/SetupView";
 import { padLines } from "@/notepad";
 import { strings } from "@/strings";
 import { useEvra } from "@/useEvra";
+import { useSetup } from "@/useSetup";
 
 /** The meeting a promise opened: on its note, or on its transcript at the line it came from. */
 interface Opened {
@@ -17,7 +20,7 @@ interface Opened {
 }
 
 // The main window: the green rail on the left; on the pad, the open meeting, the Promises
-// page, the Assistant or Settings.
+// page, the Assistant or Settings. Before setup is behind the owner, setup has the window.
 export default function App() {
   const {
     state,
@@ -45,9 +48,12 @@ export default function App() {
     setTheme,
     setNoteModel,
     loadNoteModels,
+    reloadSettings,
     openDataFolder,
   } = useEvra();
+  const setup = useSetup(reloadSettings);
   const [page, setPage] = useState<Page>("meeting");
+  const [setupOpen, setSetupOpen] = useState(false); // the setup page, opened from Settings
   const [opened, setOpened] = useState<Opened | null>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const beforeSettings = useRef<Page>("meeting"); // the page closing Settings goes back to
@@ -67,6 +73,7 @@ export default function App() {
   const openPage = useCallback(
     (next: Page) => {
       if (next === "settings" && page !== "settings") beforeSettings.current = page;
+      if (next !== "settings") setSetupOpen(false); // a run goes on; Settings shows it
       setOpened(null); // a meeting opened from a promise opens as usual the next time
       readFor(next);
       setPage(next);
@@ -100,12 +107,13 @@ export default function App() {
         event.preventDefault(); // WebView2's own Ctrl+J opens its downloads
         openPage("assistant");
       } else if (event.key === "Escape" && page === "settings") {
-        closeSettings();
+        if (setupOpen) setSetupOpen(false);
+        else closeSettings();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [page, openPage, closeSettings]);
+  }, [page, openPage, closeSettings, setupOpen]);
 
   if (state.bridgeError) {
     return (
@@ -116,10 +124,25 @@ export default function App() {
       </main>
     );
   }
+  if (!setup.state.loaded) return <main className="h-full" />; // a moment: setup_state is quick
+  if (!setup.state.done) {
+    return (
+      <main className="h-full min-h-0">
+        <SetupView setup={setup} firstRun onClose={() => undefined} onFinished={() => void setup.finish()} />
+      </main>
+    );
+  }
   const { recording, detail } = state;
   const liveId = recording.state === "recording" ? (recording.meeting_id ?? null) : null;
   const isLive = detail !== null && detail.meeting.id === liveId;
-  const canWrite = detail !== null && !isLive && recording.state === "idle" && detail.utterances.length > 0;
+  const noModel = notesOff(state.settings); // "Set up later" or "Transcripts only"
+  const canWrite =
+    detail !== null && !isLive && recording.state === "idle" && detail.utterances.length > 0 && !noModel;
+  const openSetup = () => {
+    if (setup.state.run?.state === "done") setup.choose(); // a finished run: start at the choices
+    if (page !== "settings") openPage("settings"); // from a meeting's note: Settings is behind it
+    setSetupOpen(true);
+  };
   const writingIds = Object.keys(state.noteStatus).filter((id) => state.noteStatus[id].stage);
   return (
     <div className="grid h-full grid-cols-[var(--rail-w)_minmax(0,1fr)]">
@@ -169,6 +192,16 @@ export default function App() {
             onStatus={(itemId, status) => void setItemStatus(itemId, status)}
             onOpenMeeting={openMeeting}
           />
+        ) : page === "settings" && setupOpen ? (
+          <SetupView
+            setup={setup}
+            firstRun={false}
+            onClose={() => setSetupOpen(false)}
+            onFinished={() => {
+              void setup.finish();
+              setSetupOpen(false);
+            }}
+          />
         ) : page === "settings" && state.settings ? (
           <SettingsView
             appName={state.appName}
@@ -179,6 +212,8 @@ export default function App() {
             onNoteModel={(model) => void setNoteModel(model)}
             onLoadModels={loadNoteModels}
             onOpenFolder={openDataFolder}
+            setupRun={setup.state.run && setup.state.run.state !== "done" ? setup.state.run : null}
+            onOpenSetup={openSetup}
             onClose={closeSettings}
           />
         ) : detail ? (
@@ -192,6 +227,7 @@ export default function App() {
             notes={padLines(state.notes[detail.meeting.id], detail.notes)}
             notesFailed={state.notesSaveFailed[detail.meeting.id] === true}
             onWrite={() => void writeNote(detail.meeting.id)}
+            onSetUp={noModel ? openSetup : undefined}
             onRename={(title) => rename(detail.meeting.id, title)}
             onAsk={(text) => ask(detail.meeting.id, text)}
             onPrepareAsk={() => prepareAsk(detail.meeting.id)}

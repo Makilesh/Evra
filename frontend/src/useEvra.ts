@@ -26,7 +26,7 @@ import {
 } from "@/bridge";
 import { NOTES_SAVE_MS } from "@/notepad";
 import { hear, withHeard, withQuestion, type Heard } from "@/questions";
-import { strings } from "@/strings";
+import { setEngineKind, strings } from "@/strings";
 import { applyTheme } from "@/theme";
 import { useAssistant } from "@/useAssistant";
 import { noteItem, useItemStatus, withItemStatus } from "@/useItemStatus";
@@ -290,6 +290,7 @@ export function useEvra() {
         ]);
         if (!alive) return;
         applyTheme(settings.theme);
+        setEngineKind(settings.engine);
         setState((s) => ({ ...s, appName: info.name, ready: true, recording, meetings, mics, settings }));
         const first = recording.meeting_id ?? meetings[0]?.id;
         if (first) select(first);
@@ -423,6 +424,17 @@ export function useEvra() {
     [saveSetting],
   );
 
+  /** Read the settings again: a setup that finished changed the note model and the engine. */
+  const reloadSettings = useCallback(async () => {
+    try {
+      const settings = await (await getApi()).get_settings();
+      setEngineKind(settings.engine);
+      setState((s) => ({ ...s, settings, noteModels: null }));
+    } catch {
+      // the settings shown stay as they were
+    }
+  }, []);
+
   const loadNoteModels = useCallback(async () => {
     setState((s) => ({ ...s, noteModels: null }));
     let noteModels: NoteModels = { ok: false, models: [] };
@@ -461,6 +473,7 @@ export function useEvra() {
     setTheme,
     setNoteModel,
     loadNoteModels,
+    reloadSettings,
     openDataFolder,
   };
 }

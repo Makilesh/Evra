@@ -184,6 +184,7 @@ export interface OkReply {
 }
 
 export type NoteFailureReason =
+  | "engine_down"
   | "ollama_down"
   | "model_missing"
   | "cloud_model"
@@ -412,8 +413,121 @@ export interface SettingsInfo {
   theme: Theme;
   note_model: string;
   default_note_model: string;
+  embedding_model: string;
+  /** "managed": Evra's own copy of Ollama, which first-run setup installed; "external": the owner's. */
+  engine: EngineKind;
+  /** The setup chosen: "best", "light", "transcripts", "later" (put off), or "" (by hand). */
+  setup_profile: string;
   data_dir: string;
   version: string;
+}
+
+export type EngineKind = "external" | "managed";
+
+/** "Set up later" and "Transcripts only" set up no AI model: recordings keep only their
+ *  transcript, and get no note (config.py NO_MODEL_SETUPS). */
+export function notesOff(settings: Pick<SettingsInfo, "setup_profile"> | null | undefined): boolean {
+  return settings?.setup_profile === "later" || settings?.setup_profile === "transcripts";
+}
+
+// --- First-run setup (evra.setup): the PC, the setups it can run, and a run of downloads ---
+
+/** A setup the check offers: a profile of models.yaml, or "transcripts" (no AI model). */
+export interface SetupOption {
+  id: string;
+  /** Where its note model runs on this PC; null when it cannot run here well. */
+  runs_on: "gpu" | "cpu" | null;
+  /** What setting it up still downloads, in MB (10^6 bytes). */
+  download_mb: number;
+  disk_mb: number;
+  fits_disk: boolean;
+  note_model: string;
+  embedding_model: string;
+  /** The note model's download, 0 when it is on this PC already. */
+  note_mb: number;
+}
+
+export interface SetupCheck {
+  pc: { gpu: string; gpu_vendor: string; gpu_mb: number; ram_mb: number; cores: number; free_mb: number; arch: string };
+  engine: {
+    kind: EngineKind;
+    /** Evra can run its own copy here (an x64 PC). */
+    available: boolean;
+    /** The owner's Ollama's version, "" when none answered. */
+    found: string;
+    usable: boolean;
+    /** Ollama is installed for this user, answering or not. */
+    installed: boolean;
+    /** What installing Evra's copy downloads, in MB; 0 with the owner's Ollama, or once installed. */
+    download_mb: number;
+  };
+  options: SetupOption[];
+  recommended: string;
+  speech_mb: number;
+}
+
+export type CheckSetupReply = ({ ok: true } & SetupCheck) | { ok: false };
+
+export type SetupStepKind = "speech" | "engine" | "note_model" | "embedding_model" | "check";
+
+export interface SetupStep {
+  id: string;
+  kind: SetupStepKind;
+  model: string;
+  state: "waiting" | "active" | "done" | "failed";
+  /** Bytes. */
+  done: number;
+  total: number;
+  /** "unpacking" or "checking" after a download, before the step is done; "" otherwise. */
+  stage: string;
+}
+
+export type SetupFailure = "network" | "disk" | "not_found" | "engine" | "damaged" | "check" | "busy" | "error";
+
+export interface SetupResult {
+  speech?: boolean;
+  search?: boolean;
+  notes?: {
+    ok: boolean;
+    /** Where the note model runs: fully on the graphics card, partly, or on the processor. */
+    place: "gpu" | "partial" | "cpu" | null;
+    gpu_share: number | null;
+    load_s: number;
+    answer_s: number;
+    tokens_per_s: number;
+  };
+  /** A lighter setup this PC runs, when the note model is slower than its setup expects. */
+  lighter?: string | null;
+}
+
+export interface SetupRun {
+  state: "idle" | "running" | "stopping" | "stopped" | "failed" | "done";
+  profile: string;
+  steps: SetupStep[];
+  failure: SetupFailure | null;
+  result: SetupResult;
+}
+
+export interface SetupState {
+  /** Setup is behind the owner: finished, put off, or an install from before it. */
+  done: boolean;
+  profile: string;
+  run: SetupRun | null;
+  check: SetupCheck | null;
+}
+
+/** One step's bytes, a few times a second. */
+export interface SetupProgress {
+  step: string;
+  done: number;
+  total: number;
+}
+
+export type SetupRefusal = "busy" | "running" | "unknown" | "disk" | "invalid";
+
+export interface SetupStartReply {
+  ok: boolean;
+  reason?: SetupRefusal;
 }
 
 export interface NoteModels {
@@ -484,6 +598,15 @@ export interface EvraApi {
   set_note_model(model: string): Promise<OkReply>;
   list_note_models(): Promise<NoteModels>;
   open_data_folder(): Promise<OkReply>;
+  /** Whether setup is behind the owner, the run in progress, and the last look at the PC. */
+  setup_state(): Promise<SetupState>;
+  /** Looks at the PC and suggests a setup. Downloads nothing. */
+  check_setup(): Promise<CheckSetupReply>;
+  /** Downloads and checks a setup; progress comes as `setup.state` and `setup.progress`. */
+  start_setup(profile: string): Promise<SetupStartReply>;
+  stop_setup(): Promise<OkReply>;
+  /** Set up later: the app opens; notes wait until the owner sets them up in Settings. */
+  skip_setup(): Promise<OkReply>;
 }
 
 type Handler = (payload: unknown) => void;

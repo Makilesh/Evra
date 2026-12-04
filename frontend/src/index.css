@@ -770,6 +770,13 @@
   }
 }
 
+/* A skeleton breathes, slower and shallower than the recording dot: it waits, it isn't live. */
+@keyframes breathe {
+  50% {
+    opacity: 0.55;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   /* A meeting, Settings, the Assistant or the welcome comes in once, from just below. */
   .enter {
@@ -784,6 +791,10 @@
   .rec-pulse,
   .listening-dot {
     animation: pulse 1600ms ease-in-out infinite;
+  }
+
+  .skeleton {
+    animation: breathe 1800ms ease-in-out infinite;
   }
 
   .line-row[data-fresh] .line-text {

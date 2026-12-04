@@ -1,5 +1,14 @@
 import { vi } from "vitest";
-import type { ChatMessage, ChatSummary, EvraApi, MeetingDetail, MeetingSummary, Starters } from "@/bridge";
+import type {
+  ChatMessage,
+  ChatSummary,
+  EvraApi,
+  MeetingDetail,
+  MeetingSummary,
+  SettingsInfo,
+  SetupCheck,
+  Starters,
+} from "@/bridge";
 
 export const MEETING: MeetingSummary = {
   id: "m1",
@@ -87,6 +96,30 @@ export const STARTERS: Starters = {
   open_from_last: { id: "p1", name: "Priya" },
 };
 
+export const SETTINGS: SettingsInfo = {
+  theme: "light",
+  note_model: "gemma4:12b",
+  default_note_model: "gemma4:12b",
+  embedding_model: "qwen3-embedding:0.6b",
+  engine: "external",
+  setup_profile: "",
+  data_dir: "D:\\Evra\\.data\\data",
+  version: "0.1.0",
+};
+
+/** A 12 GB card with no Ollama: Evra installs its own engine, and Best is suggested. */
+export const SETUP_CHECK: SetupCheck = {
+  pc: { gpu: "NVIDIA GeForce RTX 4070", gpu_vendor: "nvidia", gpu_mb: 12282, ram_mb: 32480, cores: 16, free_mb: 120_000, arch: "x64" },
+  engine: { kind: "managed", available: true, found: "", usable: false, installed: false, download_mb: 554 },
+  options: [
+    { id: "best", runs_on: "gpu", download_mb: 9_900, disk_mb: 13_000, fits_disk: true, note_model: "gemma4:12b", embedding_model: "qwen3-embedding:0.6b", note_mb: 8_022 },
+    { id: "light", runs_on: "gpu", download_mb: 5_200, disk_mb: 8_300, fits_disk: true, note_model: "qwen3.5:4b", embedding_model: "qwen3-embedding:0.6b", note_mb: 3_324 },
+    { id: "transcripts", runs_on: null, download_mb: 740, disk_mb: 3_480, fits_disk: true, note_model: "", embedding_model: "", note_mb: 0 },
+  ],
+  recommended: "best",
+  speech_mb: 740,
+};
+
 export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
   return {
     ping: vi.fn(async (message: string) => ({ reply: `pong: ${message}` })),
@@ -107,13 +140,7 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     list_promises: vi.fn(async () => ({ you: [], them: [], set_aside: [] })),
     save_notes: vi.fn(async () => ({ ok: true })),
     recording_state: vi.fn(async () => ({ state: "idle" as const })),
-    get_settings: vi.fn(async () => ({
-      theme: "light" as const,
-      note_model: "gemma4:12b",
-      default_note_model: "gemma4:12b",
-      data_dir: "D:\\Evra\\.data\\data",
-      version: "0.1.0",
-    })),
+    get_settings: vi.fn(async () => SETTINGS),
     set_theme: vi.fn(async () => ({ ok: true })),
     set_note_model: vi.fn(async () => ({ ok: true })),
     list_note_models: vi.fn(async () => ({ ok: true, models: ["gemma4:12b", "qwen3.5:9b"] })),
@@ -147,6 +174,12 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     delete_chat: vi.fn(async () => ({ ok: true })),
     continue_chat: vi.fn(async () => ({ ok: false, reason: "unknown" as const })),
     prepare_assistant: vi.fn(async () => ({ ok: true })),
+    // Set up already, unless a test says otherwise: the window opens at its meetings.
+    setup_state: vi.fn(async () => ({ done: true, profile: "", run: null, check: null })),
+    check_setup: vi.fn(async () => ({ ok: true as const, ...SETUP_CHECK })),
+    start_setup: vi.fn(async () => ({ ok: true })),
+    stop_setup: vi.fn(async () => ({ ok: true })),
+    skip_setup: vi.fn(async () => ({ ok: true })),
     ...overrides,
   };
 }
