@@ -1155,3 +1155,9 @@ One entry per decision. Format: context · evidence · decision · consequences.
 - **Consequences:**
   - Step 1 meets every speed target and the absent and General goals; lists (17/20) and answer calls (21/22) miss only where the plan call does, and ask back stays at 4/8 in most runs. BACKLOG has code-side fixes for both.
   - BUILD.md §7.12 describes the Assistant as built, §9.5 holds its targets, and Appendices A and B its prompts and schemas.
+
+## D21 reviewed: FSL-1.1-ALv2 kept (2026-12-04)
+- **Context:** the README was reviewed for a public audience; GitHub shows the licence as "Other".
+- **Evidence:** FSL-1.1-ALv2 is on the SPDX licence list (Python's `packaging` accepts the id); GitHub names only OSI licences, so FSL, BUSL, Elastic 2.0 and PolyForm all show "Other". No GPL or LGPL code in the Python or npm trees; the MPL-2.0 packages are build tools that do not ship. The Apache future licence adds a patent grant over the MIT variant. PolyForm Shield blocks competitors for good but never becomes open source.
+- **Decision:** keep FSL-1.1-ALv2. `pyproject.toml` uses the SPDX id `FSL-1.1-ALv2` (was `LicenseRef-…`); `frontend/package.json` names it too. Outside pull requests wait for a contributor licence agreement (`CONTRIBUTING.md`); issues are welcome.
+- **Consequences:** the README explains "Other" and carries a licence badge. Before installers ship, the app needs an About/Licences screen that shows the Parakeet (CC-BY-4.0) attribution. D13 is unchanged: the README says audio is not saved today and that keeping it for replay is planned.
