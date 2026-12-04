@@ -248,7 +248,9 @@ def collect(root: Path = ROOT) -> list[Component]:
     lock_file = root / "frontend" / "package-lock.json"
     if lock_file.exists():
         comps += npm_components(json.loads(lock_file.read_text(encoding="utf-8")))
-    catalogue = yaml.safe_load((root / "models.yaml").read_text(encoding="utf-8")) or {}
+    catalogue = (
+        yaml.safe_load((root / "src" / "evra" / "models.yaml").read_text(encoding="utf-8")) or {}
+    )
     comps += model_components(catalogue)
     return comps
 

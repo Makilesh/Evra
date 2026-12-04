@@ -25,6 +25,9 @@ class LlmSettings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     provider: Literal["ollama"] = "ollama"
+    # "external": the owner's own Ollama, at `ollama_url`. "managed": the copy Evra runs itself
+    # on a port of its own (`evra.setup.engine`); `ollama_url` is then not used.
+    engine: Literal["external", "managed"] = "external"
     model: str = "gemma4:12b"  # M3 bake-off, DECISIONS.md 2026-09-28
     ollama_url: str = "http://127.0.0.1:11434"
     num_ctx: int = Field(default=32768, ge=2048)  # never Ollama's 4k default: it truncates
