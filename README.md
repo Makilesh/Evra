@@ -8,7 +8,8 @@ Nothing leaves your computer. Speech recognition runs on the CPU, the note model
 [Ollama](https://ollama.com), and Evra opens no network listener of its own.
 
 > **Status:** early development (Phase 1, Windows only). The 1:1 flow works end to end:
-> record a call, watch the live transcript, type your own notes, get a cited note. Speaker
+> record a call, watch the live transcript, type your own notes, get a cited note, then ask the
+> Assistant about any of your meetings. Speaker
 > separation, echo cancellation for laptop speakers and installers are still to come.
 > See [`PROGRESS.md`](PROGRESS.md) for what is done and [`BUILD.md`](BUILD.md) for the full design.
 
@@ -34,15 +35,24 @@ Nothing leaves your computer. Speech recognition runs on the CPU, the note model
   transcript, the note and their tasks use their name instead of "Them".
 - **Promises.** One page lists every open promise across your meetings, both ways: what you
   promised and what they promised. Tick one Done, Undo it, or set it aside as Not a promise.
-- **People.** Everyone you have named is on the People page. Each has a page of their own, with
-  your open promises both ways and a prep brief for your next 1:1 from your recent notes with
-  them, each point citing the meeting it came from.
+- **Assistant.** A chat page (Ctrl+J) with a switch between **My meetings** and **General**.
+  - **My meetings** answers from all your meetings:
+    - "What did I promise this week?", "What's overdue?" or "What did we decide last week?" come
+      back as the rows themselves.
+    - A question about a topic comes back as checked points that cite the meetings or transcript
+      lines they came from.
+    - "Catch me up on Priya" reads the notes of your three newest 1:1s with them.
+    - When a question is unclear it asks you back, and when your meetings have nothing on it, it
+      says so and offers General.
+  - **General** is a plain chat with the same local model, for everything else.
+  - The page also has starters, `/` commands (`/promises`, `/week`, `/catchup`, `/general`),
+    Stop, Regenerate and Shorter, and a Chats list with rename, delete with Undo, and Don't save.
 - **Main window.** Record and stop, pick a mic (remembered by name), browse past meetings,
   rename them, and click a citation to jump to that transcript line.
-- **Command line.** Recording, notes, naming meetings from their note and asking also work as
-  `evra` commands. Promises, people and the brief are in the window only for now, as are saying
-  who a 1:1 was with, ticking action items, typing your own notes, and browsing or renaming
-  meetings.
+- **Command line.** Recording, notes, naming meetings from their note and asking a meeting also
+  work as `evra` commands. The Assistant and Promises are in the window only for now, as are
+  saying who a 1:1 was with, ticking action items, typing your own notes, and browsing or
+  renaming meetings.
 
 Best results today: a 1:1 call on headphones or earbuds. On laptop speakers your mic also hears
 the other person, until echo cancellation lands.
@@ -77,6 +87,9 @@ Developed on 32 GB RAM with an RTX laptop GPU, but every model has a CPU path.
 
 Press **Record**, have your call, press **Stop**. The note appears once it is written.
 
+If Windows Smart App Control blocks uv's `.exe` launchers, `uv run python -m evra run` is the
+same command (and `uv run python -m evra …` for every command below).
+
 While running from the source folder, all app data (database, settings, models, logs) stays
 in `.data/` inside the repo. `evra run --data-dir PATH` puts it elsewhere.
 
@@ -100,8 +113,9 @@ in `.data/` inside the repo. `evra run --data-dir PATH` puts it elsewhere.
 Evra (app process)                                   separate processes
 ├── pywebview window ⇄ React UI (js_api + events)
 ├── capture: mic + WASAPI loopback → align → VAD ──▶ speech worker (sherpa-onnx, Parakeet)
-├── SQLite store: meetings, transcripts, notes
-└── notes: prompt → validate citations ────────────▶ Ollama (local HTTP, loopback only)
+├── SQLite store: meetings, transcripts, notes, chats
+├── notes: prompt → validate citations ────────────▶ Ollama (local HTTP, loopback only)
+└── assistant: plan → read meetings → answer ──────▶ Ollama (streamed, Stop closes the call)
 ```
 
 - Heavy models run in worker processes, so a model crash never stops a recording and memory is
@@ -135,7 +149,8 @@ Project records: [`BUILD.md`](BUILD.md) (design, source of truth) · [`PROGRESS.
 1. **Core notes (in progress):** echo cancellation for laptop speakers, crash recovery of
    recordings, speaker separation and voice recognition, edit and regenerate, onboarding, tray
    and hotkeys.
-2. **Knowledge:** search across meetings; import documents and PDFs.
+2. **Knowledge:** a deeper Assistant (look deeper, edit and resend, search and export chats);
+   import documents and PDFs.
 3. **Evra Live:** ask "Hey Evra, …" during a meeting and get answers from past meetings,
    documents and the web, on screen and aloud.
 4. **Meet bot:** an assistant the host can admit to a call to speak answers.
