@@ -2,6 +2,32 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-05 — First-run setup (branch `first-run-setup`)
+
+- **Asked for:** a first run that needs no Python, Node, Ollama, terminal or model names. Evra looks at the PC, suggests the setup it runs well, downloads only that once the owner agrees, checks that it works, and opens ready to record. The owner asked for it to be built without a review gate, and reviews the finished branch.
+- **Built** (`20d4b2e`, `dffb43d`, `c95485e` and this entry's commits):
+  - the hardware probe and an Ollama admin client;
+  - Evra's own copy of Ollama: a job object; a port Windows picks, with the listener checked; none of the owner's `OLLAMA_*` settings;
+  - the engine installer: Ollama 0.34.4, file by file, against SHA-256 pins;
+  - the catalogue, the suggestion and the check;
+  - the setup service, the bridge and `evra setup`;
+  - one engine for every service, which fails as `engine_down` when missing;
+  - a long call's cut-off one-pass note read in parts;
+  - the setup page, and Settings' AI models row;
+  - transcripts only, chosen or put off, keeps its promise: a recording writes no note and warms no model. The note tab says why and offers "Set up AI models", and Settings has no Note model row.
+- **Measured** (DECISIONS "First-run setup profiles"; all through Evra's own engine):
+  - **Memory** of five note models at 16K and 32K, from the card's own counter.
+  - **Notes, asking and the Assistant**, on the card and on the processor alone:
+    - Best stays gemma4:12b. It gives the more reliable answers: 54 of 60 Assistant questions planned right against 47, and 6 of 6 absent topics answered "not found" against 0.
+    - Light is qwen3.5:4b. Its notes are close to Best's: the hour 69% / 85% against 23–54% / 62–85%.
+    - No middle profile: qwen3.5:9b's hour is cut off, gemma4:e4b covers less, and granite4.2:3b fails the hour.
+  - **Found along the way:**
+    - The Ollama library republished gemma4:12b since September (new weights, a draft model), and today's build isn't repeatable at temperature 0.
+    - `OLLAMA_GPU_OVERHEAD` can't emulate a smaller card on 0.34.4.
+- **The real window:** on a fresh data folder, the setup page in light and dark, at 760×640, and Settings after "Set up later" (captures of Evra's window only, deleted after).
+- **Docs:** the spec and plan (2026-12-05), three DECISIONS entries, BUILD.md D4, D6 and §6, DESIGN.md "First-run setup", CLAUDE.md, the README, and BACKLOG "First-run setup, later".
+- **Next:** the owner's review. Then, if scheduled, the installer (plan Phase 2) and measurements on real 8 GB, 6 GB, AMD and Intel cards (Phase 3).
+
 ## 2026-12-04 — The Assistant page, step 1: built and measured (branch `assistant-page`)
 
 - **Built** (fedf42e..5e12f45 and this entry's commit): migration 0005 with `due_on` (c599d5b); chats kept in the database or in memory (3a4dd09); a streamed chat call with Stop (880c1c6); every prompt in one order, counted, old turns folded (44eafee, S20); General answers streamed (c04d2d3); list answers, slash commands and starters (867e8a9); topic, detail and catch-up answers, checked (34459b2, 7c5a0db); one reply, planned and answered by code (078c0d4); choices and chips (8664d70); the service and bridge, People leaving the backend (b6497b9); an answer's steps (8d7d210); DESIGN.md's Assistant section (45dba10); People leaving the window and the "with" control's rename and remove (6c0d9ad); the page (4ee7bf3, 5aca904, a8c0fe9, fce720e, 0744a36, d1bae0e, 2daab0a).

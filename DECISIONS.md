@@ -1161,3 +1161,91 @@ One entry per decision. Format: context · evidence · decision · consequences.
 - **Evidence:** FSL-1.1-ALv2 is on the SPDX licence list (Python's `packaging` accepts the id); GitHub names only OSI licences, so FSL, BUSL, Elastic 2.0 and PolyForm all show "Other". No GPL or LGPL code in the Python or npm trees; the MPL-2.0 packages are build tools that do not ship. The Apache future licence adds a patent grant over the MIT variant. PolyForm Shield blocks competitors for good but never becomes open source.
 - **Decision:** keep FSL-1.1-ALv2. `pyproject.toml` uses the SPDX id `FSL-1.1-ALv2` (was `LicenseRef-…`); `frontend/package.json` names it too. Outside pull requests wait for a contributor licence agreement (`CONTRIBUTING.md`); issues are welcome.
 - **Consequences:** the README explains "Other" and carries a licence badge. Before installers ship, the app needs an About/Licences screen that shows the Parakeet (CC-BY-4.0) attribution. D13 is unchanged: the README says audio is not saved today and that keeping it for replay is planned.
+
+## First-run setup: Evra runs its own copy of Ollama (2026-12-05)
+- **Context:** first-run setup makes Evra usable by someone who has never heard of Ollama: no Python, Node, terminal or model names (design: `docs/superpowers/specs/2026-12-05-first-run-setup-design.md`). D4 keeps Ollama behind `LlmProvider`; "Ollama is an external app" (2026-09-28) left installing it and pulling models to the owner; D6 says Evra opens no network listener of its own.
+- **Evidence:**
+  - Ollama 0.34.4's official Windows zip is 1.46 GB, about 1.4 GB of it CUDA 12 and 13. Fetched file by file with HTTP Range requests against a manifest of each file's place and SHA-256 (`tools/pin_engine.py`, from a zip that matched the digest GitHub publishes): core 23.5 MB, Vulkan 12.8 MB, CUDA 13 517.2 MB, CUDA 12 907.6 MB. An RTX 50 card needs core, Vulkan and CUDA 13 (554 MB); a PC without an NVIDIA card about 36 MB.
+  - `ollama serve` with `OLLAMA_HOST=127.0.0.1:0` binds a port Windows picks and logs it. Evra reads it from the log and asks Windows (`GetExtendedTcpTable`) whether the listener is the process it started, so no other program can take the port between a check and the start (`spikes/ollama_port_zero.py`).
+  - The server answers `/api/version` within a second; finding the GPUs takes about 17 s (up to 90 s while Windows Defender scans its libraries on the first start), which the first model load waits for.
+  - 0.34.4 runs each model in a child `llama-server.exe`. Stopping `ollama serve` alone leaves that runner with the model in graphics memory; inside a job object with KILL_ON_JOB_CLOSE, no runner was left after any stop (`spikes/profile_fit.py`, every run), and Windows closes the job with Evra even if Evra crashes.
+  - Ollama writes a key pair to the user's home folder on its first start. With `USERPROFILE` set to the engine's own `home` folder, the key is written there; the owner's own key was unchanged.
+  - Ollama deletes partial downloads over an hour old when it starts; `OLLAMA_NOPRUNE=1` keeps them, so a stopped download carries on.
+  - Privacy: none of the owner's `OLLAMA_*` settings (debug logging among them) reach the managed engine. After a notes bake-off through it, its log held none of the fixture's 703 utterances.
+- **Decision:**
+  - The owner's own Ollama is used when it answers at `llm.ollama_url` with version 0.34.4 or later (`llm.engine: external`, as before). Otherwise setup installs Ollama 0.34.4 into `<data>/engine` and keeps its models in `<models>/llm` (`llm.engine: managed`). x64 only.
+  - The managed engine runs with Evra's settings only: loopback, a port Windows picks, Evra's model folder, `OLLAMA_NO_CLOUD=1`, `OLLAMA_NOPRUNE=1` and a home folder of its own. It starts in the background as Evra starts (once set up), or when first needed, and closes with Evra.
+  - D6 stands for Evra's own process, which opens no listener. The managed engine is a child process listening on 127.0.0.1 only, as the owner's Ollama does; BUILD.md D6 and CLAUDE.md say so.
+  - "Ollama is an external app" is amended: with the managed engine the weights live in Evra's models folder, inside D23 when Evra runs from source.
+  - Nothing is downloaded until the owner chooses a setup and presses its button; the speech models, the engine and the setup's two models are all that is fetched.
+- **Consequences:**
+  - Deleting Evra's data folder removes its engine and models. The owner's Ollama, its settings, models and key are never touched.
+  - A new Ollama version is re-pinned with `tools/pin_engine.py`, and the minimum for the owner's Ollama moves with it (BACKLOG).
+  - Arm64 PCs get transcripts only; AMD and Intel cards run through Vulkan, untested (BACKLOG).
+
+## First-run setup profiles (2026-12-05)
+- **Context:** first-run setup suggests a profile for each PC (spec §4). A profile names a note model, the search model, the context, and the graphics memory or PC memory it needs. The profiles were chosen by measuring through Evra's own engine (Ollama 0.34.4) with the builds a new install downloads today, on the dev PC (RTX 5070 Ti Laptop, 12 GB; 32 GB of memory). The tools were `spikes/profile_fit.py`, then `tools/bakeoff_notes.py`, `bakeoff_ask.py` and `bakeoff_assistant.py` (`--ollama-url`).
+- **Evidence, memory:** the card's own counter (`nvidia-smi`), as each model loads alone.
+
+  | model | 16K, MiB | 32K, MiB |
+  | --- | --- | --- |
+  | gemma4:12b | 9,309 | 9,215 |
+  | qwen3.5:9b | 6,879 | 7,303 |
+  | gemma4:e4b | 5,053 | 5,165 |
+  | qwen3.5:4b | 4,273 | 4,817 |
+  | granite4.2:3b | 3,601 | 4,913 |
+  | qwen3-embedding:0.6b (1,536-token context) | 1,829 | |
+
+  - `/api/ps` reports gemma4:12b at 1,064 MiB and gemma4:e4b at 273–315: it counts only part of a model that has a draft. So these figures come from the card.
+  - Emulating 7,000, 5,200 and 3,400 MiB free with `OLLAMA_GPU_OVERHEAD` changed nothing: every model still loaded fully on the card, using the same memory.
+- **Evidence, notes:** the two synthetic 1:1s. Each cell gives own coverage / with the records / points valid; then commitments, reply tokens and seconds in all.
+
+  | model | 60-minute call | short call |
+  | --- | --- | --- |
+  | gemma4:12b, 3 runs | cold: 23% / 62% / 73%, 3/3, 548 tokens, 70 s; warm, twice identical: 54% / 85% / 75%, 3/3, 1,151 tokens, 28 s | 70% / 100% / 100%, 3/3, 557–591 tokens, 14 s |
+  | qwen3.5:4b, 3 identical runs | 69% / 85% / 83%, 3/3, 1,613 tokens, 46–57 s | 90% / 90% / 80%, 2/3, 796 tokens, 14 s |
+  | gemma4:e4b | 23% / 46% / 76%, 2/3, 1,743 tokens, 47 s | 80% / 90% / 100%, 2/3, 8 s |
+  | qwen3.5:9b | cut off (see "A long call whose one-pass note is cut off") | 90% / 100% / 100%, 2/3, 26 s |
+  | granite4.2:3b | cut off | 70% / 80% / 86%, 2/3, 11 s |
+  | qwen3.5:4b, processor only | 38% / 69% / 81%, 2/3, 1,016 s (one pass 524 s) | 90% / 90% / 100%, 137 s |
+  | granite4.2:3b, processor only | timed out (600 s) | 70% / 80% / 100%, 79 s |
+
+- **Evidence, asking:** the 60-minute call, 16 questions plus one after the note. Correct / correct as shown:
+  - gemma4:12b 17/17 and 17/17;
+  - qwen3.5:4b 17/17 and 16/17;
+  - gemma4:e4b 17/17 and 14/17 (the check set three answers aside).
+- **Evidence, the Assistant:** 50 plan cases and 60 questions.
+
+  | | gemma4:12b | qwen3.5:4b |
+  | --- | --- | --- |
+  | plan call, right kind | 46/50 | 44/50 (target 45) |
+  | plan call, dates | 6/6 | 4/6 |
+  | questions, right kind | 54/60 | 47/60 |
+  | lists exact | 16/20 | 12/20 |
+  | topics never discussed, answered "not found" | 6/6 | 0/6 (four taken as General, two asked back) |
+  | list / topic answer, median | 1.47 / 4.19 s | 1.36 / 4.48 s |
+
+  gemma4:12b's figures match 4 December's (54 against 53 right kinds, 16 against 17 exact lists, 6 against 6 not found), which were measured on the September build.
+- **Evidence, builds:**
+  - The Ollama library republished gemma4:12b between 28 September and 5 December. The new build has new weights (`bb722270…` against `1278394b…`), a new projector, and a 465 MB draft model, with `draft_num_predict` 3 in its parameters.
+  - At temperature 0, today's build is not repeatable: its cold run and its warm runs wrote different notes. qwen3.5:4b was identical in every run.
+- **Decision:**
+  - **Best:** gemma4:12b with qwen3-embedding:0.6b at 32K. Offered on the card from 11,000 MiB (9,215 measured, plus room for Windows); never on the processor.
+  - **Light:** qwen3.5:4b with qwen3-embedding:0.6b at 32K. Offered on the card from 5,600 MiB (4,817 plus room), or on the processor from 14,500 MiB of memory with AVX2. On the processor it gets 1,800 s a call and 900 s a question.
+  - **Transcripts only:** on anything else, and always offered.
+  - **No middle profile:**
+    - qwen3.5:9b's note for an hour is cut off, in one pass and in parts;
+    - gemma4:e4b covers the hour less well than Light, and its answers are set aside more often;
+    - granite4.2:3b's hour is cut off on the card and times out on the processor.
+  - **The names say what was measured:** Best for the more reliable answers, and Light for notes close to Best's with less reliable answers. Not "Best notes": Light covered the hour's facts better.
+- **Consequences:**
+  - 8–10 GB cards get Light, and can't choose Best (BACKLOG).
+  - A new install gets today's gemma4:12b, not the build the prompts were tuned on. Pinning the models' manifests is in BACKLOG.
+  - Light's Assistant takes a question about a topic never discussed as a General one or asks back, so the owner isn't told the topic never came up (BACKLOG).
+  - Everything was measured on one 12 GB card and on synthetic calls. Real cards and real calls are open questions (spec §9).
+
+## A long call whose one-pass note is cut off is read in parts (2026-12-05)
+- **Context:** setup's smaller profiles run other note models than gemma4:12b, and a wordier model can run past the 4,096-token reply limit (`llm.max_output_tokens`) on a long call. Until now A1's `NoteCutOff` stopped the note (`cut_off`).
+- **Evidence:** `tools/bakeoff_notes.py qwen3.5:9b --path single --minutes 30,45` through the managed engine: 30 minutes kept 19 points in 81.2 s with a 3,018-token reply; 45 and 60 minutes were cut off. Read in parts, the hour's 7 parts took about 199 s, and then the combine step (A3, an 8,192-token reply) was cut off too. gemma4:12b's one-pass note for the whole hour is far shorter: 1,163–1,237 tokens on 27 November (A1 v4), 548–1,151 on 5 December.
+- **Decision:** when A1's reply is cut off and the call has two parts or more (`split_windows`), the call is read in parts, as when Ollama cuts the prompt: each part's reply is shorter. A one-part call is still `cut_off`.
+- **Consequences:** a cut-off note costs its one pass before the parts (about 80 s for qwen3.5:9b at 45 minutes). A combine step that is itself cut off still fails as `cut_off`.

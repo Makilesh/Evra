@@ -21,12 +21,12 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 ## LLM
 
 - Paid LLMs (Gemini 3.8 Flash, others) — compare quality, latency, cost; paid tier only for real meeting content.
-- Bundled llama.cpp as an alternative to requiring an Ollama install.
+- Bundled llama.cpp as an alternative to requiring an Ollama install. Superseded for now: setup installs Evra's own copy of Ollama (DECISIONS 2026-12-05). Worth another look only if Ollama's size, updates or runner become a problem.
 
 ## Platforms and distribution
 
 - macOS (catap / Core Audio taps, macOS 14.2+) and Linux (PipeWire/PulseAudio monitor).
-- Installer, auto-update (Velopack), code signing, opt-in crash reporting.
+- Installer, auto-update (Velopack), code signing, opt-in crash reporting. The recommended approach is in `docs/superpowers/specs/2026-12-05-first-run-setup-design.md` §6: PyInstaller one-folder, Velopack per user, Trusted Signing or OV. Phase 2 of `docs/superpowers/plans/2026-12-05-first-run-setup.md`.
 
 ## Performance and quality
 
@@ -230,6 +230,23 @@ The spec is `docs/superpowers/specs/2026-12-01-assistant-page-design.md`; the de
 - **Topics by words alone:** without the embedder the bar is 0.5, and some present questions score under it (q33 0.46, q23 0.16 on its own meeting), so they answer "nothing on this". Dropping the scope's label names lifts standalones (q33 0.30 → 0.46) but not enough; a second look at the words-only score is needed if the embedder is ever off for long.
 - **Seen in the window (step 1):** due words show as said ("today", "Thursday") on old meetings' rows, here and on the Promises page, and could show their date once `due_on` has one; the model's titles can repeat a word ("Outage duration duration") or lower-case a name ("Payments api"); at 1100 px "More detail" wraps onto its own row; Ask in General stays after it is used.
 - **Not planned (spec §10):** anything on the network (web search, page fetch, cloud models, mail, calendar sync; C11a), memory the model writes (C12a), personas, a prompt library, artifacts or code execution, and a second model.
+
+## First-run setup, later (2026-12-05)
+
+The spec is `docs/superpowers/specs/2026-12-05-first-run-setup-design.md`; the decisions are DECISIONS 2026-12-05.
+- **Pin the Ollama models.** Setup pulls a model by its tag, and the Ollama library republishes tags. gemma4:12b pulled on 28 September and on 5 December are different builds: new weights and projector blobs, plus a draft model (`draft_num_predict` 3). Pin each model's manifest digest in `models.yaml`, as the engine's files are pinned, and check it after the pull.
+- **Measure on real cards.** The thresholds rest on the memory each model used on the dev PC's 12 GB card. Emulating a smaller card with `OLLAMA_GPU_OVERHEAD` had no effect on Ollama 0.34.4. Needed: real 8 GB and 6 GB NVIDIA cards, an AMD card and an Intel Arc card (both through Vulkan), and a 16 GB PC without a graphics card.
+- **Best partly on the card for 8–10 GB cards,** offered (not suggested) once its speed there is measured. Today those cards get Light, and can't choose Best.
+- **A middle profile** for 8 GB cards, once a 7–9B model writes an hour-long note within the reply limit. qwen3.5:9b didn't (cut off past about 40 minutes in one pass, and in the combine step for an hour in parts). Tuning A1 and A3 for it is the other way.
+- **ROCm for AMD cards** if it measures faster than Vulkan there (Ollama's ROCm build is a separate, larger download).
+- **Arm64 PCs** get transcripts only: Ollama's Windows GPU build is x64.
+- **The check's place with draft models:** `/api/ps` reports a gemma4 model with a draft as mostly off the card. Read the card's own counter where there is one.
+- **Model housekeeping:** remove the models of a setup the owner left (asked first), choose the models folder, clean up partial downloads Ollama keeps (`OLLAMA_NOPRUNE`).
+- **Light's Assistant and topics never discussed:** qwen3.5:4b's plan call took all six such questions as General ones or asked back (gemma4:12b: six of six searched, then "not found"). Fix it with a code rule (a My meetings question naming nothing in any list is searched before it is called General) or a plan-call prompt measured on it; also its dates (4/6) and exact lists (12/20).
+- **Switch engines in Settings** (the owner's Ollama or Evra's own), and resume a stopped run after Evra restarts.
+- **Asking with no AI model:** after "Set up later" or "Transcripts only" a recording writes no note, but the Ask tab and the Assistant still take a question. It then fails with "Set up AI models in Settings". They could say so before a question is typed.
+- **A setup run while recording:** a run started from Settings goes on while the owner records, so the check's model load can compete with a note for graphics memory. Hold the check until the note is written.
+- **Ollama version bumps:** re-pin with `tools/pin_engine.py`, re-measure the profiles, and move the minimum for the owner's Ollama with it.
 
 ## From the competitor review (2026-11-10)
 The full list (100 features, with links) is in `private/research/reports/`.
