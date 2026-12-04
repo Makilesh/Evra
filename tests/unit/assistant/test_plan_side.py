@@ -1,7 +1,7 @@
 """Whose promises a question asks for, read from the owner's own words over the plan's `side`
-(final review W1): "my promises", "I promised" and "I owe" are the owner's; "owe me", "they" and
-the like stay as the plan has them; "open with {label}", naming no side, is both sides of the
-1:1."""
+(final review W1): "my promises", "I promised" and "I owe" are the owner's when no one else is in
+the question (re-review R1); "owe me", "they" and the like stay as the plan has them; "open with
+{label}", naming no side, is both sides of the 1:1."""
 
 import json
 from typing import Literal
@@ -33,12 +33,21 @@ def side_of(question: str, planned: Side) -> str:
 @pytest.mark.parametrize(
     ("question", "planned", "side"),
     [
-        # the owner's own words say the owner's
+        # the owner's own words, with no one else in the question, say the owner's
         ("Which of my promises are overdue?", "both", "you"),
         ("What did I promise last week?", "them", "you"),
-        ("What do I owe Priya?", "both", "you"),
-        ("What have I promised Sam?", "them", "you"),
-        ("Which promises with Lee are mine?", "both", "you"),
+        ("What do I still owe?", "both", "you"),
+        # anyone else in it (a label, he or she, a possessive, "promise me", they): as planned
+        ("What have I promised Lee, and what has Lee promised?", "both", "both"),
+        ("What did I promise Priya and what did she promise me?", "both", "both"),
+        ("What do I owe him and what does he owe?", "both", "both"),
+        ("Which promises are Lee's and which are mine?", "both", "both"),
+        ("What did Lee promise after I promised the report?", "them", "them"),
+        ("What do I owe Lee vs what does Lee owe me", "both", "both"),
+        ("Which promises are mine and which are theirs?", "both", "both"),
+        ("What do I owe Priya?", "both", "both"),
+        ("What have I promised Sam?", "them", "them"),
+        ("Which promises with Lee are mine?", "both", "both"),
         # the other side's words stay as planned
         ("What does Priya owe me?", "them", "them"),
         ("What do they owe me?", "both", "both"),

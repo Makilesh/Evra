@@ -43,16 +43,20 @@ _ROW_WORDS = {
     "question": "open question",
     "meeting": "meeting",
 }
-# Whose promises, in the owner's own words (final review W1): these say the owner's, these the
-# other side's. Only one of them decides; both or neither leave the plan's side, except "with" a
-# label, which asks for that 1:1's promises both ways.
+# Whose promises, in the owner's own words (final review W1): these say the owner's, but only in a
+# question with no one else in it (re-review R1): any of `_OTHER`, or a label's name, leaves the
+# plan's side. Promises "with" a label and no side words are that 1:1's, both ways.
 _MINE = re.compile(
     r"\bmy (?:own )?(?:open |overdue )?(?:promises?|commitments?|tasks?|action items?)\b"
     r"|\bmine\b|\bi(?:'ve| have)? (?:still )?(?:promised|owe|committed)\b"
     r"|\b(?:did|do) i (?:still )?(?:promise|owe)\b",
     re.IGNORECASE,
 )
-_THEIRS = re.compile(r"\bowes? me\b|\bpromised me\b|\b(?:they|their|theirs)\b", re.IGNORECASE)
+_OTHER = re.compile(
+    r"\bowes? me\b|\bpromised? me\b|\b(?:they|them|their|theirs|he|she|him|her|his|hers)\b"
+    r"|\b(?!(?:what|it|that|let|there|here|who|where|when|how|he|she)'s\b)\w+'s\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -240,20 +244,17 @@ def _kept(numbers: Sequence[int], known: dict[int, str]) -> tuple[tuple[str, ...
 def side_in_words(
     question: str, planned: Literal["you", "them", "both"], names: Sequence[str]
 ) -> Literal["you", "them", "both"]:
-    """The side the owner's words give (`_MINE`, `_THEIRS`), else "both" for promises "with"
-    one of `names` (a label, whole or by one of its words), else the plan's."""
+    """`you` for the owner's words (`_MINE`) with no one else in the question (`_OTHER`, or one
+    of `names`, a label whole or by one of its words); else "both" for promises "with" a label and
+    no other side words; else the plan's."""
     text = question.replace("\u2019", "'")
-    mine, theirs = bool(_MINE.search(text)), bool(_THEIRS.search(text))
-    if mine != theirs:
-        return "you" if mine else planned
-    if mine:
-        return planned
     words = {w for name in names for w in [name, *name.split()] if len(w) > 1}
-    if words and re.search(
-        rf"\bwith (?:{'|'.join(map(re.escape, sorted(words, key=len, reverse=True)))})\b",
-        text,
-        re.IGNORECASE,
-    ):
+    label = "|".join(map(re.escape, sorted(words, key=len, reverse=True)))
+    other = bool(_OTHER.search(text))
+    if _MINE.search(text):
+        named = bool(label) and re.search(rf"\b(?:{label})\b", text, re.IGNORECASE) is not None
+        return planned if other or named else "you"
+    if not other and label and re.search(rf"\bwith (?:{label})\b", text, re.IGNORECASE):
         return "both"
     return planned
 
