@@ -2,6 +2,22 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-06 — The welcome moves inside the main window (branch `first-run-setup`)
+
+- **Asked for:** the welcome inside the app "like the other apps do", researched first. Of the placements shown, the owner chose a card over the app, and the name box starting from the name Windows has. Built without a review gate, as the owner asked; they review the finished branch.
+- **Built** (commits de4d3a7..this entry's):
+  - Python opens one window, its main one, first run or not (`open_main_window`). The bridge's window calls are gone. `guess_owner_name` returns the display name Windows has for the owner, tidied, and never an email address or a domain sign-in.
+  - The page: `WelcomeCard`, a modal dialog over the dimmed, inert app, with the cover, the name and theme, the microphone and setup's pages as before. The app's shortcuts wait for it; it leaves as its scrim fades, and the focus goes to the greeting.
+  - The name box starts from Windows' name, all of it selected, with a line saying where it came from. A saved name is never replaced (Windows isn't asked), nor one typed before Windows answers.
+- **The real window** (a fresh data folder at 150%; captures of Evra's window only, deleted after): at 1100×720 the card is 920×620, centred in the 1086×683 page, with the focus on Get started. Ctrl+J and Ctrl+, opened nothing behind it. The name came in from Windows, selected, and typing replaced it. Then the microphone (open about 6 s, nothing kept) and setup, in light and dark. On Set up later the scrim faded over 260 ms and the focus went to "Sam, press Record when the call starts." At 720×480 (a 706×443 page) the card is 658×395.
+- **Found and fixed on the way:**
+  - The cover focused Get started a task after the card was drawn, so for a moment the dialog showed with the focus outside it; its test failed now and then (60 repeats: failed). It now takes the focus in the commit that shows it (60 repeats: passed).
+  - In a narrow card the microphone meter's 28 detents (442px) overflowed the sheet, which then scrolled sideways. The detents keep their size and only the gaps close up (3.1px at the smallest window).
+  - Setup's scrollbar ran into the card's rounded top corner. The scroller now starts 12px down, with as much less padding, so the page doesn't move.
+- **Left for later** (BACKLOG): at the smallest window setup's bar takes two rows and the choices scroll from their first line.
+- **Docs:** DECISIONS "The welcome moves inside the main window" (the window's entry marked superseded), DESIGN.md "Welcome card", BUILD.md §8.4, BACKLOG "The welcome, later".
+- **Next:** the owner's review.
+
 ## 2026-12-05 — The welcome window (branch `first-run-setup`)
 
 - **Asked for:** "when first setup, their name and something like a separate window upfront sorta like how they do it in other apps". Built without a review gate, as the owner asked; they review the finished branch.

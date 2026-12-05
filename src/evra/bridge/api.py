@@ -270,7 +270,7 @@ class BridgeApi:
         return {"ok": self._control.choose_mic(mic_name)}
 
     def check_mic(self, mic_name: str) -> dict[str, Any]:
-        """The welcome window's mic check: the mic's loudness comes as `mic.level` events
+        """The welcome card's mic check: the mic's loudness comes as `mic.level` events
         ({"level": 0..1}) until stop_mic_check. Nothing is recorded."""
         if not isinstance(mic_name, str) or len(mic_name) > MIC_NAME_MAX:
             return {"ok": False, "reason": "invalid"}

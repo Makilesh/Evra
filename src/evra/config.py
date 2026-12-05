@@ -90,7 +90,7 @@ class Settings(BaseModel):
     live_transcript: bool = True
     audio_retention: Retention = "30d"
     theme: Theme = "light"
-    # what Evra calls the owner: asked in the welcome window, changed in Settings ("" = no name)
+    # what Evra calls the owner: asked on the welcome card, changed in Settings ("" = no name)
     owner_name: str = ""
     llm: LlmSettings = Field(default_factory=LlmSettings)
     setup: SetupSettings = Field(default_factory=SetupSettings)

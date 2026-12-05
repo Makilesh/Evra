@@ -1,4 +1,4 @@
-"""Can Evra hear you? The welcome window's microphone check (BUILD.md §8.4, onboarding: "device
+"""Can Evra hear you? The welcome card's microphone check (BUILD.md §8.4, onboarding: "device
 test with meters"). It opens the chosen microphone, measures how loud it is a few times a second
 and hands on only that number, on the recording meters' scale. Nothing is recorded or kept.
 """

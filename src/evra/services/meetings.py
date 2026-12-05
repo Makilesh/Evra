@@ -74,7 +74,7 @@ class Kit(Protocol):
 
 
 class MicChecker(Protocol):
-    """The welcome window's mic check (`evra.capture.mic_check.MicCheck`)."""
+    """The welcome card's mic check (`evra.capture.mic_check.MicCheck`)."""
 
     @property
     def running(self) -> bool: ...
@@ -185,7 +185,7 @@ class MeetingService:
                     log.warning("devices_not_refreshed", error=type(exc).__name__)
         return self._list_mics()
 
-    # --- the welcome window's mic check ----------------------------------------------------
+    # --- the welcome card's mic check ------------------------------------------------------
 
     def check_mic(self, mic_name: str) -> dict[str, Any]:
         """Measure `mic_name` ("" = Windows default): its loudness comes as `mic.level` events
@@ -229,7 +229,7 @@ class MeetingService:
         self._announce(payload)
         if refused:
             return {"ok": False, "reason": refused}
-        self._mic_check.stop()  # the welcome window's check lets go of the microphone
+        self._mic_check.stop()  # the welcome card's check lets go of the microphone
         try:
             self._kit.prepare()
             if self._is_closing():  # the window closed while speech recognition loaded

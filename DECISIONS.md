@@ -1296,12 +1296,13 @@ One entry per decision. Format: context · evidence · decision · consequences.
 - **Evidence:**
   - Of 27 desktop apps surveyed (general apps, local-AI apps, meeting-notes and voice apps), nearly all set up inside their main window. A window before the main one appears only for a precondition, such as an update or a sign-in, and Ollama's desktop app dropped its separate welcome window for its main one. No platform guide (Windows and Fluent, Apple's HIG, NN/g) recommends a separate window.
   - Of four placements shown to the owner (keep the window, a card over the app, the welcome filling the window, a window that starts small and grows), they chose the card.
+  - The real window, on a fresh data folder at 150% (captures of Evra's window only, deleted after). At 1100×720 the card is 920×620, centred in the 1086×683 page, with the focus on Get started. Ctrl+J and Ctrl+, open nothing behind it. The name box came in with the name Windows has, selected, and typing replaced it. The microphone and setup's choices showed in light and dark. On Set up later the scrim faded over 260 ms and the focus went to the greeting. At 720×480 (a 706×443 page) the card is 658×395.
 - **Decision:**
   - Evra opens one window, its main one, on first run as after it. Python no longer knows about a welcome: `open_main_window` opens the window, and the bridge's window calls (`open_app`, `page_ready`, `minimize_window`, `close_window`) are gone.
   - While setup is not behind the owner, the page shows the app dimmed and inert, with the welcome over it as a modal card: 920 by 620, or the window less 24px a side. The cover, the name and theme, the microphone check and setup's pages are as they were, without the window's own buttons and drag regions.
-  - The card leaves when setup is done (Start using Evra) or put off (Set up later): the scrim fades while the card rises 6px over 260 ms, then the focus goes to the app's greeting. With no animation (reduced motion), it leaves on a 400 ms timer.
+  - The card leaves when setup is done (Start using Evra) or put off (Set up later): the scrim fades while the card rises 6px over 260 ms, then the focus goes to the app's greeting. With reduced motion it leaves at once; if the fade's end never comes, a 400 ms timer closes it.
   - The card has no shadow: the scrim dims the app around it, and a 1px rail-edge line draws its edge. It is the Flat Pad Rule's one sanctioned exception (DESIGN.md, Elevation & Depth).
 - **Consequences:**
-  - The window's size and minimum (1100×720, 720×480) now hold the welcome too: on the smallest window the card is 672×432, and its sheets scroll.
+  - The window's size and minimum (1100×720, 720×480) now hold the welcome too. On the smallest window the card is 658×395: its sheets scroll, the meter's gaps close up, and setup's bar takes two rows (BACKLOG).
   - The welcome is checked as any page of the app is, and there is no handover between windows left to go wrong.
   - An install that already has its speech models still never sees the welcome (setup's `adopt_existing_install`).

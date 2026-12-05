@@ -659,7 +659,7 @@ def test_speech_recognition_is_unloaded_only_while_idle(tmp_path: Path) -> None:
     assert kit.releases == after  # and never after the window closed
 
 
-# --- the welcome window's mic check ------------------------------------------------------------
+# --- the welcome card's mic check --------------------------------------------------------------
 
 
 class FakeMicCheck:

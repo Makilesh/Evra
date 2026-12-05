@@ -1,4 +1,4 @@
-"""Loudness for a level meter: the recording's two meters and the welcome window's mic check
+"""Loudness for a level meter: the recording's two meters and the welcome card's mic check
 read on one scale, so a voice fills them the same."""
 
 from __future__ import annotations
