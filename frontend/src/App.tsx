@@ -1,15 +1,17 @@
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type Ref, useCallback, useEffect, useRef, useState } from "react";
 import { AssistantView } from "@/components/AssistantView";
-import { getApi, notesOff } from "@/bridge";
+import { notesOff } from "@/bridge";
 import { Banner } from "@/components/Banner";
 import { MeetingList } from "@/components/MeetingList";
 import { MeetingView } from "@/components/MeetingView";
 import { PromisesView } from "@/components/PromisesView";
 import { Rail, type Page } from "@/components/Rail";
 import { SettingsView } from "@/components/SettingsView";
-import { SetupView } from "@/components/SetupView";
+import { SetupPage } from "@/components/SetupView";
+import { WelcomeCard } from "@/components/WelcomeCard";
 import { padLines } from "@/notepad";
 import { strings } from "@/strings";
+import { initialTheme } from "@/theme";
 import { useEvra } from "@/useEvra";
 import { useSetup } from "@/useSetup";
 
@@ -20,7 +22,7 @@ interface Opened {
 }
 
 // The main window: the green rail on the left; on the pad, the open meeting, the Promises
-// page, the Assistant or Settings. Before setup is behind the owner, setup has the window.
+// page, the Assistant or Settings. Until setup is behind the owner, the welcome card sits over it.
 export default function App() {
   const {
     state,
@@ -58,6 +60,12 @@ export default function App() {
   const [opened, setOpened] = useState<Opened | null>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const beforeSettings = useRef<Page>("meeting"); // the page closing Settings goes back to
+  // The welcome card, over the app from the first frame on a first run: decided once, as setup's
+  // state first comes in. Setup done or put off, the card leaves on its own and is not back.
+  const [welcomeOpen, setWelcomeOpen] = useState<boolean | null>(null);
+  if (welcomeOpen === null && setup.state.loaded) setWelcomeOpen(!setup.state.done);
+  const greeting = useRef<HTMLHeadingElement>(null);
+  const welcomeLeft = useRef(false);
 
   // A page that shows promises (the Promises page, the Assistant's list answers) reads them again
   // as it opens: a read that failed has another go. The Assistant reads its starters again too;
@@ -98,18 +106,20 @@ export default function App() {
     [openPage, select],
   );
 
-  // After the welcome window, Python opens this window hidden and shows it once the page has
-  // drawn the app, so it never shows blank: say so once the first read is in (or failed).
-  const drawn = setup.state.loaded && (state.ready || state.bridgeError !== "");
+  const closeWelcome = useCallback(() => {
+    welcomeLeft.current = true;
+    setWelcomeOpen(false);
+  }, []);
+  // The focus goes to the greeting once the app can take it again: it was inert until now.
   useEffect(() => {
-    if (!drawn) return;
-    getApi()
-      .then((api) => api.page_ready())
-      .catch(() => undefined); // Python shows the window after a short wait anyway
-  }, [drawn]);
+    if (welcomeOpen !== false || !welcomeLeft.current) return;
+    welcomeLeft.current = false;
+    greeting.current?.focus();
+  }, [welcomeOpen]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (welcomeOpen) return; // the app's shortcuts wait for the welcome to leave
       const chord = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
       if ((event.ctrlKey || event.metaKey) && event.key === ",") {
         event.preventDefault();
@@ -124,7 +134,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [page, openPage, closeSettings, setupOpen]);
+  }, [page, openPage, closeSettings, setupOpen, welcomeOpen]);
 
   if (state.bridgeError) {
     return (
@@ -136,13 +146,6 @@ export default function App() {
     );
   }
   if (!setup.state.loaded) return <main className="h-full" />; // a moment: setup_state is quick
-  if (!setup.state.done) {
-    return (
-      <main className="h-full min-h-0">
-        <SetupView setup={setup} firstRun onClose={() => undefined} onFinished={() => void setup.finish()} />
-      </main>
-    );
-  }
   const { recording, detail } = state;
   const liveId = recording.state === "recording" ? (recording.meeting_id ?? null) : null;
   const isLive = detail !== null && detail.meeting.id === liveId;
@@ -155,124 +158,141 @@ export default function App() {
     setSetupOpen(true);
   };
   const writingIds = Object.keys(state.noteStatus).filter((id) => state.noteStatus[id].stage);
+  const welcome = welcomeOpen === true;
   return (
-    <div className="grid h-full grid-cols-[var(--rail-w)_minmax(0,1fr)]">
-      <Rail
-        appName={state.appName}
-        recording={recording}
-        levels={state.levels}
-        mics={state.mics}
-        startError={state.startError}
-        onStart={(mic) => {
-          openPage("meeting");
-          void startRecording(mic);
-        }}
-        onStop={() => void stopRecording()}
-        onDismissError={dismissStartError}
-        onRefreshMics={() => void refreshMics()}
-        page={page}
-        onOpenPage={openPage}
-        promiseCount={openPromises}
-        settingsButtonRef={settingsButton}
-      >
-        <MeetingList
-          meetings={state.meetings}
-          selectedId={page === "meeting" ? state.selectedId : null}
-          liveId={liveId}
-          writingIds={writingIds}
-          onSelect={(id) => {
+    <>
+      <div className="grid h-full grid-cols-[var(--rail-w)_minmax(0,1fr)]" inert={welcome}>
+        <Rail
+          appName={state.appName}
+          recording={recording}
+          levels={state.levels}
+          mics={state.mics}
+          startError={state.startError}
+          onStart={(mic) => {
             openPage("meeting");
-            select(id);
+            void startRecording(mic);
           }}
-        />
-      </Rail>
-      <main className="min-h-0 min-w-0">
-        {page === "assistant" ? (
-          <AssistantView
-            assistant={assistant}
-            promises={promises}
-            promisesUnread={promisesUnread}
-            onStatus={(itemId, status) => void setItemStatus(itemId, status)}
-            onOpenMeeting={openMeeting}
-          />
-        ) : page === "promises" ? (
-          <PromisesView
-            promises={promises}
-            setAside={promisesSetAside}
-            unread={promisesUnread}
-            onStatus={(itemId, status) => void setItemStatus(itemId, status)}
-            onOpenMeeting={openMeeting}
-          />
-        ) : page === "settings" && setupOpen ? (
-          <SetupView
-            setup={setup}
-            firstRun={false}
-            onClose={() => setSetupOpen(false)}
-            onFinished={() => {
-              void setup.finish();
-              setSetupOpen(false);
+          onStop={() => void stopRecording()}
+          onDismissError={dismissStartError}
+          onRefreshMics={() => void refreshMics()}
+          page={page}
+          onOpenPage={openPage}
+          promiseCount={openPromises}
+          settingsButtonRef={settingsButton}
+        >
+          <MeetingList
+            meetings={state.meetings}
+            selectedId={page === "meeting" ? state.selectedId : null}
+            liveId={liveId}
+            writingIds={writingIds}
+            onSelect={(id) => {
+              openPage("meeting");
+              select(id);
             }}
           />
-        ) : page === "settings" && state.settings ? (
-          <SettingsView
-            appName={state.appName}
-            settings={state.settings}
-            noteModels={state.noteModels}
-            error={state.settingsError}
-            onTheme={(theme) => void setTheme(theme)}
-            onOwnerName={(name) => void setOwnerName(name)}
-            onNoteModel={(model) => void setNoteModel(model)}
-            onLoadModels={loadNoteModels}
-            onOpenFolder={openDataFolder}
-            setupRun={setup.state.run && setup.state.run.state !== "done" ? setup.state.run : null}
-            onOpenSetup={openSetup}
-            onClose={closeSettings}
-          />
-        ) : detail ? (
-          <MeetingView
-            key={detail.meeting.id}
-            detail={detail}
-            isLive={isLive}
-            noteStatus={state.noteStatus[detail.meeting.id]}
-            hints={state.hints[detail.meeting.id]}
-            canWrite={canWrite}
-            notes={padLines(state.notes[detail.meeting.id], detail.notes)}
-            notesFailed={state.notesSaveFailed[detail.meeting.id] === true}
-            onWrite={() => void writeNote(detail.meeting.id)}
-            onSetUp={noModel ? openSetup : undefined}
-            onRename={(title) => rename(detail.meeting.id, title)}
-            onAsk={(text) => ask(detail.meeting.id, text)}
-            onPrepareAsk={() => prepareAsk(detail.meeting.id)}
-            onItemStatus={(itemId, status) => void setItemStatus(itemId, status)}
-            onNotes={(lines) => editNotes(detail.meeting.id, lines)}
-            people={people}
-            onSetPerson={(name) => setMeetingPerson(detail.meeting.id, name)}
-            onRenamePerson={renamePerson}
-            onRemovePerson={removePerson}
-            openAt={opened?.meetingId === detail.meeting.id ? opened.utteranceId : null}
-            focusTab={opened?.meetingId === detail.meeting.id}
-            noteWriting={writingIds.length > 0}
-          />
-        ) : state.ready && state.meetings.length === 0 ? (
-          <Welcome name={state.settings?.owner_name ?? ""} />
-        ) : state.ready ? (
-          <p className="px-[var(--gutter)] pt-[30px] text-muted">{strings.selectMeeting}</p>
-        ) : null}
-      </main>
-    </div>
+        </Rail>
+        <main className="min-h-0 min-w-0">
+          {page === "assistant" ? (
+            <AssistantView
+              assistant={assistant}
+              promises={promises}
+              promisesUnread={promisesUnread}
+              onStatus={(itemId, status) => void setItemStatus(itemId, status)}
+              onOpenMeeting={openMeeting}
+            />
+          ) : page === "promises" ? (
+            <PromisesView
+              promises={promises}
+              setAside={promisesSetAside}
+              unread={promisesUnread}
+              onStatus={(itemId, status) => void setItemStatus(itemId, status)}
+              onOpenMeeting={openMeeting}
+            />
+          ) : page === "settings" && setupOpen ? (
+            <SetupPage
+              setup={setup}
+              firstRun={false}
+              onClose={() => setSetupOpen(false)}
+              onFinished={() => {
+                void setup.finish();
+                setSetupOpen(false);
+              }}
+            />
+          ) : page === "settings" && state.settings ? (
+            <SettingsView
+              appName={state.appName}
+              settings={state.settings}
+              noteModels={state.noteModels}
+              error={state.settingsError}
+              onTheme={(theme) => void setTheme(theme)}
+              onOwnerName={(name) => void setOwnerName(name)}
+              onNoteModel={(model) => void setNoteModel(model)}
+              onLoadModels={loadNoteModels}
+              onOpenFolder={openDataFolder}
+              setupRun={setup.state.run && setup.state.run.state !== "done" ? setup.state.run : null}
+              onOpenSetup={openSetup}
+              onClose={closeSettings}
+            />
+          ) : detail ? (
+            <MeetingView
+              key={detail.meeting.id}
+              detail={detail}
+              isLive={isLive}
+              noteStatus={state.noteStatus[detail.meeting.id]}
+              hints={state.hints[detail.meeting.id]}
+              canWrite={canWrite}
+              notes={padLines(state.notes[detail.meeting.id], detail.notes)}
+              notesFailed={state.notesSaveFailed[detail.meeting.id] === true}
+              onWrite={() => void writeNote(detail.meeting.id)}
+              onSetUp={noModel ? openSetup : undefined}
+              onRename={(title) => rename(detail.meeting.id, title)}
+              onAsk={(text) => ask(detail.meeting.id, text)}
+              onPrepareAsk={() => prepareAsk(detail.meeting.id)}
+              onItemStatus={(itemId, status) => void setItemStatus(itemId, status)}
+              onNotes={(lines) => editNotes(detail.meeting.id, lines)}
+              people={people}
+              onSetPerson={(name) => setMeetingPerson(detail.meeting.id, name)}
+              onRenamePerson={renamePerson}
+              onRemovePerson={removePerson}
+              openAt={opened?.meetingId === detail.meeting.id ? opened.utteranceId : null}
+              focusTab={opened?.meetingId === detail.meeting.id}
+              noteWriting={writingIds.length > 0}
+            />
+          ) : state.ready && state.meetings.length === 0 ? (
+            <Welcome ref={greeting} name={state.settings?.owner_name ?? ""} />
+          ) : state.ready ? (
+            <p className="px-[var(--gutter)] pt-[30px] text-muted">{strings.selectMeeting}</p>
+          ) : null}
+        </main>
+      </div>
+      {welcome && (
+        <WelcomeCard
+          setup={setup}
+          name={state.settings?.owner_name ?? ""}
+          theme={state.settings?.theme ?? initialTheme()}
+          onTheme={(theme) => void setTheme(theme)}
+          onNamed={() => void reloadSettings()}
+          onClosed={closeWelcome}
+        />
+      )}
+    </>
   );
 }
 
 // First run: what pressing Record will do, on the same rule the note uses; by name, once the
-// welcome window has asked it.
-function Welcome({ name }: { name: string }) {
+// welcome has asked it. The welcome card leaves the focus on its title.
+function Welcome({ name, ref }: { name: string; ref?: Ref<HTMLHeadingElement> }) {
   const shortcuts = [
     { keys: strings.searchShortcut, label: strings.searchShortcutHelp },
     { keys: strings.settingsShortcut, label: strings.settings },
   ];
   return (
     <div className="enter h-full overflow-y-auto px-[var(--gutter)] pt-[30px]">
-      <h1 className="max-w-[18ch] font-display text-[clamp(2.25rem,4.6vw,3.75rem)] leading-[0.95] font-extrabold text-balance">
+      <h1
+        ref={ref}
+        tabIndex={-1}
+        className="max-w-[18ch] font-display text-[clamp(2.25rem,4.6vw,3.75rem)] leading-[0.95] font-extrabold text-balance outline-none"
+      >
         {name ? strings.welcomeTitleNamed(name) : strings.welcomeTitle}
       </h1>
       <ol className="mt-8 max-w-[34rem]">

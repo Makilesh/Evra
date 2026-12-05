@@ -1,5 +1,5 @@
-// Where first-run setup has got, for the page that shows it and the rail that tracks it (on first
-// run, and in the welcome window, whose rail runs two steps longer).
+// Where first-run setup has got, for the page that shows it and the rail that tracks it (the
+// welcome card's, which runs two steps longer than setup: the name and the microphone first).
 import type { SetupRun } from "@/bridge";
 
 export type Phase = "choose" | "running" | "done" | "stopped" | "failed";

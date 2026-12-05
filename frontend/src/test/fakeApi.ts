@@ -187,10 +187,6 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     check_mic: vi.fn(async () => ({ ok: true })),
     stop_mic_check: vi.fn(async () => ({ ok: true })),
     open_mic_settings: vi.fn(async () => ({ ok: true })),
-    open_app: vi.fn(async () => ({ ok: true })),
-    page_ready: vi.fn(async () => null),
-    minimize_window: vi.fn(async () => ({ ok: true })),
-    close_window: vi.fn(async () => ({ ok: true })),
     ...overrides,
   };
 }

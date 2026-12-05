@@ -1,206 +1,137 @@
 import { type CSSProperties, useCallback, useEffect, useId, useRef, useState } from "react";
 import { getApi, onEvent, type EvraApi, type MicCheckReply, type MicList, type Theme } from "@/bridge";
 import { Banner } from "@/components/Banner";
-import { CheckIcon, ChevronIcon, CloseIcon, MinimizeIcon } from "@/components/icons";
+import { CheckIcon, ChevronIcon } from "@/components/icons";
 import { ThemePicker } from "@/components/SettingsView";
 import { Frame, GoButton, JourneyRail, QuietButton, SetupPage, type WelcomeFrame } from "@/components/SetupView";
 import { OWNER_NAME_MAX, tidyName } from "@/ownerName";
 import { phaseOf, reached } from "@/setupPhase";
 import { strings } from "@/strings";
-import { applyTheme, initialTheme } from "@/theme";
-import { useSetup } from "@/useSetup";
+import type { Setup } from "@/useSetup";
 
 type Stage = "name" | "mic" | "setup";
 type Cover = "shown" | "lifting" | "gone";
 
 /** The cover lifts over 720ms; past this it is taken away anyway, as if it had. */
 const LIFT_MS = 900;
+/** The card leaves over 260ms; past this it is closed anyway, as if it had. */
+const LEAVE_MS = 400;
 const noop = () => undefined;
 
-// The welcome window (DESIGN.md, Welcome window). On first run it opens instead of the main
-// window, smaller and without Windows' frame, as other apps' first windows do. Its cover comes
+/** Windows asks for less motion: the cover and the card go at once. */
+const still = () =>
+  typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// The welcome card (DESIGN.md, Welcome card). On first run it sits over the app, which is dimmed
+// and can't be used until it leaves, as other apps set up inside their own window. Its cover comes
 // first; lifted, the sheets under it ask the owner's name and theme, check the microphone and set
-// up the AI, with the rail tracking the way. Its end opens the main window, which closes this one.
-export function WelcomeWindow() {
-  const setup = useSetup();
+// up the AI, with the rail tracking the way. Setup done or put off, it leaves for the app.
+export function WelcomeCard({
+  setup,
+  name,
+  theme,
+  onTheme,
+  onNamed,
+  onClosed,
+}: {
+  setup: Setup;
+  /** The name the app has saved ("" for none): the name sheet starts from it. */
+  name: string;
+  theme: Theme;
+  onTheme: (theme: Theme) => void;
+  /** A name was saved here: the app reads it again. */
+  onNamed: (name: string) => void;
+  /** The card has left: the app is the owner's. */
+  onClosed: () => void;
+}) {
   const [cover, setCover] = useState<Cover>("shown");
   const [stage, setStage] = useState<Stage>("name");
-  const [bridgeDown, setBridgeDown] = useState(false);
-  const [savedName, setSavedName] = useState("");
-  const [theme, setTheme] = useState<Theme>(initialTheme);
-  const [opening, setOpening] = useState(false);
-  const [openFailed, setOpenFailed] = useState(false);
+  const [named, setNamed] = useState<string | null>(null); // saved here; until then, the app's
+  const [leaving, setLeaving] = useState(false);
 
+  // Once, however it leaves: setup is read again for the app (a finished run is saved as done in
+  // Python, a stopped one is left behind), and the app is the owner's.
+  const { finish } = setup;
+  const closed = useRef(false);
+  const close = useCallback(() => {
+    if (closed.current) return;
+    closed.current = true;
+    void finish();
+    onClosed();
+  }, [finish, onClosed]);
+  const leave = useCallback(() => {
+    if (still()) close();
+    else setLeaving(true); // the scrim fades and the card rises, then it closes
+  }, [close]);
   useEffect(() => {
-    let alive = true;
-    getApi()
-      .then((api) => api.get_settings())
-      .then((info) => {
-        if (!alive) return;
-        setSavedName(info.owner_name);
-        setTheme(info.theme);
-      })
-      .catch(() => {
-        if (alive) setBridgeDown(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  // Python could not open the main window: this one stays, and says so.
-  useEffect(
-    () =>
-      onEvent("window.failed", () => {
-        setOpening(false);
-        setOpenFailed(true);
-      }),
-    [],
-  );
-
-  const openApp = useCallback(async () => {
-    setOpening(true);
-    setOpenFailed(false);
-    let ok = false;
-    try {
-      ok = (await (await getApi()).open_app()).ok;
-    } catch {
-      // said below
-    }
-    if (!ok) {
-      setOpening(false);
-      setOpenFailed(true);
-    }
-  }, []);
+    if (!leaving) return;
+    const timer = window.setTimeout(close, LEAVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [leaving, close]);
 
   const lifted = useCallback(() => setCover("gone"), []);
   const begin = () => {
     void setup.check(); // look at the PC while the owner names themselves: the choices are ready sooner
-    const still = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    setCover(still ? "gone" : "lifting");
+    setCover(still() ? "gone" : "lifting");
   };
 
-  const changeTheme = (next: Theme) => {
-    applyTheme(next);
-    setTheme(next);
-    void getApi()
-      .then((api) => api.set_theme(next))
-      .catch(() => undefined); // it applies here; the main window opens in the theme it last saved
-  };
-
-  // Set up later opens the app at once: nothing is left for this window to do.
-  const welcomeSetup = {
+  // Set up later leaves for the app at once: nothing is left for the card to do.
+  const welcomeSetup: Setup = {
     ...setup,
     skip: async () => {
       const ok = await setup.skip();
-      if (ok) await openApp();
+      if (ok) leave();
       return ok;
     },
   };
 
-  if (bridgeDown) {
-    return (
-      <main className="pywebview-drag-region grid h-full place-items-center bg-chip p-10">
-        <div className="w-full max-w-xl">
-          <Banner message={strings.bridgeDown} hint={strings.closeWithKeys} />
-        </div>
-      </main>
-    );
-  }
-
   const phase = phaseOf(setup.state.run);
   const at =
     stage === "name" ? 0 : stage === "mic" ? 1 : 2 + reached(phase, setup.state.run, setup.state.check !== null);
-  const welcome: WelcomeFrame = {
-    name: savedName,
-    onBack: () => setStage("mic"),
-    opening,
-    notice: openFailed ? (
-      <Banner
-        message={strings.appNotOpened}
-        hint={strings.appNotOpenedHint}
-        action={{ label: strings.tryAgain, onClick: () => void openApp() }}
-      />
-    ) : null,
-  };
+  const shownName = named ?? name;
+  const welcome: WelcomeFrame = { name: shownName, onBack: () => setStage("mic") };
 
   return (
-    <div className="relative h-full">
-      {cover !== "shown" && (
-        <div className="grid h-full grid-cols-[var(--rail-w)_minmax(0,1fr)]">
-          <JourneyRail
-            steps={strings.welcomeJourney}
-            at={at}
-            live={stage === "setup" && phase === "running"}
-            stalled={stage === "setup" && (phase === "stopped" || phase === "failed")}
-            finePrint={stage === "setup" ? strings.setupFinePrint : ""}
-            dragged
-          />
-          <main className="relative min-h-0 min-w-0 bg-pad">
-            {/* the pad's top edge drags the window, as a title bar would */}
-            <div aria-hidden="true" className="pywebview-drag-region absolute inset-x-0 top-0 z-[5] h-10" />
-            {stage === "name" ? (
-              <NameStage
-                saved={savedName}
-                theme={theme}
-                onTheme={changeTheme}
-                welcome={welcome}
-                onDone={(name) => {
-                  setSavedName(name);
-                  setStage("mic");
-                }}
-              />
-            ) : stage === "mic" ? (
-              <MicStage welcome={welcome} onBack={() => setStage("name")} onDone={() => setStage("setup")} />
-            ) : (
-              <SetupPage
-                setup={welcomeSetup}
-                firstRun
-                onClose={noop}
-                onFinished={() => void openApp()}
-                welcome={welcome}
-              />
-            )}
-          </main>
-        </div>
-      )}
-      {cover !== "gone" && <WelcomeCover lifting={cover === "lifting"} onBegin={begin} onLifted={lifted} />}
-      <WindowControls onCover={cover !== "gone"} />
-    </div>
-  );
-}
-
-// --- the window's own buttons: it has no frame of Windows' ---------------------------------------
-
-function WindowControls({ onCover }: { onCover: boolean }) {
-  // On the cover the rail's colours; on the pad, the pad's. Never red: red is recording.
-  const look = onCover ? "text-chip-ink hover:bg-chip-well" : "text-muted hover:bg-band";
-  const button = `inline-flex size-8 items-center justify-center rounded-lg transition-colors hover:text-ink ${look}`;
-  const call = (what: "minimize_window" | "close_window") =>
-    void getApi()
-      .then((api) => api[what]())
-      .catch(() => undefined);
-  return (
-    // a press here is a click, never the start of a drag
-    <div className="absolute top-2 right-2 z-20 flex gap-1" onMouseDown={(event) => event.stopPropagation()}>
-      <button
-        type="button"
-        aria-label={strings.windowMinimize}
-        title={strings.windowMinimize}
-        onClick={() => call("minimize_window")}
-        className={button}
-      >
-        <MinimizeIcon />
-      </button>
-      <button
-        type="button"
-        aria-label={strings.windowClose}
-        title={strings.windowClose}
-        onClick={() => call("close_window")}
-        className={button}
-      >
-        <CloseIcon />
-      </button>
+    <div
+      className="welcome-scrim"
+      data-leaving={leaving || undefined}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget && event.animationName === "welcome-leave") close();
+      }}
+    >
+      <div role="dialog" aria-modal="true" aria-label={strings.welcomeLabel} inert={leaving} className="welcome-card enter">
+        {cover !== "shown" && (
+          <div className="grid h-full grid-cols-[var(--rail-w)_minmax(0,1fr)]">
+            <JourneyRail
+              steps={strings.welcomeJourney}
+              at={at}
+              live={stage === "setup" && phase === "running"}
+              stalled={stage === "setup" && (phase === "stopped" || phase === "failed")}
+              finePrint={stage === "setup" ? strings.setupFinePrint : ""}
+            />
+            <div className="relative min-h-0 min-w-0 bg-pad">
+              {stage === "name" ? (
+                <NameStage
+                  saved={shownName}
+                  theme={theme}
+                  onTheme={onTheme}
+                  welcome={welcome}
+                  onDone={(saved) => {
+                    setNamed(saved);
+                    onNamed(saved);
+                    setStage("mic");
+                  }}
+                />
+              ) : stage === "mic" ? (
+                <MicStage welcome={welcome} onBack={() => setStage("name")} onDone={() => setStage("setup")} />
+              ) : (
+                <SetupPage setup={welcomeSetup} firstRun onClose={noop} onFinished={leave} welcome={welcome} />
+              )}
+            </div>
+          </div>
+        )}
+        {cover !== "gone" && <WelcomeCover lifting={cover === "lifting"} onBegin={begin} onLifted={lifted} />}
+      </div>
     </div>
   );
 }
@@ -227,11 +158,11 @@ function WelcomeCover({ lifting, onBegin, onLifted }: { lifting: boolean; onBegi
       onAnimationEnd={(event) => {
         if (event.target === event.currentTarget && event.animationName === "cover-lift") onLifted();
       }}
-      className="welcome-cover pywebview-drag-region"
+      className="welcome-cover"
     >
       <span className="cover-rule" aria-hidden="true" />
       <div className="cover-name">
-        <h1 id={`${ids}-name`} className="font-display text-[7.5rem] leading-[0.8] font-extrabold">
+        <h1 id={`${ids}-name`} className="font-display text-[clamp(5.5rem,11vw,7.5rem)] leading-[0.8] font-extrabold">
           {strings.appName}
         </h1>
         <p className="mt-4 text-chip-ink">{strings.claim}</p>
@@ -250,12 +181,7 @@ function WelcomeCover({ lifting, onBegin, onLifted }: { lifting: boolean; onBegi
             </li>
           ))}
         </ol>
-        {/* a press on the button is a click, never the start of a drag */}
-        <div
-          className="welcome-step mt-5"
-          style={{ "--i": strings.coverSteps.length + 1 } as CSSProperties}
-          onMouseDown={(event) => event.stopPropagation()}
-        >
+        <div className="welcome-step mt-5" style={{ "--i": strings.coverSteps.length + 1 } as CSSProperties}>
           <GoButton ref={go} label={strings.getStarted} onClick={onBegin} />
         </div>
       </div>

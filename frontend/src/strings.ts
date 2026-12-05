@@ -358,7 +358,6 @@ export const strings = {
   /** First run's rail: the app's name, then where setup has got to. */
   appName: APP,
   setupJourneyLabel: "Setup",
-  setupJourney: ["Look at this PC", "Choose a setup", "Download", "Check it works", "Ready to record"],
   /** No break inside "GPU · 12 GB" (no-break spaces): a long card name wraps before its last word. */
   pcCard: (name: string, size: string) =>
     `${name.replace(/ (?=\S+$)/, "\u00a0")}\u00a0·\u00a0${size.replace(" ", "\u00a0")}`,
@@ -425,7 +424,7 @@ export const strings = {
   setupDoneTranscripts: `Recordings are transcribed on this PC. You can add AI notes later in Settings.`,
   lighterOffer: (name: string) => `${name} would write notes faster on this PC.`,
   switchTo: (name: string) => `Switch to ${name}`,
-  openApp: `Open ${APP}`,
+  startUsing: `Start using ${APP}`,
   setupFinished: "Done",
   setupStopped: "Setup paused.",
   setupStoppedHint: "What's downloaded is kept, so it carries on from there.",
@@ -448,7 +447,8 @@ export const strings = {
     disk: "There isn't enough free disk space for that setup. Free up space, or choose a lighter setup.",
     invalid: "That setup isn't offered on this PC. Choose another setup.",
   } as Record<SetupRefusal, string>,
-  // --- The welcome window (DESIGN.md, Welcome window): first run, before the main window ---
+  // --- The welcome card (DESIGN.md, Welcome card): first run, over the app ---
+  welcomeLabel: `Welcome to ${APP}`,
   coverLead: `${APP} writes the notes for your calls. Before the first one:`,
   coverSteps: [`Tell ${APP} your name`, "Check your microphone", "Set up the AI that writes your notes"],
   getStarted: "Get started",
@@ -475,12 +475,6 @@ export const strings = {
   micCantOpen: `${APP} couldn't open this microphone.`,
   micCantOpenHint: "Choose another one, or check that Windows lets desktop apps use the microphone.",
   openMicSettings: "Open microphone settings",
-  windowMinimize: "Minimize",
-  windowClose: `Close ${APP}`,
-  openingApp: `Opening ${APP}…`,
-  appNotOpened: `${APP}'s main window didn't open.`,
-  appNotOpenedHint: `Try again. If it still doesn't open, close ${APP} and start it again.`,
-  closeWithKeys: "Press Alt+F4 to close this window.",
 };
 
 /** A download size in plain units: "740 MB", "9.9 GB", "120 GB" (decimal, as models are published). */

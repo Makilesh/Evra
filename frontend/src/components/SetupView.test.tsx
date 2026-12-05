@@ -5,13 +5,12 @@ import App from "@/App";
 import {
   emit,
   setApiForTests,
-  type CheckSetupReply,
   type EvraApi,
   type SetupCheck,
   type SetupRun,
   type SetupStep,
 } from "@/bridge";
-import { SetupView } from "@/components/SetupView";
+import { SetupPage } from "@/components/SetupView";
 import { noteFailureText, setEngineKind } from "@/strings";
 import { SETTINGS, SETUP_CHECK, makeFakeApi } from "@/test/fakeApi";
 import { useSetup } from "@/useSetup";
@@ -27,7 +26,7 @@ const NOT_SET_UP = { done: false, profile: "", run: null, check: null };
 function Harness({ firstRun = true }: { firstRun?: boolean }) {
   const setup = useSetup();
   if (!setup.state.loaded) return null;
-  return <SetupView setup={setup} firstRun={firstRun} onClose={() => undefined} onFinished={() => undefined} />;
+  return <SetupPage setup={setup} firstRun={firstRun} onClose={() => undefined} onFinished={() => undefined} />;
 }
 
 function firstRun(overrides: Partial<EvraApi> = {}) {
@@ -236,31 +235,8 @@ describe("a setup run", () => {
   });
 });
 
-describe("the rail on first run", () => {
-  const current = () =>
-    within(screen.getByRole("list", { name: "Setup" }))
-      .getAllByRole("listitem")
-      .find((item) => item.getAttribute("aria-current") === "step")?.textContent;
-
-  it("follows setup from looking at the PC to ready to record", async () => {
-    let answer: (reply: CheckSetupReply) => void = () => undefined;
-    firstRun({ check_setup: vi.fn(() => new Promise<CheckSetupReply>((resolve) => (answer = resolve))) });
-    await screen.findByRole("list", { name: "Setup" });
-    expect(current()).toBe("Look at this PC");
-    await act(async () => answer({ ok: true, ...SETUP_CHECK }));
-    await screen.findByRole("radio", { name: "Best" });
-    expect(current()).toBe("Choose a setup");
-    await userEvent.click(screen.getByRole("button", { name: "Set up Best" }));
-    act(() => emit("setup.state", run()));
-    expect(current()).toBe("Download");
-    const checking = STEPS.map((one) => ({ ...one, state: one.kind === "check" ? ("active" as const) : ("done" as const) }));
-    act(() => emit("setup.state", run({ steps: checking })));
-    expect(current()).toBe("Check it works");
-    act(() => emit("setup.state", run({ state: "done", result: { speech: true, search: true } })));
-    expect(current()).toBe("Ready to record");
-  });
-
-  it("is only on first run: from Settings the page closes instead", async () => {
+describe("from Settings", () => {
+  it("closes instead of being put off", async () => {
     setApiForTests(makeFakeApi({ setup_state: vi.fn(async () => NOT_SET_UP) }));
     render(<Harness firstRun={false} />);
     expect(await screen.findByRole("button", { name: "Close setup" })).toBeInTheDocument();
@@ -270,23 +246,22 @@ describe("the rail on first run", () => {
 });
 
 describe("in the window", () => {
-  it("has the window on first run, then opens the meetings once a setup is done", async () => {
+  it("is set up on first run over the meetings, which the welcome leaves for once a setup is done", async () => {
     let done = false;
     setApiForTests(makeFakeApi({ setup_state: vi.fn(async () => ({ ...NOT_SET_UP, done })) }));
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: "Set up Best" }));
-    expect(screen.queryByText("Launch moves to October 14.")).toBeNull();
+    const welcome = await screen.findByRole("dialog", { name: "Welcome to Evra" });
+    expect((await screen.findByText("Launch moves to October 14.")).closest("[inert]")).not.toBeNull();
+    await userEvent.click(within(welcome).getByRole("button", { name: "Get started" }));
+    await userEvent.click(within(welcome).getByRole("button", { name: "Continue" }));
+    await within(welcome).findByRole("heading", { level: 1, name: "Can Evra hear you?" });
+    await userEvent.click(within(welcome).getByRole("button", { name: "Continue" }));
+    await userEvent.click(await within(welcome).findByRole("button", { name: "Set up Best" }));
     done = true; // Python saved the setup once its check passed
     act(() => emit("setup.state", run({ state: "done", result: { speech: true, search: true } })));
-    await userEvent.click(screen.getByRole("button", { name: "Open Evra" }));
-    expect(await screen.findByText("Launch moves to October 14.")).toBeInTheDocument();
-  });
-
-  it("opens the meetings when setup is put off", async () => {
-    setApiForTests(makeFakeApi({ setup_state: vi.fn(async () => NOT_SET_UP) }));
-    render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: "Set up later" }));
-    expect(await screen.findByText("Launch moves to October 14.")).toBeInTheDocument();
+    await userEvent.click(within(welcome).getByRole("button", { name: "Start using Evra" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("Launch moves to October 14.").closest("[inert]")).toBeNull();
   });
 
   it("opens from Settings, and closes back to Settings while a run goes on", async () => {

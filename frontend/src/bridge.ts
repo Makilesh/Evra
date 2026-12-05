@@ -197,12 +197,6 @@ export interface MicCheckReply {
   hint?: string;
 }
 
-/** open_app: refused ("setup") until setup is behind the owner, done or put off. */
-export interface OpenAppReply {
-  ok: boolean;
-  reason?: "setup";
-}
-
 export type NoteFailureReason =
   | "engine_down"
   | "ollama_down"
@@ -438,7 +432,7 @@ export interface SettingsInfo {
   engine: EngineKind;
   /** The setup chosen: "best", "light", "transcripts", "later" (put off), or "" (by hand). */
   setup_profile: string;
-  /** What Evra calls the owner ("" for no name): asked in the welcome window, changed in Settings. */
+  /** What Evra calls the owner ("" for no name): asked on the welcome card, changed in Settings. */
   owner_name: string;
   data_dir: string;
   version: string;
@@ -637,19 +631,12 @@ export interface EvraApi {
   set_owner_name(name: string): Promise<OwnerNameReply>;
   /** The microphone the next recording uses, by name ("" = Windows default), as the rail keeps it. */
   choose_mic(micName: string): Promise<OkReply>;
-  /** The welcome window's mic check: `mic.level` events ({level: 0..1}) until stop_mic_check.
+  /** The welcome card's mic check: `mic.level` events ({level: 0..1}) until stop_mic_check.
    *  Nothing is recorded. */
   check_mic(micName: string): Promise<MicCheckReply>;
   stop_mic_check(): Promise<OkReply>;
   /** Windows' microphone privacy page, where a blocked microphone is allowed again. */
   open_mic_settings(): Promise<OkReply>;
-  /** From the welcome window: the main window opens, and this one closes as it shows. */
-  open_app(): Promise<OpenAppReply>;
-  /** The main window's page has drawn the app, so Python shows the window. */
-  page_ready(): Promise<null>;
-  /** The welcome window's own buttons: it has no frame of Windows'. */
-  minimize_window(): Promise<OkReply>;
-  close_window(): Promise<OkReply>;
 }
 
 type Handler = (payload: unknown) => void;

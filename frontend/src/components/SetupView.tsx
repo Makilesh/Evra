@@ -2,29 +2,25 @@ import { type CSSProperties, type ReactNode, type Ref, useEffect, useId, useRef,
 import type { SetupCheck, SetupOption, SetupRun, SetupStep } from "@/bridge";
 import { Banner } from "@/components/Banner";
 import { ArrowIcon, CardIcon, CheckIcon, CloseIcon, DiskIcon, MemoryIcon } from "@/components/icons";
-import { phaseOf, reached } from "@/setupPhase";
+import { phaseOf } from "@/setupPhase";
 import { size, sizeOfBytes, strings } from "@/strings";
 import type { Setup } from "@/useSetup";
 
 interface SetupViewProps {
   setup: Setup;
-  /** First run: the whole window, put off with Set up later; from Settings: closed with Close. */
+  /** First run: on the welcome card, put off with Set up later; from Settings: closed with Close. */
   firstRun: boolean;
   onClose: () => void;
   /** The run finished and the owner moves on: read the settings again. */
   onFinished: () => void;
 }
 
-/** What the welcome window adds to the setup pages (DESIGN.md, Welcome window). */
+/** What the welcome card adds to the setup pages (DESIGN.md, Welcome card). */
 export interface WelcomeFrame {
   /** What Evra calls the owner, for "Evra is ready, {name}"; "" for no name. */
   name: string;
   /** Back to the microphone, from the choices. */
   onBack: () => void;
-  /** The main window is opening: the button that opened it says so. */
-  opening: boolean;
-  /** A notice over the bar: the main window did not open. */
-  notice: ReactNode;
 }
 
 const TRANSCRIPTS = "transcripts";
@@ -47,27 +43,9 @@ function gib(mib: number): string {
 
 // First-run setup, laid out as Evra's first sheet: it looks at the PC, measures each setup
 // against it, and downloads only after the owner chooses one; the rule is drawn as each part
-// arrives, and the end is stamped. On first run it has the app's own rail, which tracks how far
-// setup has got; from Settings it is a page on the pad.
-export function SetupView({ setup, firstRun, onClose, onFinished }: SetupViewProps) {
-  const { state } = setup;
-  const phase = phaseOf(state.run);
-  const page = <SetupPage setup={setup} firstRun={firstRun} onClose={onClose} onFinished={onFinished} />;
-  if (!firstRun) return page;
-  return (
-    <div className="grid h-full grid-cols-[var(--rail-w)_minmax(0,1fr)]">
-      <JourneyRail
-        at={reached(phase, state.run, state.check !== null)}
-        live={phase === "running"}
-        stalled={phase === "stopped" || phase === "failed"}
-      />
-      <div className="min-h-0 min-w-0">{page}</div>
-    </div>
-  );
-}
-
-/** Setup's page for where it has got (choosing, running, done, ended), without a rail: in the
- *  welcome window the window's own rail tracks it. */
+// arrives, and the end is stamped. This is its page for where it has got (choosing, running,
+// done, ended): on first run a sheet of the welcome card, whose rail tracks how far setup has
+// got; from Settings a page on the pad.
 export function SetupPage({
   setup,
   firstRun,
@@ -116,8 +94,7 @@ export function SetupPage({
 export interface FrameProps {
   firstRun: boolean;
   onClose: () => void;
-  /** In the welcome window: its heading drags the window, and it leaves room for the window's
-   *  own buttons at the top right. */
+  /** On the welcome card: Back to the microphone, the owner's name, and its sheet closes up. */
   welcome?: WelcomeFrame;
 }
 
@@ -135,17 +112,9 @@ export function Frame({
   useEffect(() => heading.current?.focus(), []); // each phase is a frame of its own
   return (
     <div className="enter flex h-full min-h-0 flex-col">
-      {/* in the welcome window the sheet starts under the strip that holds the window's buttons */}
-      <div
-        className={"setup-sheet min-h-0 flex-1 overflow-y-auto" + (welcome ? " mt-10" : "")}
-        data-welcome={welcome ? "" : undefined}
-      >
-        <div className={"px-[var(--gutter)] pb-9 " + (welcome ? "pt-2" : "pt-[30px] short:pt-5")}>
-          <header
-            className={
-              "flex max-w-[46rem] items-start justify-between gap-6" + (welcome ? " pywebview-drag-region" : "")
-            }
-          >
+      <div className="setup-sheet min-h-0 flex-1 overflow-y-auto" data-welcome={welcome ? "" : undefined}>
+        <div className="px-[var(--gutter)] pt-[30px] pb-9 short:pt-5">
+          <header className="flex max-w-[46rem] items-start justify-between gap-6">
             <h1
               ref={heading}
               id={titleId}
@@ -176,7 +145,6 @@ export function Frame({
         </div>
       </div>
       <div className="setup-bar shrink-0 px-[var(--gutter)] pt-1 pb-6 short:pb-4">
-        {welcome?.notice && <div className="mb-2 basis-full">{welcome.notice}</div>}
         {actions}
       </div>
     </div>
@@ -237,28 +205,26 @@ export function QuietButton({
   );
 }
 
-// --- the rail on first run ------------------------------------------------------------------
+// --- the rail on the welcome card -------------------------------------------------------------
 
-/** The way through setup down the rail: setup's five steps, or the welcome window's seven. */
+/** The way through the welcome down its rail: the name, the microphone, then setup's five steps. */
 export function JourneyRail({
   at,
   live,
   stalled,
-  steps = strings.setupJourney,
-  finePrint = strings.setupFinePrint,
-  dragged = false,
+  steps,
+  finePrint,
 }: {
   at: number;
   live: boolean;
   stalled: boolean;
-  steps?: string[];
-  finePrint?: string;
-  /** In the welcome window, the rail's head drags the window. */
-  dragged?: boolean;
+  steps: string[];
+  /** Under the steps ("" for none): where the files come from, once setup is reached. */
+  finePrint: string;
 }) {
   return (
     <aside className="flex h-full min-h-0 flex-col bg-chip shadow-[inset_-1px_0_0_var(--chip-edge)]">
-      <div className={"px-[18px] pt-[22px] short:pt-3.5" + (dragged ? " pywebview-drag-region" : "")}>
+      <div className="px-[18px] pt-[22px] short:pt-3.5">
         <p className="font-display text-[30px] leading-none font-extrabold">{strings.appName}</p>
         <p className="mt-1.5 text-[13px] leading-[18px] text-chip-ink">{strings.claim}</p>
       </div>
@@ -306,7 +272,6 @@ function Chooser({ setup, firstRun, onClose, welcome }: FrameProps & { setup: Se
   const option = check?.options.find((one) => one.id === chosen);
   const ready = option !== undefined && usable(option);
   const busy = checking && !check;
-  const opening = welcome?.opening ?? false; // put off: the main window is opening
 
   const actions = (
     <>
@@ -317,7 +282,7 @@ function Chooser({ setup, firstRun, onClose, welcome }: FrameProps & { setup: Se
       )}
       <GoButton
         label={strings.setUpChoice(nameOf(chosen || check?.recommended || ""))}
-        disabled={!ready || opening}
+        disabled={!ready}
         onClick={() => void setup.start(chosen)}
       />
       {ready && (
@@ -325,15 +290,8 @@ function Chooser({ setup, firstRun, onClose, welcome }: FrameProps & { setup: Se
           {option.download_mb > 0 ? strings.downloads(size(option.download_mb)) : strings.nothingToDownload}
         </span>
       )}
-      {welcome && <QuietButton label={strings.back} onClick={welcome.onBack} disabled={opening} push />}
-      {firstRun && (
-        <QuietButton
-          label={opening ? strings.openingApp : strings.setUpLater}
-          onClick={() => void setup.skip()}
-          disabled={opening}
-          push={!welcome}
-        />
-      )}
+      {welcome && <QuietButton label={strings.back} onClick={welcome.onBack} push />}
+      {firstRun && <QuietButton label={strings.setUpLater} onClick={() => void setup.skip()} push={!welcome} />}
     </>
   );
 
@@ -669,9 +627,8 @@ function Finished({
       {!transcripts && place && <p className="text-[13px] leading-4 font-medium">{strings.stampWhere[place]}</p>}
     </div>
   );
-  const opening = welcome?.opening ?? false;
   const actions = firstRun ? (
-    <GoButton label={opening ? strings.openingApp : strings.openApp} arrow={!opening} disabled={opening} onClick={onOpen} />
+    <GoButton label={strings.startUsing} onClick={onOpen} />
   ) : (
     <GoButton label={strings.setupFinished} onClick={onOpen} arrow={false} />
   );
@@ -713,13 +670,10 @@ function Ended({
   onLater: () => void;
 }) {
   const failed = run.state === "failed";
-  const opening = welcome?.opening ?? false;
   const actions = (
     <>
-      <QuietButton label={strings.chooseAnother} onClick={onChoose} disabled={opening} />
-      {firstRun && (
-        <QuietButton label={opening ? strings.openingApp : strings.setUpLater} onClick={onLater} disabled={opening} />
-      )}
+      <QuietButton label={strings.chooseAnother} onClick={onChoose} />
+      {firstRun && <QuietButton label={strings.setUpLater} onClick={onLater} />}
     </>
   );
   return (

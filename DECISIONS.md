@@ -1266,6 +1266,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - The done page's lead says what the place means for each note, since the stamp now says where.
 
 ## A welcome window opens first (2026-12-05)
+- **Superseded (2026-12-06)** by "The welcome moves inside the main window": the welcome is now a card in the main window.
 - **Context:** the owner asked that a first run begin with their name, in "something like a separate window upfront", as other apps do. Until now first-run setup filled the main window.
 - **Decision:**
   - Until setup is done or put off, Evra opens a welcome window instead of the main window: 920 by 620, fixed, without Windows' frame, and centred on the screen. It has its own minimise and close buttons; its cover, its rail's head and a strip along its top drag it.
@@ -1289,3 +1290,18 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - An install that already has its speech models never sees the welcome window (setup's `adopt_existing_install`).
   - The note model doesn't know the name yet: the transcript and the note still say You (BACKLOG).
   - In a quiet room this laptop's microphone measured −96.5 dBFS (the median of 3 s), far under the meter's −60 dBFS floor, so the meter showed nothing, just as it would for a muted microphone. So the check says only that it hasn't heard anything yet, and what to check if the owner is speaking.
+
+## The welcome moves inside the main window (2026-12-06)
+- **Context:** the owner asked that the welcome sit inside the app "like the other apps do", with research first. Since 2026-12-05 it had been a window of its own, opened before the main one.
+- **Evidence:**
+  - Of 27 desktop apps surveyed (general apps, local-AI apps, meeting-notes and voice apps), nearly all set up inside their main window. A window before the main one appears only for a precondition, such as an update or a sign-in, and Ollama's desktop app dropped its separate welcome window for its main one. No platform guide (Windows and Fluent, Apple's HIG, NN/g) recommends a separate window.
+  - Of four placements shown to the owner (keep the window, a card over the app, the welcome filling the window, a window that starts small and grows), they chose the card.
+- **Decision:**
+  - Evra opens one window, its main one, on first run as after it. Python no longer knows about a welcome: `open_main_window` opens the window, and the bridge's window calls (`open_app`, `page_ready`, `minimize_window`, `close_window`) are gone.
+  - While setup is not behind the owner, the page shows the app dimmed and inert, with the welcome over it as a modal card: 920 by 620, or the window less 24px a side. The cover, the name and theme, the microphone check and setup's pages are as they were, without the window's own buttons and drag regions.
+  - The card leaves when setup is done (Start using Evra) or put off (Set up later): the scrim fades while the card rises 6px over 260 ms, then the focus goes to the app's greeting. With no animation (reduced motion), it leaves on a 400 ms timer.
+  - The card has no shadow: the scrim dims the app around it, and a 1px rail-edge line draws its edge. It is the Flat Pad Rule's one sanctioned exception (DESIGN.md, Elevation & Depth).
+- **Consequences:**
+  - The window's size and minimum (1100×720, 720×480) now hold the welcome too: on the smallest window the card is 672×432, and its sheets scroll.
+  - The welcome is checked as any page of the app is, and there is no handover between windows left to go wrong.
+  - An install that already has its speech models still never sees the welcome (setup's `adopt_existing_install`).

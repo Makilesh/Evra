@@ -1,14 +1,24 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emit, setApiForTests, type EvraApi, type SetupRun, type SetupStep } from "@/bridge";
-import { WelcomeWindow } from "@/components/WelcomeWindow";
-import { SETTINGS, makeFakeApi } from "@/test/fakeApi";
+import {
+  emit,
+  setApiForTests,
+  type CheckSetupReply,
+  type EvraApi,
+  type SetupRun,
+  type SetupStep,
+  type Theme,
+} from "@/bridge";
+import { WelcomeCard } from "@/components/WelcomeCard";
+import { SETUP_CHECK, makeFakeApi } from "@/test/fakeApi";
+import { useSetup } from "@/useSetup";
 
 const NOT_SET_UP = { done: false, profile: "", run: null, check: null };
 
 // Windows asks for less motion unless a test says otherwise: Get started then takes the cover away
-// at once (jsdom runs no animations to wait for).
+// at once, and the card leaves at once (jsdom runs no animations to wait for).
 function motion(reduced: boolean) {
   vi.stubGlobal(
     "matchMedia",
@@ -28,18 +38,45 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  document.documentElement.classList.remove("dark");
 });
 
-function open(overrides: Partial<EvraApi> = {}) {
+interface Hooks {
+  /** The name the app has saved, as App passes it from its settings. */
+  name?: string;
+  onTheme?: (theme: Theme) => void;
+  onNamed?: (name: string) => void;
+  onClosed?: () => void;
+}
+
+// The card as App shows it: with the app's setup, and the name and theme from its settings.
+function Harness({ name = "", onTheme, onNamed = () => undefined, onClosed = () => undefined }: Hooks) {
+  const setup = useSetup();
+  const [theme, setTheme] = useState<Theme>("light");
+  if (!setup.state.loaded) return null;
+  return (
+    <WelcomeCard
+      setup={setup}
+      name={name}
+      theme={theme}
+      onTheme={(next) => {
+        setTheme(next);
+        onTheme?.(next);
+      }}
+      onNamed={onNamed}
+      onClosed={onClosed}
+    />
+  );
+}
+
+function open(overrides: Partial<EvraApi> = {}, hooks: Hooks = {}) {
   const api = makeFakeApi({ setup_state: vi.fn(async () => NOT_SET_UP), ...overrides });
   setApiForTests(api);
-  render(<WelcomeWindow />);
+  render(<Harness {...hooks} />);
   return api;
 }
 
-async function begin(overrides: Partial<EvraApi> = {}) {
-  const api = open(overrides);
+async function begin(overrides: Partial<EvraApi> = {}, hooks: Hooks = {}) {
+  const api = open(overrides, hooks);
   await userEvent.click(await screen.findByRole("button", { name: "Get started" }));
   return api;
 }
@@ -53,8 +90,8 @@ async function atMic(overrides: Partial<EvraApi> = {}) {
   return api;
 }
 
-async function atSetup(overrides: Partial<EvraApi> = {}) {
-  const api = await begin(overrides);
+async function atSetup(overrides: Partial<EvraApi> = {}, hooks: Hooks = {}) {
+  const api = await begin(overrides, hooks);
   await userEvent.type(nameField(), "Sam{Enter}");
   await screen.findByRole("heading", { level: 1, name: "Can Evra hear you?" });
   await userEvent.click(screen.getByRole("button", { name: "Continue" }));
@@ -71,10 +108,20 @@ function step(fields: Partial<SetupStep> & Pick<SetupStep, "id" | "kind">): Setu
   return { model: "", state: "waiting", done: 0, total: 0, stage: "", ...fields };
 }
 
+const STEPS = [step({ id: "speech", kind: "speech", state: "active", total: 740_000_000 }), step({ id: "check", kind: "check" })];
+
 function run(fields: Partial<SetupRun> = {}): SetupRun {
-  const steps = [step({ id: "speech", kind: "speech", state: "active", total: 740_000_000 }), step({ id: "check", kind: "check" })];
-  return { state: "running", profile: "best", steps, failure: null, result: {}, ...fields };
+  return { state: "running", profile: "best", steps: STEPS, failure: null, result: {}, ...fields };
 }
+
+describe("the card", () => {
+  it("is a dialog over the app", async () => {
+    open();
+    const card = await screen.findByRole("dialog", { name: "Welcome to Evra" });
+    expect(card).toHaveAttribute("aria-modal", "true");
+    expect(within(card).getByRole("button", { name: "Get started" })).toBeInTheDocument();
+  });
+});
 
 describe("the cover", () => {
   it("opens on the app's name and the way in, with Get started focused", async () => {
@@ -85,14 +132,6 @@ describe("the cover", () => {
     }
     expect(screen.getByRole("button", { name: "Get started" })).toHaveFocus();
     expect(screen.queryByRole("list", { name: "Setup" })).toBeNull();
-  });
-
-  it("has the window's own buttons, as it has no frame of Windows'", async () => {
-    const api = open();
-    await userEvent.click(await screen.findByRole("button", { name: "Minimize" }));
-    expect(api.minimize_window).toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: "Close Evra" }));
-    expect(api.close_window).toHaveBeenCalled();
   });
 
   it("lifts on Get started, and Evra looks at the PC while the owner answers", async () => {
@@ -113,26 +152,18 @@ describe("the cover", () => {
     expect(screen.getByRole("heading", { level: 1, name: "What should Evra call you?" })).toBeInTheDocument();
     await waitFor(() => expect(cover).not.toBeInTheDocument(), { timeout: 2_000 });
   });
-
-  it("says so when it can't reach Python, and how to close it", async () => {
-    open({
-      get_settings: vi.fn(async () => {
-        throw new Error("down");
-      }),
-    });
-    expect(await screen.findByText(/couldn't reach its Python side/)).toBeInTheDocument();
-    expect(screen.getByText("Press Alt+F4 to close this window.")).toBeInTheDocument();
-  });
 });
 
 describe("your name", () => {
   it("is asked first, saved tidied, and the microphone comes next", async () => {
-    const api = await begin();
+    const onNamed = vi.fn();
+    const api = await begin({}, { onNamed });
     expect(nameField()).toHaveFocus();
     await userEvent.type(nameField(), "  Sam   Rivera ");
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(api.set_owner_name).toHaveBeenCalledWith("Sam Rivera");
     expect(await screen.findByRole("heading", { level: 1, name: "Can Evra hear you?" })).toBeInTheDocument();
+    expect(onNamed).toHaveBeenCalledWith("Sam Rivera"); // the app behind reads it too
     expect(current()).toBe("Your microphone");
   });
 
@@ -144,21 +175,19 @@ describe("your name", () => {
   });
 
   it("starts from the name saved before, and stays when the name can't be saved", async () => {
-    await begin({
-      get_settings: vi.fn(async () => ({ ...SETTINGS, owner_name: "Priya" })),
-      set_owner_name: vi.fn(async () => ({ ok: false })),
-    });
-    await waitFor(() => expect(nameField()).toHaveValue("Priya"));
+    await begin({ set_owner_name: vi.fn(async () => ({ ok: false })) }, { name: "Priya" });
+    expect(nameField()).toHaveValue("Priya");
     await userEvent.type(nameField(), "{Enter}");
     expect(await screen.findByText("Evra couldn't save your name. Try again.")).toBeInTheDocument();
     expect(nameField()).toHaveAttribute("aria-invalid", "true");
   });
 
-  it("offers the theme beside it, applied at once", async () => {
-    const api = await begin();
+  it("offers the theme beside it", async () => {
+    const onTheme = vi.fn();
+    await begin({}, { onTheme });
     await userEvent.click(screen.getByRole("radio", { name: "Dark" }));
-    expect(api.set_theme).toHaveBeenCalledWith("dark");
-    expect(document.documentElement).toHaveClass("dark");
+    expect(onTheme).toHaveBeenCalledWith("dark"); // the app applies and saves it
+    expect(screen.getByRole("radio", { name: "Dark" })).toBeChecked();
   });
 });
 
@@ -237,49 +266,56 @@ describe("your microphone", () => {
 });
 
 describe("setting up, then the app", () => {
-  it("tracks the whole way in the rail and opens the app, by name, at the end", async () => {
-    const api = await atSetup();
+  it("follows setup in the rail, from looking at the PC to ready to record", async () => {
+    let answer: (reply: CheckSetupReply) => void = () => undefined;
+    await atSetup({ check_setup: vi.fn(() => new Promise<CheckSetupReply>((resolve) => (answer = resolve))) });
     expect(within(screen.getByRole("list", { name: "Setup" })).getAllByRole("listitem")).toHaveLength(7);
-    const go = await screen.findByRole("button", { name: "Set up Best" });
+    expect(current()).toBe("Look at this PC");
+    await act(async () => answer({ ok: true, ...SETUP_CHECK }));
+    await screen.findByRole("radio", { name: "Best" });
     expect(current()).toBe("Choose a setup");
-    await userEvent.click(go);
+    await userEvent.click(screen.getByRole("button", { name: "Set up Best" }));
     act(() => emit("setup.state", run()));
     expect(current()).toBe("Download");
+    const checking = STEPS.map((one) => ({ ...one, state: one.kind === "check" ? ("active" as const) : ("done" as const) }));
+    act(() => emit("setup.state", run({ steps: checking })));
+    expect(current()).toBe("Check it works");
     act(() => emit("setup.state", run({ state: "done", result: { speech: true, search: true } })));
     expect(current()).toBe("Ready to record");
-    expect(screen.getByRole("heading", { level: 1, name: "Evra is ready, Sam" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Open Evra" }));
-    expect(api.open_app).toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Opening Evra…" })).toBeDisabled();
   });
 
-  it("opens the app at once when setup is put off", async () => {
-    const api = await atSetup();
+  it("leaves for the app, by name, when setup is done", async () => {
+    const onClosed = vi.fn();
+    const api = await atSetup({}, { onClosed });
+    await userEvent.click(await screen.findByRole("button", { name: "Set up Best" }));
+    act(() => emit("setup.state", run({ state: "done", result: { speech: true, search: true } })));
+    // the name saved on the card, before the app behind has read it again
+    expect(screen.getByRole("heading", { level: 1, name: "Evra is ready, Sam" })).toBeInTheDocument();
+    expect(api.setup_state).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "Start using Evra" }));
+    await waitFor(() => expect(onClosed).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.setup_state).toHaveBeenCalledTimes(2)); // Python saved it: read again
+  });
+
+  it("leaves for the app once setup is put off, on a timer when no animation ends", async () => {
+    motion(false);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const onClosed = vi.fn();
+    const api = await atSetup({}, { onClosed });
     await userEvent.click(screen.getByRole("button", { name: "Set up later" }));
     expect(api.skip_setup).toHaveBeenCalled();
-    await waitFor(() => expect(api.open_app).toHaveBeenCalled());
-    expect(screen.getByRole("button", { name: "Opening Evra…" })).toBeDisabled();
+    const card = screen.getByRole("dialog", { name: "Welcome to Evra" });
+    await waitFor(() => expect(card).toHaveAttribute("inert")); // leaving: nothing on it answers twice
+    expect(onClosed).not.toHaveBeenCalled(); // the scrim fades first
+    act(() => vi.advanceTimersByTime(400)); // jsdom runs no animations: the timer closes it
+    expect(onClosed).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(onClosed).toHaveBeenCalledTimes(1);
   });
 
   it("goes back to the microphone from the choices", async () => {
     await atSetup();
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Can Evra hear you?" })).toBeInTheDocument();
-  });
-
-  it("stays, and says so, when the app's window doesn't open", async () => {
-    const api = await atSetup({ open_app: vi.fn(async () => ({ ok: false })) });
-    await userEvent.click(screen.getByRole("button", { name: "Set up later" }));
-    expect(await screen.findByText("Evra's main window didn't open.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Set up later" })).toBeEnabled();
-    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(api.open_app).toHaveBeenCalledTimes(2);
-  });
-
-  it("says so when Python couldn't open the window after all", async () => {
-    await atSetup();
-    await userEvent.click(screen.getByRole("button", { name: "Set up later" }));
-    act(() => emit("window.failed", {}));
-    expect(await screen.findByText("Evra's main window didn't open.")).toBeInTheDocument();
   });
 });

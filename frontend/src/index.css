@@ -3,8 +3,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 /* A short window (the 720×480 minimum) tightens the rail so the meetings keep room. */
 @custom-variant short (@media (max-height: 600px));
-/* Inside the welcome window's setup sheet. The window is a fixed 620px, so its pages close up as a
-   short window's do (they use both variants). */
+/* Inside the welcome card's setup sheet. The card is at most 620px tall, so its pages close up as
+   a short window's do (they use both variants). */
 @custom-variant welcome (&:where([data-welcome] *));
 
 /* Faces (D19 replaced, 2026-11-10): bundled, Latin only, never fetched. */
@@ -48,6 +48,8 @@
   --rec: #e0352b;
   --rec-fill: #b42a21;
   --on-rec: #fff7f2;
+  /* Over the app while the welcome card is on it: the ink, at 45%. */
+  --scrim: color-mix(in oklab, var(--ink) 45%, transparent);
   --rail-w: 264px;
   --gutter: 44px;
   /* The longest a meeting's content runs on a wide window: rows stay readable across. */
@@ -74,6 +76,8 @@
   --rec: #ff5a4e;
   --rec-fill: #b83026;
   --on-rec: #fff7f2;
+  /* Black, not the ink: the night's ink is pale, and would lighten the app it dims. */
+  --scrim: rgb(0 0 0 / 0.55);
 }
 
 @media (max-width: 860px) {
@@ -842,7 +846,7 @@
   }
 
   /* Where setup has got to, in the rail: a short rule of its own, drawn as each step is done.
-     --last is the last step's place: 4 for setup's five steps, 6 for the welcome window's seven. */
+     --last is the last step's place: 6 for the welcome card's seven. */
   .setup-journey {
     position: relative;
     display: grid;
@@ -1287,11 +1291,32 @@
   }
 }
 
-/* --- The welcome window (DESIGN.md, Welcome window) --------------------------------------- */
+/* --- The welcome card (DESIGN.md, Welcome card) ------------------------------------------- */
 @layer components {
-  /* Before the page draws, the window is the cover's green, as Windows drew its frame. */
-  html[data-window="welcome"] body {
-    background: var(--chip);
+  /* Over the whole window from the first frame: the app dimmed and softened under it, so the card
+     is the one thing to read. No shadow: the dimmed app is what sets it apart (Flat Pad Rule). */
+  .welcome-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    place-items: center;
+    padding: 24px;
+    background: var(--scrim);
+    backdrop-filter: blur(6px);
+  }
+
+  /* 920 by 620, or the window less 24px a side; its edge a 1px line in the rail's edge green,
+     drawn as a ring because a border would take the pixel from the sheets inside. */
+  .welcome-card {
+    position: relative;
+    width: min(920px, 100%);
+    height: min(620px, 100%);
+    overflow: hidden;
+    border-radius: 12px;
+    background: var(--pad);
+    box-shadow: 0 0 0 1px var(--chip-edge);
   }
 
   /* The pad's cover: the rail's green with the rule down it, the name on one side of the rule
@@ -1326,6 +1351,14 @@
 
   .cover-plan {
     grid-area: 1 / 3;
+  }
+
+  /* A narrow card keeps the rule in the middle: less pad at the sides and either side of it. */
+  @media (max-width: 860px) {
+    .welcome-cover {
+      --cover-gap: 28px;
+      padding: 0 32px;
+    }
   }
 
   /* Each step's detent sits on the rule, level with its first line. */
@@ -1384,8 +1417,8 @@
     border-color: var(--rule);
   }
 
-  /* Under the strip with the window's buttons the sheet fades in over 8px, as it fades out above
-     its bar: what scrolls up dissolves rather than being cut. */
+  /* A welcome sheet fades in over its first 8px, as it fades out above its bar: what scrolls up
+     dissolves rather than being cut at the card's edge. */
   .setup-sheet[data-welcome] {
     mask-image: linear-gradient(to bottom, transparent, black 8px, black calc(100% - 28px), transparent);
   }
@@ -1411,7 +1444,28 @@
   }
 }
 
+/* The card leaves for the app: the scrim fades, and the card rises 6px as it goes. */
+@keyframes welcome-leave {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes welcome-rise {
+  to {
+    transform: translateY(-6px);
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  .welcome-scrim[data-leaving] {
+    animation: welcome-leave 260ms var(--ease-out) forwards;
+  }
+
+  .welcome-scrim[data-leaving] > .welcome-card {
+    animation: welcome-rise 260ms var(--ease-out) forwards;
+  }
+
   .cover-rule {
     animation: rule-down 900ms var(--ease-out) both;
   }

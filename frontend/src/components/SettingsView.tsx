@@ -148,7 +148,7 @@ function NameField({ labelledBy, name, onSave }: { labelledBy: string; name: str
   const [draft, setDraft] = useState(name);
   const [saved, setSaved] = useState(name);
   if (name !== saved) {
-    // saved, here or in the welcome window: the field shows it
+    // saved, here or on the welcome card: the field shows it
     setSaved(name);
     setDraft(name);
   }
