@@ -126,7 +126,6 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "check_setup",
         "choose",
         "choose_mic",
-        "close_window",
         "continue_chat",
         "delete_chat",
         "get_meeting",
@@ -137,12 +136,9 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "list_note_models",
         "list_people",
         "list_promises",
-        "minimize_window",
-        "open_app",
         "open_chat",
         "open_data_folder",
         "open_mic_settings",
-        "page_ready",
         "ping",
         "prepare_ask",
         "prepare_assistant",
@@ -424,53 +420,6 @@ def test_the_mic_check_and_the_mic_choice_go_to_the_meeting_service(tmp_path: Pa
         ("stop_mic_check", None),
         ("choose_mic", "Headset (realme Buds Air7)"),
     ]
-
-
-class StubWindows:
-    def __init__(self) -> None:
-        self.calls: list[str] = []
-
-    def open_main(self) -> bool:
-        self.calls.append("open_main")
-        return True
-
-    def main_ready(self) -> None:
-        self.calls.append("main_ready")
-
-    def minimize(self) -> bool:
-        self.calls.append("minimize")
-        return True
-
-    def close(self) -> bool:
-        self.calls.append("close")
-        return True
-
-
-class DoneSetup:
-    def state(self) -> dict[str, Any]:
-        return {"done": True, "profile": "light", "run": None, "check": None}
-
-
-def test_the_welcome_window_opens_the_app_only_once_setup_is_behind_the_owner(
-    tmp_path: Path,
-) -> None:
-    windows = StubWindows()
-    api, _ = _api(tmp_path / "a", setup=StubSetup(), windows=windows)
-    assert api.open_app() == {"ok": False, "reason": "setup"}
-    assert windows.calls == []
-    api, _ = _api(tmp_path / "b", setup=DoneSetup(), windows=windows)
-    assert api.open_app() == {"ok": True}
-    api.page_ready()
-    assert api.minimize_window() == {"ok": True}
-    assert api.close_window() == {"ok": True}
-    assert windows.calls == ["open_main", "main_ready", "minimize", "close"]
-
-
-def test_without_windows_the_window_calls_do_nothing(tmp_path: Path) -> None:
-    api, _ = _api(tmp_path)
-    assert api.open_app() == {"ok": False}
-    api.page_ready()
-    assert api.minimize_window() == {"ok": False} and api.close_window() == {"ok": False}
 
 
 def test_the_theme_is_light_dark_or_match_windows(tmp_path: Path) -> None:

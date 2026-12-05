@@ -8,7 +8,6 @@ from evra.bridge.events import EventBus
 from evra.paths import AppPaths
 from evra.store.db import connect
 from evra.store.migrate import current_version
-from evra.ui.window import AppWindows
 
 
 def test_build_app_creates_dirs_logs_and_migrated_db(tmp_path: Path) -> None:
@@ -46,8 +45,6 @@ def test_run_app_opens_window_with_file_url(tmp_path: Path) -> None:
         debug: bool,
         storage_dir: Path,
         theme: str,
-        windows: AppWindows,
-        first_run: bool,
     ) -> None:
         calls.append((url, storage_dir))
 
@@ -72,8 +69,6 @@ def test_the_window_opens_in_the_saved_theme(tmp_path: Path) -> None:
         debug: bool,
         storage_dir: Path,
         theme: str,
-        windows: AppWindows,
-        first_run: bool,
     ) -> None:
         themes.append(theme)
 
@@ -83,32 +78,6 @@ def test_the_window_opens_in_the_saved_theme(tmp_path: Path) -> None:
         dev=False, debug=False, paths=paths, web_dir=_built_ui(tmp_path), opener=fake_opener
     )
     assert (code, themes) == (0, ["dark"])
-
-
-def test_the_welcome_window_opens_until_setup_is_behind_the_owner(tmp_path: Path) -> None:
-    from evra.config import Settings, SetupSettings, save_settings
-
-    first_runs: list[bool] = []
-
-    def fake_opener(
-        *,
-        url: str,
-        api: BridgeApi,
-        bus: EventBus,
-        debug: bool,
-        storage_dir: Path,
-        theme: str,
-        windows: AppWindows,
-        first_run: bool,
-    ) -> None:
-        first_runs.append(first_run)
-
-    paths = AppPaths.under(tmp_path / "home")
-    web = _built_ui(tmp_path)
-    assert run_app(dev=False, debug=False, paths=paths, web_dir=web, opener=fake_opener) == 0
-    save_settings(paths.settings_file, Settings(setup=SetupSettings(done=True)))
-    assert run_app(dev=False, debug=False, paths=paths, web_dir=web, opener=fake_opener) == 0
-    assert first_runs == [True, False]
 
 
 def _built_ui(tmp_path: Path) -> Path:
@@ -129,8 +98,6 @@ def test_window_failure_is_logged_and_exits_1(
         debug: bool,
         storage_dir: Path,
         theme: str,
-        windows: AppWindows,
-        first_run: bool,
     ) -> None:
         raise RuntimeError("webview2 missing")
 
@@ -194,8 +161,6 @@ def test_closing_the_window_shuts_the_meeting_service_down(
         debug: bool,
         storage_dir: Path,
         theme: str,
-        windows: AppWindows,
-        first_run: bool,
     ) -> None:
         return None
 
@@ -306,8 +271,6 @@ def test_closing_the_window_shuts_the_assistant_down(
         debug: bool,
         storage_dir: Path,
         theme: str,
-        windows: AppWindows,
-        first_run: bool,
     ) -> None:
         return None
 

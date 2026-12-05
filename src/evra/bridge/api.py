@@ -123,18 +123,6 @@ class Control(Protocol):
     def stop_mic_check(self) -> dict[str, Any]: ...
 
 
-class Windows(Protocol):
-    """Evra's windows (`evra.ui.window.AppWindows`): the welcome window, then the main one."""
-
-    def open_main(self) -> bool: ...
-
-    def main_ready(self) -> None: ...
-
-    def minimize(self) -> bool: ...
-
-    def close(self) -> bool: ...
-
-
 class Asker(Protocol):
     def ask(self, meeting_id: object, question: object) -> dict[str, Any]: ...
 
@@ -204,7 +192,6 @@ class BridgeApi:
         mic_lister: Callable[[], MicList] = list_mics,
         folder_opener: Callable[[Path], None] = open_folder,
         settings_opener: Callable[[str], None] = open_windows_settings,
-        windows: Windows | None = None,
     ) -> None:
         self._app_name = app_name
         self._version = version
@@ -217,7 +204,6 @@ class BridgeApi:
         self._mic_lister = mic_lister
         self._open_folder = folder_opener
         self._open_settings = settings_opener
-        self._windows = windows
 
     def ping(self, message: str) -> PingReply:
         return {"reply": f"pong: {message}"}
@@ -567,30 +553,6 @@ class BridgeApi:
         if self._setup is None:
             return {"ok": False}
         return self._setup.skip()
-
-    # --- the windows: the welcome window on first run, then the main window ---------------
-
-    def open_app(self) -> dict[str, Any]:
-        """From the welcome window, once setup is behind the owner (done, or put off): open
-        the main window, which closes the welcome window as it shows."""
-        if self._windows is None:
-            return {"ok": False}
-        if not self.setup_state()["done"]:
-            return {"ok": False, "reason": "setup"}
-        return {"ok": self._windows.open_main()}
-
-    def page_ready(self) -> None:
-        """The main window's page has drawn the app, so the window can show without a blank."""
-        if self._windows is not None:
-            self._windows.main_ready()
-
-    def minimize_window(self) -> dict[str, Any]:
-        """The welcome window's own minimise button: it has no frame of Windows'."""
-        return {"ok": self._windows is not None and self._windows.minimize()}
-
-    def close_window(self) -> dict[str, Any]:
-        """The welcome window's own close button: Evra closes with it."""
-        return {"ok": self._windows is not None and self._windows.close()}
 
     def open_data_folder(self) -> dict[str, Any]:
         try:
