@@ -1,4 +1,5 @@
-"""Licence gate (BUILD.md §9.2): Python + npm packages + models; writes THIRD_PARTY_LICENSES.md.
+"""Licence gate (BUILD.md §9.2): Python + npm packages, models and artwork; writes
+THIRD_PARTY_LICENSES.md.
 
 Usage:
     uv run python tools/license_gate.py                    # check (CI and tools/check.py)
@@ -22,7 +23,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTER = ROOT / "THIRD_PARTY_LICENSES.md"
-Kind = Literal["python", "npm", "model"]
+Kind = Literal["python", "npm", "model", "artwork"]
 
 
 @dataclass(frozen=True)
@@ -186,6 +187,22 @@ def model_components(catalogue: Mapping[str, Any]) -> list[Component]:
     ]
 
 
+def artwork_components(catalogue: Mapping[str, Any]) -> list[Component]:
+    """Third-party work inside Evra's own artwork (tools/artwork.yaml), such as the font the app
+    icon's lettering is redrawn from. Listed like a model: its source, licence and attribution."""
+    return [
+        Component(
+            "artwork",
+            str(a["id"]),
+            str(a["source"]),
+            str(a["licence"]),
+            True,
+            str(a.get("attribution", "")),
+        )
+        for a in catalogue.get("artwork") or []
+    ]
+
+
 def render_register(components: Sequence[Component], policy: Policy | None = None) -> str:
     lines = [
         "# Third-party licences",
@@ -197,6 +214,7 @@ def render_register(components: Sequence[Component], policy: Policy | None = Non
         ("model", "Models"),
         ("python", "Python packages"),
         ("npm", "npm packages"),
+        ("artwork", "Artwork"),
     )
 
     def licence(c: Component) -> str:
@@ -207,8 +225,9 @@ def render_register(components: Sequence[Component], policy: Policy | None = Non
         if not rows:
             continue
         lines += [f"## {title}", ""]
-        if kind == "model":
-            lines += ["| Model | Source | Licence | Attribution |", "| --- | --- | --- | --- |"]
+        if kind in ("model", "artwork"):
+            head = "Model" if kind == "model" else "Artwork"
+            lines += [f"| {head} | Source | Licence | Attribution |", "| --- | --- | --- | --- |"]
             lines += [f"| {c.name} | {c.version} | {licence(c)} | {c.attribution} |" for c in rows]
         else:
             lines += ["| Package | Version | Licence |", "| --- | --- | --- |"]
@@ -250,6 +269,9 @@ def collect(root: Path = ROOT) -> list[Component]:
         comps += npm_components(json.loads(lock_file.read_text(encoding="utf-8")))
     catalogue = yaml.safe_load((root / "models.yaml").read_text(encoding="utf-8")) or {}
     comps += model_components(catalogue)
+    artwork = root / "tools" / "artwork.yaml"
+    if artwork.exists():
+        comps += artwork_components(yaml.safe_load(artwork.read_text(encoding="utf-8")) or {})
     return comps
 
 

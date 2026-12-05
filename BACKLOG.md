@@ -27,6 +27,7 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 
 - macOS (catap / Core Audio taps, macOS 14.2+) and Linux (PipeWire/PulseAudio monitor).
 - Installer, auto-update (Velopack), code signing, opt-in crash reporting.
+- The installer's Start menu shortcut carries the taskbar ID (`APP_USER_MODEL_ID`) and `app.ico`, so a pinned Evra and its running window share one taskbar button (D27).
 
 ## Performance and quality
 

@@ -470,6 +470,9 @@ A notice that fills its row in band-deep, 10px radius, 12px 16px: a semibold mes
 ### Settings
 A page on the pad, never a dialog: the display title with a close icon button at the top right, then one row per setting on the timed rule. Closing it (or Esc) goes back to the page it was opened from, the Assistant's open chat too. Each row has a detent, a caps head in rule green, an optional 13px muted line and its control. Theme shows the window in miniature, drawn in each theme's own tokens (the `.light` and `.dark` scopes); Match Windows shows both, split on a diagonal. The chosen option fills band-deep with a check, hover fills band. The note model is a band-filled select; when Ollama can't be asked it is disabled, with the reason and a Check again link. Changes apply at once; one that could not be saved shows a banner. A setting appears only when its feature exists.
 
+### App icon
+`src/evra/ui/app.ico`: "Evra" in the app's own brush lettering, redrawn from Yellowtail (the E's tail runs on into the v; the E's middle stroke is longer), in pad paper on a forest tile that runs #4a9a70 to #2e6b4b from the top left. Below 64px it is the E alone on a plate aligned to whole pixels; from 64px up, the whole name (DECISIONS D27).
+
 ### Icons
 Authored inline SVG at 16px with a single 1.5px round-capped stroke in the text colour. The Assistant adds four in the same hand: a speech bubble with two lines inside (the rail item and Chats), a plus (New chat), a circular arrow (Regenerate) and a down arrow (Jump to latest, drawn at 12px, as the Steps chevron is).
 

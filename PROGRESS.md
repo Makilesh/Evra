@@ -2,6 +2,14 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-06 — The app icon (branch `app-icon`, from `main`)
+
+- **Chosen:** after three rounds of options (a letter E, the whole name in a script, then Brush against six brush scripts), the owner chose Brush in the Forest colours (W3 C1). DECISIONS D27.
+- **Built:** the lettering redrawn from Yellowtail (Apache-2.0): the E's tail runs on into the v, the E's middle stroke is longer, the r and the a sit closer to the v. `src/evra/ui/app.ico` has 14 sizes: the E alone below 64 px, the whole name from 64 px up. The window passes it to pywebview and takes its own taskbar ID; the licence gate lists artwork, and the register names the font.
+- **Checked:** in the real window at 150% scaling, the title bar carries the 24 px E and the window's large icon (the taskbar's) is the 48 px E; Windows PowerShell's .NET Framework loads the 16, 24, 32 and 48 px frames exactly.
+- **Checks:** `tools/check.py`'s steps all pass (Smart App Control blocks the main checkout's venv python, so the Python steps ran on uv's base interpreter with the venv's packages).
+- **Next:** the owner checks the taskbar button; whether the rail's wordmark takes the brush lettering too; an installer shortcut with the same taskbar ID.
+
 ## 2026-12-04 — The Assistant page, step 1: built and measured (branch `assistant-page`)
 
 - **Built** (fedf42e..5e12f45 and this entry's commit): migration 0005 with `due_on` (c599d5b); chats kept in the database or in memory (3a4dd09); a streamed chat call with Stop (880c1c6); every prompt in one order, counted, old turns folded (44eafee, S20); General answers streamed (c04d2d3); list answers, slash commands and starters (867e8a9); topic, detail and catch-up answers, checked (34459b2, 7c5a0db); one reply, planned and answered by code (078c0d4); choices and chips (8664d70); the service and bridge, People leaving the backend (b6497b9); an answer's steps (8d7d210); DESIGN.md's Assistant section (45dba10); People leaving the window and the "with" control's rename and remove (6c0d9ad); the page (4ee7bf3, 5aca904, a8c0fe9, fce720e, 0744a36, d1bae0e, 2daab0a).

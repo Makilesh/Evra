@@ -10,10 +10,12 @@ from urllib.parse import urlsplit, urlunsplit
 from evra.bridge.api import BridgeApi
 from evra.bridge.events import EventBus
 from evra.config import Theme
-from evra.constants import APP_NAME
+from evra.constants import APP_NAME, APP_USER_MODEL_ID
 
 DEV_SERVER_URL = "http://127.0.0.1:5173"
 WEB_DIR = Path(__file__).parent / "web"
+# The app icon: the E alone below 64 px, the whole name from 64 px up (DECISIONS.md D27).
+APP_ICON = Path(__file__).parent / "app.ico"
 # The pad (`--pad` in frontend/src/index.css). WebView2 shows this colour until the page paints
 # and while the window resizes, so it is the pad of the theme the page opens in.
 PAD_LIGHT = "#E7EFDB"
@@ -53,6 +55,16 @@ def themed_url(url: str, theme: Theme) -> str:
     return urlunsplit(urlsplit(url)._replace(fragment=f"theme={theme}"))
 
 
+def set_taskbar_identity() -> None:
+    """Give the process its own taskbar ID, so Windows shows the window as the app, with the
+    app's icon, instead of grouping it under python.exe."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+
+
 class UiNotBuiltError(RuntimeError):
     pass
 
@@ -85,6 +97,7 @@ def open_main_window(
     url = themed_url(url, theme)
     if is_local_url(url):
         raise RuntimeError(f"refusing {url!r}: it would start pywebview's HTTP server")
+    set_taskbar_identity()
     window = webview.create_window(
         APP_NAME,
         url=url,
@@ -98,4 +111,5 @@ def open_main_window(
         raise RuntimeError("pywebview did not create a window")
     bus.attach(window)
     storage_dir.mkdir(parents=True, exist_ok=True)
-    webview.start(debug=debug, private_mode=True, storage_path=str(storage_dir))
+    # pywebview 6.2.1 documents icon= as GTK and Qt only, but its WinForms window loads it too.
+    webview.start(debug=debug, private_mode=True, storage_path=str(storage_dir), icon=str(APP_ICON))

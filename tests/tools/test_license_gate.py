@@ -6,6 +6,7 @@ import pytest
 from tools.license_gate import (
     Component,
     Policy,
+    artwork_components,
     evaluate,
     licence_ok,
     model_components,
@@ -127,6 +128,37 @@ def test_model_components_and_register() -> None:
     register = render_register([model, _c("MIT", name="pydantic")])
     assert "Silero VAD (MIT)." in register
     assert "| pydantic | 1.0 | MIT |" in register
+
+
+def test_artwork_from_a_font_is_listed_with_its_attribution(policy: Policy) -> None:
+    catalogue = {
+        "artwork": [
+            {
+                "id": "yellowtail",
+                "used_in": "src/evra/ui/app.ico",
+                "source": "https://github.com/google/fonts/tree/main/apache/yellowtail",
+                "licence": "Apache-2.0",
+                "attribution": "The icon lettering is redrawn from Yellowtail (Apache-2.0).",
+            }
+        ]
+    }
+    [art] = artwork_components(catalogue)
+    assert art.kind == "artwork" and art.runtime is True
+    assert evaluate(art, policy) is None
+    register = render_register([art, _c("MIT", name="pydantic")], policy)
+    assert "## Artwork" in register
+    assert (
+        "| yellowtail | https://github.com/google/fonts/tree/main/apache/yellowtail |" in register
+    )
+    assert "redrawn from Yellowtail (Apache-2.0)." in register
+
+
+def test_the_repo_lists_the_app_icons_font() -> None:
+    import yaml
+
+    catalogue = yaml.safe_load((ROOT / "tools" / "artwork.yaml").read_text(encoding="utf-8"))
+    assert "src/evra/ui/app.ico" in {a["used_in"] for a in catalogue["artwork"]}
+    assert all(art.licence for art in artwork_components(catalogue))
 
 
 def test_register_shows_overridden_licence(policy: Policy) -> None:

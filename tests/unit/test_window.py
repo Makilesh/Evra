@@ -1,4 +1,6 @@
 import re
+import struct
+import sys
 from pathlib import Path
 
 import pytest
@@ -55,13 +57,16 @@ class _FakeWebview:
     def __init__(self) -> None:
         self.created: dict[str, object] | None = None
         self.started: dict[str, object] | None = None
+        self.events: list[str] = []
 
     def create_window(self, title: str, **kwargs: object) -> object:
         self.created = {"title": title, **kwargs}
+        self.events.append("create_window")
         return object()
 
     def start(self, **kwargs: object) -> None:
         self.started = kwargs
+        self.events.append("start")
 
 
 def _patch_webview(monkeypatch: pytest.MonkeyPatch) -> _FakeWebview:
@@ -104,6 +109,54 @@ def test_webview_profile_lives_in_given_dir_not_temp(
     assert storage.is_dir()
 
 
+def test_the_window_shows_the_app_icon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from evra.ui.window import APP_ICON
+
+    fake = _open_fake(tmp_path, monkeypatch)
+    assert fake.started is not None
+    assert fake.started["icon"] == str(APP_ICON)
+
+
+def test_the_app_icon_has_every_size_windows_draws() -> None:
+    """Title bar 16, taskbar 24, Start 32 and Explorer 48, their 125-200 % steps, and 256."""
+    from evra.ui.window import APP_ICON
+
+    data = APP_ICON.read_bytes()
+    reserved, kind, count = struct.unpack_from("<HHH", data)
+    assert (reserved, kind) == (0, 1)
+    sizes = {data[6 + 16 * i] or 256 for i in range(count)}
+    assert {16, 20, 24, 30, 32, 36, 40, 48, 64, 96, 256} <= sizes
+
+
+def test_the_app_id_is_set_before_the_window_opens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import evra.ui.window as window
+
+    fake = _patch_webview(monkeypatch)
+    monkeypatch.setattr(window, "set_taskbar_identity", lambda: fake.events.append("app id"))
+    _open_fake(tmp_path, monkeypatch, fake=fake)
+    assert fake.events == ["app id", "create_window", "start"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows taskbar")
+def test_the_taskbar_shows_the_app_as_itself_not_as_python() -> None:
+    """Without its own app ID, Windows groups the window with python.exe and may show its icon."""
+    import ctypes
+
+    from evra.constants import APP_USER_MODEL_ID
+    from evra.ui.window import set_taskbar_identity
+
+    set_taskbar_identity()
+    got = ctypes.c_wchar_p()
+    result = ctypes.windll.shell32.GetCurrentProcessExplicitAppUserModelID(ctypes.byref(got))
+    try:
+        assert result == 0
+        assert got.value == APP_USER_MODEL_ID
+    finally:
+        ctypes.windll.ole32.CoTaskMemFree(got)
+
+
 def test_window_background_follows_the_chosen_theme() -> None:
     assert window_background("light", windows_dark=lambda: True) == PAD_LIGHT
     assert window_background("dark", windows_dark=lambda: False) == PAD_DARK
@@ -143,12 +196,23 @@ def test_dotnet_still_opens_the_page_when_the_theme_is_dark() -> None:
 
 
 def _open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: str) -> dict[str, object]:
+    fake = _open_fake(tmp_path, monkeypatch, theme=theme)
+    assert fake.created is not None
+    return fake.created
+
+
+def _open_fake(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    theme: str = "light",
+    fake: _FakeWebview | None = None,
+) -> _FakeWebview:
     from evra.bridge.api import BridgeApi
     from evra.bridge.events import EventBus
     from evra.ui.window import open_main_window
     from tests.unit.test_bridge import StubControl
 
-    fake = _patch_webview(monkeypatch)
+    fake = fake or _patch_webview(monkeypatch)
     bus = EventBus()
     open_main_window(
         url="file:///x/index.html",
@@ -164,8 +228,7 @@ def _open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: str) -> dict[s
         storage_dir=tmp_path / "webview",
         theme=theme,  # type: ignore[arg-type]
     )
-    assert fake.created is not None
-    return fake.created
+    return fake
 
 
 def test_a_dark_window_opens_dark_with_no_light_flash(
