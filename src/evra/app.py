@@ -28,7 +28,7 @@ from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate
 from evra.transcribe.recording import RecordingKit
-from evra.ui.window import WEB_DIR, UiNotBuiltError, open_main_window, resolve_ui_url
+from evra.ui.window import WEB_DIR, AppWindows, UiNotBuiltError, open_windows, resolve_ui_url
 
 log = structlog.get_logger(__name__)
 
@@ -43,6 +43,8 @@ class WindowOpener(Protocol):
         debug: bool,
         storage_dir: Path,
         theme: Theme,
+        windows: AppWindows,
+        first_run: bool,
     ) -> None: ...
 
 
@@ -58,6 +60,7 @@ class App:
     assistant: AssistantService
     setup: SetupService
     engine: Engine
+    windows: AppWindows
 
 
 def build_app(paths: AppPaths, *, debug: bool) -> App:
@@ -128,6 +131,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
     )
     setup.adopt_existing_install()  # an install from before first-run setup keeps its Ollama
     engine.start_in_background(service.settings.llm)  # so the first note does not wait for it
+    windows = AppWindows(theme=lambda: service.settings.theme)
     api = BridgeApi(
         app_name=APP_NAME,
         version=__version__,
@@ -138,6 +142,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         setup=setup,
         db_path=paths.db_path,
         mic_lister=service.list_mics,
+        windows=windows,
     )
     log.info("app_started", version=__version__, schema_version=schema, recovered=recovered)
     return App(
@@ -151,6 +156,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         assistant=assistant,
         setup=setup,
         engine=engine,
+        windows=windows,
     )
 
 
@@ -160,7 +166,7 @@ def run_app(
     debug: bool,
     paths: AppPaths | None = None,
     web_dir: Path | None = None,
-    opener: WindowOpener = open_main_window,
+    opener: WindowOpener = open_windows,
 ) -> int:
     try:
         url = resolve_ui_url(dev=dev, web_dir=web_dir or WEB_DIR)
@@ -171,13 +177,16 @@ def run_app(
     try:
         app = build_app(paths, debug=debug or debug_enabled())
         try:
+            # Until setup is behind the owner, the welcome window opens instead of the main one.
             opener(
                 url=url,
                 api=app.api,
                 bus=app.bus,
                 debug=app.debug,
                 storage_dir=app.paths.data_dir / "webview",
-                theme=app.settings.theme,
+                theme=app.service.settings.theme,
+                windows=app.windows,
+                first_run=not app.service.settings.setup.done,
             )
         finally:  # the window is closed: save a running recording, stop the workers
             app.bus.detach()

@@ -103,6 +103,7 @@ export const SETTINGS: SettingsInfo = {
   embedding_model: "qwen3-embedding:0.6b",
   engine: "external",
   setup_profile: "",
+  owner_name: "",
   data_dir: "D:\\Evra\\.data\\data",
   version: "0.1.0",
 };
@@ -180,6 +181,16 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     start_setup: vi.fn(async () => ({ ok: true })),
     stop_setup: vi.fn(async () => ({ ok: true })),
     skip_setup: vi.fn(async () => ({ ok: true })),
+    // Python tidies a name as it keeps it.
+    set_owner_name: vi.fn(async (name: string) => ({ ok: true, name: name.split(/\s+/).filter(Boolean).join(" ") })),
+    choose_mic: vi.fn(async () => ({ ok: true })),
+    check_mic: vi.fn(async () => ({ ok: true })),
+    stop_mic_check: vi.fn(async () => ({ ok: true })),
+    open_mic_settings: vi.fn(async () => ({ ok: true })),
+    open_app: vi.fn(async () => ({ ok: true })),
+    page_ready: vi.fn(async () => null),
+    minimize_window: vi.fn(async () => ({ ok: true })),
+    close_window: vi.fn(async () => ({ ok: true })),
     ...overrides,
   };
 }

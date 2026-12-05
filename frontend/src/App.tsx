@@ -1,6 +1,6 @@
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { AssistantView } from "@/components/AssistantView";
-import { notesOff } from "@/bridge";
+import { getApi, notesOff } from "@/bridge";
 import { Banner } from "@/components/Banner";
 import { MeetingList } from "@/components/MeetingList";
 import { MeetingView } from "@/components/MeetingView";
@@ -46,6 +46,7 @@ export default function App() {
     dismissStartError,
     refreshMics,
     setTheme,
+    setOwnerName,
     setNoteModel,
     loadNoteModels,
     reloadSettings,
@@ -96,6 +97,16 @@ export default function App() {
     },
     [openPage, select],
   );
+
+  // After the welcome window, Python opens this window hidden and shows it once the page has
+  // drawn the app, so it never shows blank: say so once the first read is in (or failed).
+  const drawn = setup.state.loaded && (state.ready || state.bridgeError !== "");
+  useEffect(() => {
+    if (!drawn) return;
+    getApi()
+      .then((api) => api.page_ready())
+      .catch(() => undefined); // Python shows the window after a short wait anyway
+  }, [drawn]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -209,6 +220,7 @@ export default function App() {
             noteModels={state.noteModels}
             error={state.settingsError}
             onTheme={(theme) => void setTheme(theme)}
+            onOwnerName={(name) => void setOwnerName(name)}
             onNoteModel={(model) => void setNoteModel(model)}
             onLoadModels={loadNoteModels}
             onOpenFolder={openDataFolder}
@@ -242,7 +254,7 @@ export default function App() {
             noteWriting={writingIds.length > 0}
           />
         ) : state.ready && state.meetings.length === 0 ? (
-          <Welcome />
+          <Welcome name={state.settings?.owner_name ?? ""} />
         ) : state.ready ? (
           <p className="px-[var(--gutter)] pt-[30px] text-muted">{strings.selectMeeting}</p>
         ) : null}
@@ -251,8 +263,9 @@ export default function App() {
   );
 }
 
-// First run: what pressing Record will do, on the same rule the note uses.
-function Welcome() {
+// First run: what pressing Record will do, on the same rule the note uses; by name, once the
+// welcome window has asked it.
+function Welcome({ name }: { name: string }) {
   const shortcuts = [
     { keys: strings.searchShortcut, label: strings.searchShortcutHelp },
     { keys: strings.settingsShortcut, label: strings.settings },
@@ -260,7 +273,7 @@ function Welcome() {
   return (
     <div className="enter h-full overflow-y-auto px-[var(--gutter)] pt-[30px]">
       <h1 className="max-w-[18ch] font-display text-[clamp(2.25rem,4.6vw,3.75rem)] leading-[0.95] font-extrabold text-balance">
-        {strings.welcomeTitle}
+        {name ? strings.welcomeTitleNamed(name) : strings.welcomeTitle}
       </h1>
       <ol className="mt-8 max-w-[34rem]">
         {strings.welcomeSteps.map((step, index) => (

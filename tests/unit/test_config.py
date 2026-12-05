@@ -1,7 +1,15 @@
 import tomllib
 from pathlib import Path
 
-from evra.config import LlmSettings, Settings, debug_enabled, load_settings, save_settings
+from evra.config import (
+    OWNER_NAME_MAX,
+    LlmSettings,
+    Settings,
+    clean_owner_name,
+    debug_enabled,
+    load_settings,
+    save_settings,
+)
 
 
 def test_missing_file_gives_defaults(tmp_path: Path) -> None:
@@ -93,3 +101,23 @@ def test_only_changed_values_are_saved_so_new_defaults_still_apply(tmp_path: Pat
 def test_ask_settings_defaults() -> None:
     s = LlmSettings()
     assert (s.ask_keep_alive, s.ask_output_tokens) == ("5m", 1024)
+
+
+def test_the_owner_name_is_kept_as_typed_but_tidy() -> None:
+    assert clean_owner_name("Sam") == "Sam"
+    assert clean_owner_name("  Sam   Rivera  ") == "Sam Rivera"
+    assert clean_owner_name("Zoë Ñúñez-Ó'Brien") == "Zoë Ñúñez-Ó'Brien"
+    assert clean_owner_name("") == "" and clean_owner_name("   ") == ""
+    assert clean_owner_name("x" * OWNER_NAME_MAX) == "x" * OWNER_NAME_MAX
+    assert clean_owner_name("x" * (OWNER_NAME_MAX + 1)) is None
+    assert clean_owner_name("Sam\x1b[31m") is None  # no control characters
+
+
+def test_the_owner_name_round_trips_and_a_bad_one_means_none(tmp_path: Path) -> None:
+    path = tmp_path / "settings.toml"
+    save_settings(path, Settings(owner_name="Sam Rivera"))
+    assert load_settings(path).owner_name == "Sam Rivera"
+    too_long = "x" * (OWNER_NAME_MAX + 20)
+    path.write_text(f'theme = "dark"\nowner_name = "{too_long}"\n', encoding="utf-8")
+    loaded = load_settings(path)
+    assert (loaded.owner_name, loaded.theme) == ("", "dark")  # the rest of the file stays

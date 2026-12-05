@@ -1,7 +1,8 @@
-import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import type { SetupCheck, SetupOption, SetupRun, SetupStep } from "@/bridge";
 import { Banner } from "@/components/Banner";
 import { ArrowIcon, CardIcon, CheckIcon, CloseIcon, DiskIcon, MemoryIcon } from "@/components/icons";
+import { phaseOf, reached } from "@/setupPhase";
 import { size, sizeOfBytes, strings } from "@/strings";
 import type { Setup } from "@/useSetup";
 
@@ -14,7 +15,17 @@ interface SetupViewProps {
   onFinished: () => void;
 }
 
-type Phase = "choose" | "running" | "done" | "stopped" | "failed";
+/** What the welcome window adds to the setup pages (DESIGN.md, Welcome window). */
+export interface WelcomeFrame {
+  /** What Evra calls the owner, for "Evra is ready, {name}"; "" for no name. */
+  name: string;
+  /** Back to the microphone, from the choices. */
+  onBack: () => void;
+  /** The main window is opening: the button that opened it says so. */
+  opening: boolean;
+  /** A notice over the bar: the main window did not open. */
+  notice: ReactNode;
+}
 
 const TRANSCRIPTS = "transcripts";
 
@@ -23,12 +34,6 @@ const nameOf = (id: string) => strings.setupNames[id] ?? id;
 /** A setup can be chosen when it fits on the disk and this PC runs it (transcripts always do). */
 function usable(option: SetupOption): boolean {
   return option.fits_disk && (option.id === TRANSCRIPTS || option.runs_on !== null);
-}
-
-function phaseOf(run: SetupRun | null): Phase {
-  if (run === null || run.state === "idle") return "choose";
-  if (run.state === "running" || run.state === "stopping") return "running";
-  return run.state;
 }
 
 /** Memory as sold: Windows reports a little less than the 16 or 32 GB on the box. */
@@ -40,19 +45,36 @@ function gib(mib: number): string {
   return String(value >= 9.95 ? Math.round(value) : Math.round(value * 10) / 10);
 }
 
-/** How far setup has got, for the rail: looking, choosing, downloading, checking, ready. */
-function reached(phase: Phase, run: SetupRun | null, looked: boolean): number {
-  if (phase === "choose") return looked ? 1 : 0;
-  if (phase === "done") return 4;
-  const check = run?.steps.find((step) => step.kind === "check");
-  return check && check.state !== "waiting" ? 3 : 2;
-}
-
 // First-run setup, laid out as Evra's first sheet: it looks at the PC, measures each setup
 // against it, and downloads only after the owner chooses one; the rule is drawn as each part
 // arrives, and the end is stamped. On first run it has the app's own rail, which tracks how far
 // setup has got; from Settings it is a page on the pad.
 export function SetupView({ setup, firstRun, onClose, onFinished }: SetupViewProps) {
+  const { state } = setup;
+  const phase = phaseOf(state.run);
+  const page = <SetupPage setup={setup} firstRun={firstRun} onClose={onClose} onFinished={onFinished} />;
+  if (!firstRun) return page;
+  return (
+    <div className="grid h-full grid-cols-[var(--rail-w)_minmax(0,1fr)]">
+      <JourneyRail
+        at={reached(phase, state.run, state.check !== null)}
+        live={phase === "running"}
+        stalled={phase === "stopped" || phase === "failed"}
+      />
+      <div className="min-h-0 min-w-0">{page}</div>
+    </div>
+  );
+}
+
+/** Setup's page for where it has got (choosing, running, done, ended), without a rail: in the
+ *  welcome window the window's own rail tracks it. */
+export function SetupPage({
+  setup,
+  firstRun,
+  onClose,
+  onFinished,
+  welcome,
+}: SetupViewProps & { welcome?: WelcomeFrame }) {
   const { state, check: look } = setup;
   const phase = phaseOf(state.run);
 
@@ -63,13 +85,12 @@ export function SetupView({ setup, firstRun, onClose, onFinished }: SetupViewPro
   }, [phase, look]);
 
   const run = state.run;
-  const frame = { firstRun, onClose };
-  const page =
-    phase === "choose" ? (
-      <Chooser setup={setup} {...frame} />
-    ) : run === null ? null : phase === "running" ? (
-      <Running run={run} speed={state.speed} onStop={() => void setup.stop()} {...frame} />
-    ) : phase === "done" ? (
+  const frame = { firstRun, onClose, welcome };
+  if (phase === "choose") return <Chooser setup={setup} {...frame} />;
+  if (run === null) return null;
+  if (phase === "running") return <Running run={run} speed={state.speed} onStop={() => void setup.stop()} {...frame} />;
+  if (phase === "done") {
+    return (
       <Finished
         run={run}
         check={state.check}
@@ -77,52 +98,57 @@ export function SetupView({ setup, firstRun, onClose, onFinished }: SetupViewPro
         onSwitch={(id) => void setup.start(id)}
         {...frame}
       />
-    ) : (
-      <Ended
-        run={run}
-        onAgain={() => void setup.start(run.profile)}
-        onChoose={setup.choose}
-        onLater={() => void setup.skip()}
-        {...frame}
-      />
     );
-  if (!firstRun) return page;
+  }
   return (
-    <div className="grid h-full grid-cols-[var(--rail-w)_minmax(0,1fr)]">
-      <SetupRail
-        at={reached(phase, run, state.check !== null)}
-        live={phase === "running"}
-        stalled={phase === "stopped" || phase === "failed"}
-      />
-      <div className="min-h-0 min-w-0">{page}</div>
-    </div>
+    <Ended
+      run={run}
+      onAgain={() => void setup.start(run.profile)}
+      onChoose={setup.choose}
+      onLater={() => void setup.skip()}
+      {...frame}
+    />
   );
 }
 
 // --- the frame: the sheet scrolls, its actions stay at its foot ---------------------------------
 
-interface FrameProps {
+export interface FrameProps {
   firstRun: boolean;
   onClose: () => void;
+  /** In the welcome window: its heading drags the window, and it leaves room for the window's
+   *  own buttons at the top right. */
+  welcome?: WelcomeFrame;
 }
 
-function Frame({
+export function Frame({
   title,
+  titleId,
   stamp,
   actions,
   firstRun,
   onClose,
+  welcome,
   children,
-}: FrameProps & { title: string; stamp?: ReactNode; actions: ReactNode; children: ReactNode }) {
+}: FrameProps & { title: string; titleId?: string; stamp?: ReactNode; actions: ReactNode; children: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []); // each phase is a frame of its own
   return (
     <div className="enter flex h-full min-h-0 flex-col">
-      <div className="setup-sheet min-h-0 flex-1 overflow-y-auto">
-        <div className="px-[var(--gutter)] pt-[30px] pb-9 short:pt-5">
-          <header className="flex max-w-[46rem] items-start justify-between gap-6">
+      {/* in the welcome window the sheet starts under the strip that holds the window's buttons */}
+      <div
+        className={"setup-sheet min-h-0 flex-1 overflow-y-auto" + (welcome ? " mt-10" : "")}
+        data-welcome={welcome ? "" : undefined}
+      >
+        <div className={"px-[var(--gutter)] pb-9 " + (welcome ? "pt-2" : "pt-[30px] short:pt-5")}>
+          <header
+            className={
+              "flex max-w-[46rem] items-start justify-between gap-6" + (welcome ? " pywebview-drag-region" : "")
+            }
+          >
             <h1
               ref={heading}
+              id={titleId}
               tabIndex={-1}
               className="font-display text-[clamp(2.25rem,4.6vw,3.75rem)] leading-[0.95] font-extrabold text-balance outline-none"
             >
@@ -149,15 +175,31 @@ function Frame({
           {children}
         </div>
       </div>
-      <div className="setup-bar shrink-0 px-[var(--gutter)] pt-1 pb-6 short:pb-4">{actions}</div>
+      <div className="setup-bar shrink-0 px-[var(--gutter)] pt-1 pb-6 short:pb-4">
+        {welcome?.notice && <div className="mb-2 basis-full">{welcome.notice}</div>}
+        {actions}
+      </div>
     </div>
   );
 }
 
 /** The one big action at the foot: Set up, Open. */
-function GoButton({ label, disabled = false, arrow = true, onClick }: { label: string; disabled?: boolean; arrow?: boolean; onClick: () => void }) {
+export function GoButton({
+  ref,
+  label,
+  disabled = false,
+  arrow = true,
+  onClick,
+}: {
+  ref?: Ref<HTMLButtonElement>;
+  label: string;
+  disabled?: boolean;
+  arrow?: boolean;
+  onClick: () => void;
+}) {
   return (
     <button
+      ref={ref}
       type="button"
       disabled={disabled}
       onClick={onClick}
@@ -169,13 +211,25 @@ function GoButton({ label, disabled = false, arrow = true, onClick }: { label: s
   );
 }
 
-function QuietButton({ label, onClick, push = false }: { label: string; onClick: () => void; push?: boolean }) {
+export function QuietButton({
+  label,
+  onClick,
+  push = false,
+  disabled = false,
+}: {
+  label: string;
+  onClick: () => void;
+  push?: boolean;
+  disabled?: boolean;
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       className={
-        "h-8 rounded-lg px-1.5 text-[13px] font-medium text-muted hover:bg-band hover:text-ink" + (push ? " ml-auto" : "")
+        "h-8 rounded-lg px-1.5 text-[13px] font-medium text-muted enabled:hover:bg-band enabled:hover:text-ink disabled:cursor-not-allowed" +
+        (push ? " ml-auto" : "")
       }
     >
       {label}
@@ -185,19 +239,35 @@ function QuietButton({ label, onClick, push = false }: { label: string; onClick:
 
 // --- the rail on first run ------------------------------------------------------------------
 
-function SetupRail({ at, live, stalled }: { at: number; live: boolean; stalled: boolean }) {
+/** The way through setup down the rail: setup's five steps, or the welcome window's seven. */
+export function JourneyRail({
+  at,
+  live,
+  stalled,
+  steps = strings.setupJourney,
+  finePrint = strings.setupFinePrint,
+  dragged = false,
+}: {
+  at: number;
+  live: boolean;
+  stalled: boolean;
+  steps?: string[];
+  finePrint?: string;
+  /** In the welcome window, the rail's head drags the window. */
+  dragged?: boolean;
+}) {
   return (
     <aside className="flex h-full min-h-0 flex-col bg-chip shadow-[inset_-1px_0_0_var(--chip-edge)]">
-      <div className="px-[18px] pt-[22px] short:pt-3.5">
+      <div className={"px-[18px] pt-[22px] short:pt-3.5" + (dragged ? " pywebview-drag-region" : "")}>
         <p className="font-display text-[30px] leading-none font-extrabold">{strings.appName}</p>
         <p className="mt-1.5 text-[13px] leading-[18px] text-chip-ink">{strings.claim}</p>
       </div>
       <ol
         aria-label={strings.setupJourneyLabel}
         className="setup-journey mx-2 mt-8 short:mt-4"
-        style={{ "--reached": at } as CSSProperties}
+        style={{ "--reached": at, "--last": steps.length - 1 } as CSSProperties}
       >
-        {strings.setupJourney.map((label, index) => {
+        {steps.map((label, index) => {
           const state = index < at ? "done" : index === at ? (stalled ? "stalled" : "current") : "waiting";
           return (
             <li
@@ -215,16 +285,18 @@ function SetupRail({ at, live, stalled }: { at: number; live: boolean; stalled: 
           );
         })}
       </ol>
-      <p className="mt-auto px-[18px] pt-6 pb-5 text-[13px] leading-[18px] text-chip-ink short:pt-4 short:pb-3.5">
-        {strings.setupFinePrint}
-      </p>
+      {finePrint && (
+        <p className="mt-auto px-[18px] pt-6 pb-5 text-[13px] leading-[18px] text-chip-ink short:pt-4 short:pb-3.5">
+          {finePrint}
+        </p>
+      )}
     </aside>
   );
 }
 
 // --- choosing ------------------------------------------------------------------------------
 
-function Chooser({ setup, firstRun, onClose }: FrameProps & { setup: Setup }) {
+function Chooser({ setup, firstRun, onClose, welcome }: FrameProps & { setup: Setup }) {
   const { check, checking, checkFailed, refusal } = setup.state;
   const ids = useId();
   const [picked, setPicked] = useState("");
@@ -234,6 +306,7 @@ function Chooser({ setup, firstRun, onClose }: FrameProps & { setup: Setup }) {
   const option = check?.options.find((one) => one.id === chosen);
   const ready = option !== undefined && usable(option);
   const busy = checking && !check;
+  const opening = welcome?.opening ?? false; // put off: the main window is opening
 
   const actions = (
     <>
@@ -244,7 +317,7 @@ function Chooser({ setup, firstRun, onClose }: FrameProps & { setup: Setup }) {
       )}
       <GoButton
         label={strings.setUpChoice(nameOf(chosen || check?.recommended || ""))}
-        disabled={!ready}
+        disabled={!ready || opening}
         onClick={() => void setup.start(chosen)}
       />
       {ready && (
@@ -252,13 +325,21 @@ function Chooser({ setup, firstRun, onClose }: FrameProps & { setup: Setup }) {
           {option.download_mb > 0 ? strings.downloads(size(option.download_mb)) : strings.nothingToDownload}
         </span>
       )}
-      {firstRun && <QuietButton label={strings.setUpLater} onClick={() => void setup.skip()} push />}
+      {welcome && <QuietButton label={strings.back} onClick={welcome.onBack} disabled={opening} push />}
+      {firstRun && (
+        <QuietButton
+          label={opening ? strings.openingApp : strings.setUpLater}
+          onClick={() => void setup.skip()}
+          disabled={opening}
+          push={!welcome}
+        />
+      )}
     </>
   );
 
   return (
-    <Frame title={strings.setupTitle} actions={actions} firstRun={firstRun} onClose={onClose}>
-      <p className="mt-4 max-w-[36rem] text-ink/85 short:sr-only">{strings.setupLead}</p>
+    <Frame title={strings.setupTitle} actions={actions} firstRun={firstRun} onClose={onClose} welcome={welcome}>
+      <p className="mt-4 max-w-[36rem] text-ink/85 short:sr-only welcome:sr-only">{strings.setupLead}</p>
       {checkFailed && (
         <div className="mt-5 max-w-[46rem]">
           <Banner
@@ -272,7 +353,7 @@ function Chooser({ setup, firstRun, onClose }: FrameProps & { setup: Setup }) {
       <p role="status" className="sr-only">
         {busy ? strings.checkingPc : ""}
       </p>
-      <ol className="mt-7 max-w-[46rem] short:mt-4" aria-busy={busy}>
+      <ol className="mt-7 max-w-[46rem] short:mt-4 welcome:mt-4" aria-busy={busy}>
         <Row id={`${ids}-pc`} title={strings.setupThisPc}>
           {check ? <PcFacts check={check} /> : <Skeleton lines={1} />}
         </Row>
@@ -501,7 +582,14 @@ function totals(run: SetupRun): { done: number; total: number } {
   };
 }
 
-function Running({ run, speed, onStop, firstRun, onClose }: FrameProps & { run: SetupRun; speed: number | null; onStop: () => void }) {
+function Running({
+  run,
+  speed,
+  onStop,
+  firstRun,
+  onClose,
+  welcome,
+}: FrameProps & { run: SetupRun; speed: number | null; onStop: () => void }) {
   const { done, total } = totals(run);
   const left = speed && total > done ? (total - done) / speed : null;
   const share = total > 0 ? Math.min(1, done / total) : 0;
@@ -521,7 +609,13 @@ function Running({ run, speed, onStop, firstRun, onClose }: FrameProps & { run: 
     </>
   );
   return (
-    <Frame title={strings.settingUp(nameOf(run.profile))} actions={actions} firstRun={firstRun} onClose={onClose}>
+    <Frame
+      title={strings.settingUp(nameOf(run.profile))}
+      actions={actions}
+      firstRun={firstRun}
+      onClose={onClose}
+      welcome={welcome}
+    >
       {total > 0 && (
         <div className="mt-5 max-w-[46rem]">
           <p className="flex flex-wrap items-baseline gap-x-3">
@@ -555,6 +649,7 @@ function Finished({
   onSwitch,
   firstRun,
   onClose,
+  welcome,
 }: FrameProps & {
   run: SetupRun;
   check: SetupCheck | null;
@@ -574,13 +669,21 @@ function Finished({
       {!transcripts && place && <p className="text-[13px] leading-4 font-medium">{strings.stampWhere[place]}</p>}
     </div>
   );
+  const opening = welcome?.opening ?? false;
   const actions = firstRun ? (
-    <GoButton label={strings.openApp} onClick={onOpen} />
+    <GoButton label={opening ? strings.openingApp : strings.openApp} arrow={!opening} disabled={opening} onClick={onOpen} />
   ) : (
     <GoButton label={strings.setupFinished} onClick={onOpen} arrow={false} />
   );
   return (
-    <Frame title={strings.setupDone} stamp={stamp} actions={actions} firstRun={firstRun} onClose={onClose}>
+    <Frame
+      title={welcome?.name ? strings.setupDoneNamed(welcome.name) : strings.setupDone}
+      stamp={stamp}
+      actions={actions}
+      firstRun={firstRun}
+      onClose={onClose}
+      welcome={welcome}
+    >
       <p className="mt-4 max-w-[36rem] text-ink/85">{lead}</p>
       {lighter && (
         <div className="mt-5 max-w-[46rem]">
@@ -602,6 +705,7 @@ function Ended({
   onLater,
   firstRun,
   onClose,
+  welcome,
 }: FrameProps & {
   run: SetupRun;
   onAgain: () => void;
@@ -609,14 +713,23 @@ function Ended({
   onLater: () => void;
 }) {
   const failed = run.state === "failed";
+  const opening = welcome?.opening ?? false;
   const actions = (
     <>
-      <QuietButton label={strings.chooseAnother} onClick={onChoose} />
-      {firstRun && <QuietButton label={strings.setUpLater} onClick={onLater} />}
+      <QuietButton label={strings.chooseAnother} onClick={onChoose} disabled={opening} />
+      {firstRun && (
+        <QuietButton label={opening ? strings.openingApp : strings.setUpLater} onClick={onLater} disabled={opening} />
+      )}
     </>
   );
   return (
-    <Frame title={strings.settingUp(nameOf(run.profile))} actions={actions} firstRun={firstRun} onClose={onClose}>
+    <Frame
+      title={strings.settingUp(nameOf(run.profile))}
+      actions={actions}
+      firstRun={firstRun}
+      onClose={onClose}
+      welcome={welcome}
+    >
       <div className="mt-5 max-w-[46rem]">
         {failed ? (
           <Banner message={strings.setupFailures[run.failure ?? "error"]} action={{ label: strings.tryAgain, onClick: onAgain }} />
@@ -736,11 +849,11 @@ function Row({
       <span className={"flex justify-center pt-[4px]" + (last ? "" : " on-rule")}>
         <span className="detent" />
       </span>
-      <section aria-labelledby={id} className={"min-w-0 pl-2" + (last ? "" : " pb-9 short:pb-4")}>
+      <section aria-labelledby={id} className={"min-w-0 pl-2" + (last ? "" : " pb-9 short:pb-4 welcome:pb-4")}>
         <h2 id={id} className="caps text-[15px] leading-[18px] text-rule">
           {title}
         </h2>
-        <div className="mt-3.5 short:mt-2">{children}</div>
+        <div className="mt-3.5 short:mt-2 welcome:mt-2">{children}</div>
       </section>
     </li>
   );

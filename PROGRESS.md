@@ -2,6 +2,29 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-05 — The welcome window (branch `first-run-setup`)
+
+- **Asked for:** "when first setup, their name and something like a separate window upfront sorta like how they do it in other apps". Built without a review gate, as the owner asked; they review the finished branch.
+- **Built** (this entry's commit):
+  - `AppWindows`: on first run a frameless, fixed 920×620 welcome window instead of the main one. Its end opens the main window hidden, shows it once its page has drawn, then closes the welcome window. A failure keeps the welcome window, and closing it during the handover closes Evra.
+  - Both windows are centred before they show, the main one where the welcome window was.
+  - The owner's name in settings (`owner_name`), set in the welcome window and in Settings' new Your name row; the main window's first page greets by it.
+  - The microphone check (`MicCheck`): levels only, on the recording meters' scale, stopped by a recording, by Evra closing and by the page leaving. The bridge has `check_mic`, `stop_mic_check`, `choose_mic`, `open_mic_settings`, `open_app`, `page_ready`, `minimize_window` and `close_window`.
+  - The page: the cover, the name and theme, the microphone with its meter, then setup's own pages on a seven-step rail. `SetupView` is split into its page and its rail for it.
+- **The real windows** (a fresh data folder at 150%; captures of Evra's windows only, deleted after): the cover, the name, the microphone and setup, in light and dark. The drags, Minimize, Set up later, and the main window opening where the welcome window was.
+- **Found and fixed on the way:**
+  - pywebview leaves a frameless window short by Windows' frame: 905×583 for 920×620 at 150%, which put it under the 600px short layout. It is now sized again before it shows.
+  - pywebview asks WinForms to centre a window too late, so Windows cascaded every window, 38 px further each time. Both windows are now centred.
+  - A stop of the microphone check could overtake the check it ends, leaving the microphone open through setup. The calls now go one after another, with a test that holds the check open.
+  - The quiet-microphone notice read as a fault in a silent room: this laptop's microphone measured −96.5 dBFS in silence. It now says only that Evra hasn't heard anything yet.
+- **The finish review** (a fresh reviewer, against the contract, DESIGN.md and the captures) said ship with three fixes, all made and checked in the real window:
+  - The cover didn't lift; it was cut. `clip-path` tweens only between two shapes of one kind, and the lift went from the cover's `none`, so it flipped at half way: on the house ease-out curve, within 80 ms. Sampled in the page, it now lifts 64% by 126 ms and 98% by 404 ms.
+  - The setup choice showed one setup of three: the window is a fixed 620px, just over the 600px at which the rows close up. The welcome window's sheet now closes up as a short window's does (a `welcome:` variant), and Best and Light are both in the first view.
+  - The meter's empty squares were too faint (1.9:1 on the pad). They are now rule green at 80% (3:1 or more in both themes). In the dark capture three were lit by the room.
+  - Its nits, weighed: Get started keeps its focus ring at launch (Enter starts); the hearing check stays forgiving, counting loud moments in all, and DESIGN.md now says so; the meter can't freeze lit, since Python sends a level, 0 when silent, every 1/15 s; the shared Banner keeps its layout; the Python icon on the main window waits for the app icon.
+- **Docs:** DECISIONS "A welcome window opens first", DESIGN.md "Welcome window", BUILD.md §8.4, BACKLOG "The welcome window, later".
+- **Next:** the owner's review.
+
 ## 2026-12-05 — First-run setup (branch `first-run-setup`)
 
 - **Asked for:** a first run that needs no Python, Node, Ollama, terminal or model names. Evra looks at the PC, suggests the setup it runs well, downloads only that once the owner agrees, checks that it works, and opens ready to record. The owner asked for it to be built without a review gate, and reviews the finished branch.

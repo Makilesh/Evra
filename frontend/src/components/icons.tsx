@@ -32,6 +32,15 @@ export function PencilIcon(props: IconProps) {
   );
 }
 
+/** The welcome window's own minimise button (it has no frame of Windows'). */
+export function MinimizeIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M3.5 8h9" />
+    </Icon>
+  );
+}
+
 export function CloseIcon(props: IconProps) {
   return (
     <Icon {...props}>

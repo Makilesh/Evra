@@ -12,6 +12,7 @@ function view(extra: Partial<Parameters<typeof SettingsView>[0]> = {}) {
     noteModels: { ok: true, models: ["gemma4:12b", "qwen3.5:9b"] } as NoteModels | null,
     error: "",
     onTheme: vi.fn(),
+    onOwnerName: vi.fn(),
     onNoteModel: vi.fn(),
     onLoadModels: vi.fn(),
     onOpenFolder: vi.fn(async () => true),
@@ -139,5 +140,32 @@ describe("AI models", () => {
     view({ settings: { ...SETTINGS, engine: "managed" }, noteModels: { ok: true, models: ["qwen3.5:9b"] } });
     expect(screen.getByText("gemma4:12b isn't downloaded. Set up AI models to get it.")).toBeInTheDocument();
     expect(screen.queryByText(/ollama pull/)).toBeNull();
+  });
+});
+
+describe("your name", () => {
+  it("is saved tidied when the owner leaves the field, and not when nothing changed", async () => {
+    const { props } = view({ settings: { ...SETTINGS, owner_name: "Sam" } });
+    const field = screen.getByRole("textbox", { name: "Your name" });
+    expect(field).toHaveValue("Sam");
+    await userEvent.click(field);
+    await userEvent.tab();
+    expect(props.onOwnerName).not.toHaveBeenCalled();
+    await userEvent.clear(field);
+    await userEvent.type(field, "  Sam   Rivera ");
+    await userEvent.tab();
+    expect(props.onOwnerName).toHaveBeenCalledWith("Sam Rivera");
+    expect(field).toHaveValue("Sam Rivera");
+  });
+
+  it("is saved on Enter, keeping the focus; Escape puts the saved name back", async () => {
+    const { props } = view();
+    const field = screen.getByRole("textbox", { name: "Your name" });
+    await userEvent.type(field, "Priya{Enter}");
+    expect(props.onOwnerName).toHaveBeenCalledWith("Priya");
+    expect(field).toHaveFocus();
+    await userEvent.type(field, " K{Escape}");
+    expect(field).toHaveValue("");
+    expect(props.onClose).not.toHaveBeenCalled();
   });
 });

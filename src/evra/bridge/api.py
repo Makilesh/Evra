@@ -21,7 +21,7 @@ import structlog
 
 from evra.bridge.events import EventBus
 from evra.capture.devices import MicList, list_mics
-from evra.config import LlmSettings, Settings, Theme
+from evra.config import LlmSettings, Settings, Theme, clean_owner_name
 from evra.llm.ollama import is_cloud_model_name
 from evra.services.people import people_list
 from evra.services.views import clean_title, meeting_detail, meeting_list
@@ -37,6 +37,7 @@ log = structlog.get_logger(__name__)
 # An Ollama model name ("gemma4:12b", "hf.co/user/model:Q4_K_M"): no spaces, no control characters.
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}")
 SETUP_CHOICE = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # a profile in models.yaml, or "transcripts"
+MIC_NAME_MAX = 200  # a device name from list_mics, with room to spare
 THEMES: dict[str, Theme] = {"light": "light", "dark": "dark", "system": "system"}
 
 
@@ -45,6 +46,17 @@ def open_folder(path: Path) -> None:
     if sys.platform != "win32":
         raise OSError("folders open only on Windows")
     os.startfile(path)
+
+
+# Windows Settings' microphone page: where desktop apps are allowed the microphone.
+MIC_SETTINGS = "ms-settings:privacy-microphone"
+
+
+def open_windows_settings(page: str) -> None:
+    """Open a page of Windows Settings (an ms-settings: link): a local program, nothing sent."""
+    if sys.platform != "win32":
+        raise OSError("Windows Settings opens only on Windows")
+    os.startfile(page)
 
 
 def _person(person: Person) -> dict[str, str]:
@@ -101,6 +113,26 @@ class Control(Protocol):
     def set_note_model(self, model: str) -> bool: ...
 
     def note_models(self) -> dict[str, Any]: ...
+
+    def set_owner_name(self, name: str) -> bool: ...
+
+    def choose_mic(self, mic_name: str) -> bool: ...
+
+    def check_mic(self, mic_name: str) -> dict[str, Any]: ...
+
+    def stop_mic_check(self) -> dict[str, Any]: ...
+
+
+class Windows(Protocol):
+    """Evra's windows (`evra.ui.window.AppWindows`): the welcome window, then the main one."""
+
+    def open_main(self) -> bool: ...
+
+    def main_ready(self) -> None: ...
+
+    def minimize(self) -> bool: ...
+
+    def close(self) -> bool: ...
 
 
 class Asker(Protocol):
@@ -171,6 +203,8 @@ class BridgeApi:
         setup: Setup | None = None,
         mic_lister: Callable[[], MicList] = list_mics,
         folder_opener: Callable[[Path], None] = open_folder,
+        settings_opener: Callable[[str], None] = open_windows_settings,
+        windows: Windows | None = None,
     ) -> None:
         self._app_name = app_name
         self._version = version
@@ -182,6 +216,8 @@ class BridgeApi:
         self._db_path = db_path
         self._mic_lister = mic_lister
         self._open_folder = folder_opener
+        self._open_settings = settings_opener
+        self._windows = windows
 
     def ping(self, message: str) -> PingReply:
         return {"reply": f"pong: {message}"}
@@ -210,6 +246,31 @@ class BridgeApi:
             log.warning("mics_not_listed", error=type(exc).__name__)
             mics = MicList("", ())
         return {"default": mics.default, "mics": list(mics.mics), "chosen": self._control.mic_name}
+
+    def choose_mic(self, mic_name: str) -> dict[str, Any]:
+        """The microphone to record from, by name ("" = Windows default), kept for the rail."""
+        if not isinstance(mic_name, str) or len(mic_name) > MIC_NAME_MAX:
+            return {"ok": False}
+        return {"ok": self._control.choose_mic(mic_name)}
+
+    def check_mic(self, mic_name: str) -> dict[str, Any]:
+        """The welcome window's mic check: the mic's loudness comes as `mic.level` events
+        ({"level": 0..1}) until stop_mic_check. Nothing is recorded."""
+        if not isinstance(mic_name, str) or len(mic_name) > MIC_NAME_MAX:
+            return {"ok": False, "reason": "invalid"}
+        return self._control.check_mic(mic_name)
+
+    def stop_mic_check(self) -> dict[str, Any]:
+        return self._control.stop_mic_check()
+
+    def open_mic_settings(self) -> dict[str, Any]:
+        """Windows' microphone privacy page, where a blocked microphone is allowed again."""
+        try:
+            self._open_settings(MIC_SETTINGS)
+        except OSError as exc:
+            log.warning("mic_settings_not_opened", error=type(exc).__name__)
+            return {"ok": False}
+        return {"ok": True}
 
     def start_recording(self, mic_name: str) -> dict[str, Any]:
         if not isinstance(mic_name, str):
@@ -438,6 +499,7 @@ class BridgeApi:
             "embedding_model": settings.llm.embedding_model,
             "engine": settings.llm.engine,
             "setup_profile": settings.setup.profile,
+            "owner_name": settings.owner_name,
             "data_dir": str(self._db_path.parent),
             "version": self._version,
         }
@@ -447,6 +509,17 @@ class BridgeApi:
         if chosen is None:
             return {"ok": False}
         return {"ok": self._control.set_theme(chosen)}
+
+    def set_owner_name(self, name: str) -> dict[str, Any]:
+        """What Evra calls the owner ("" for no name), tidied as it is kept: {"ok", "name"}.
+        A name that can't be kept (too long, control characters) is refused. The name is
+        content: the log gets whether there is one."""
+        cleaned = clean_owner_name(name) if isinstance(name, str) else None
+        if cleaned is None:
+            return {"ok": False}
+        saved = self._control.set_owner_name(cleaned)
+        log.info("owner_name_set", named=bool(cleaned), saved=saved)
+        return {"ok": saved, "name": cleaned}
 
     def set_note_model(self, model: str) -> dict[str, Any]:
         if not isinstance(model, str) or not MODEL_NAME.fullmatch(model):
@@ -494,6 +567,30 @@ class BridgeApi:
         if self._setup is None:
             return {"ok": False}
         return self._setup.skip()
+
+    # --- the windows: the welcome window on first run, then the main window ---------------
+
+    def open_app(self) -> dict[str, Any]:
+        """From the welcome window, once setup is behind the owner (done, or put off): open
+        the main window, which closes the welcome window as it shows."""
+        if self._windows is None:
+            return {"ok": False}
+        if not self.setup_state()["done"]:
+            return {"ok": False, "reason": "setup"}
+        return {"ok": self._windows.open_main()}
+
+    def page_ready(self) -> None:
+        """The main window's page has drawn the app, so the window can show without a blank."""
+        if self._windows is not None:
+            self._windows.main_ready()
+
+    def minimize_window(self) -> dict[str, Any]:
+        """The welcome window's own minimise button: it has no frame of Windows'."""
+        return {"ok": self._windows is not None and self._windows.minimize()}
+
+    def close_window(self) -> dict[str, Any]:
+        """The welcome window's own close button: Evra closes with it."""
+        return {"ok": self._windows is not None and self._windows.close()}
 
     def open_data_folder(self) -> dict[str, Any]:
         try:

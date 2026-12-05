@@ -379,7 +379,8 @@ A one-green palette: the pad and its bands, a deeper rail, a deep green rule, gr
 
 ### Hierarchy
 - **Display** (800, clamp(2.25rem, 4.6vw, 3.75rem), 0.95): the meeting title, a page's title (Open promises, Settings, a chat's title) and the welcome title; balanced, at most two lines, max 18ch on the welcome.
-- **Wordmark** (800, 30px, 1): the app name at the top of the rail.
+- **Wordmark** (800, 30px, 1): the app name at the top of the rail, and the owner's name as they type it in the welcome window.
+- **Cover name** (800, 120px, 0.8): the app's name on the welcome window's cover, and nowhere else.
 - **Timer** (700, 28px, 32px, tabular): the elapsed time on the red record block, and the share downloaded on first-run setup.
 - **Setup name** (700, 28px/30px, 0.05em, uppercase): a setup's name on first-run setup (Best, Light, Transcripts only), the timer's size in the caps face, so a choice reads at a glance from across its row.
 - **Caps head** (700, 15px/18px, 0.05em, uppercase): note section heads (rule green), the stamp's first line, the writing and failed row titles, the Chats list's head.
@@ -509,7 +510,7 @@ Evra's first sheet: it looks at this PC, measures each setup against it, downloa
 
 **The sheet and its bar.** The pad scrolls, its last 28px fading out, above a bar that doesn't: the page's actions are always in view, as the Assistant's box is. Each phase comes in with the 6px fade-up and gives its heading the focus.
 
-**Choosing.** The display title "Set up Evra", the lead, then three rows on the timed rule. On a short window the lead is read out only and the rows close up, so the suggested setup and its fit are in the first view.
+**Choosing.** The display title "Set up Evra", the lead, then three rows on the timed rule. On a short window, and always in the welcome window (a fixed 620px), the lead is read out only and the rows close up, so the suggested setup and its fit are in the first view.
 - *This PC:* three facts, each a 16px rule-green icon (a graphics card, a memory stick, a disk) and semibold words: the card with its graphics memory (the size kept on the line of the card name's last word), memory as sold (Windows' figure rounded up to an even number of GB) and the free disk. They arrive 90ms apart, landing at 800 weight and settling to 600.
 - *Choose a setup:* a radiogroup of rows (11px radius, 14px 12px 15px): hover fills band, the chosen one band-deep; one this PC can't run, or the disk has no room for, is muted, with no hover, and can't be chosen. Each row has a tick box (the Done box at 20px), the setup's name in caps at 28px, and what it gives in 15px ink at 85%. Beside them (under them on a list narrower than 40rem) is its fit: a 13px caps label (Graphics memory, or Memory when it runs on the processor), "{need} of {have} GB" in 13px semibold tabular figures, a 6px meter (band-deep, pad on the chosen row) filled rule green to the share it takes, how quick a note is there, and the facts line (model · Downloads size · Needs size free when the disk is short). A setup this PC can't run fills its meter in muted ink, says "Needs {n} GB" and then what this PC has instead: its graphics memory, no graphics card for AI, or a processor too old. On band-deep, the quiet lines are ink at 80%. The suggested setup carries the one-line stamp. Rows arrive 90ms apart and each fit fills over 800ms as its row lands. The radio is named by the setup's name alone; its stamp, blurb and fit describe it.
 - *AI engine:* one line on the engine Evra uses (its own copy and its download, or the Ollama already on this PC); when an installed Ollama isn't running, a 13px muted line says so, with Check again.
@@ -522,6 +523,20 @@ While the PC is looked at, each row holds a skeleton in band at its final height
 
 With transcripts only, chosen or put off, a meeting's note tab says no AI model is set up, in muted ink, with "Set up AI models" as a band button where Write note would be; Settings shows no Note model row.
 
+### Welcome window
+Evra's first window on first run, before the main one: 920 by 620, fixed and without Windows' frame, as other apps' first windows are, and centred on the screen. It opens on the rail's green, so nothing flashes before the cover is drawn.
+
+**Its own buttons.** Minimise and close at the top right, as icon buttons (muted; band on hover, rail-well on the cover), never red. The cover, the rail's head and a 40px strip along the pad's top drag the window; a button inside them never starts a drag. The sheet starts under the strip, fading in over its first 8px as it fades out above its bar.
+
+**The cover.** The whole window in the rail's green, with the 2px rule down it, drawn down over 900ms as the window opens. Across the rule, as a point and its quote sit across it: on one side the cover name with the claim under it, right-aligned to the rule; on the other a 15px lead, the three things to do (semibold, each with its 10px detent on the rule, arriving 90ms apart) and Get started (Go). Get started lifts the cover: its foot rises over the top in 720ms, as a top-bound pad's cover goes, and the first sheet is already under it, with the focus in the name. With reduced motion the cover is simply gone.
+
+**The sheets.** First-run setup's rail and frame (the sheet, its bar). The rail lists seven steps: Your name, Your microphone, then setup's five. Where the files come from shows from setup on.
+- *Your name:* "What should Evra call you?", then the name in the wordmark's type on a band well (56px tall, 10px radius), with a 13px muted line under it: that it stays on this PC, or, if it couldn't be saved, that it wasn't. Below, the theme as in Settings (a caps head in rule green, its line, the three miniatures), applied at once. Continue (Go) saves the name, empty or not.
+- *Your microphone:* "Can Evra hear you?", the lead, and the Microphone select (the band select, as wide as the meter). Then the level as 28 detents (10px, 6px apart) along a faint rule (rule green at 30%). Hollow, they wait as the rail's marks do, outlined in rule green at 80% (3:1 or more on the pad in both themes); lit, they fill as its current one. They fill from the left, rise at once and fall gently. Under them, "Listening…" with the listening dot, and once it has heard about a quarter of a second of sound at a speaking level in all, a check drawn in and "Evra hears you." A microphone that can't be opened, or 6 seconds without a sound, gets a banner with "Open microphone settings". Then Continue, and Back as a quiet button at the bar's end.
+- *Setup:* setup's own pages, with Back to the microphone beside "Set up later"; the end reads "Evra is ready, {name}". Open Evra and Set up later say "Opening Evra…" while the main window opens. If it doesn't open, a banner over the bar says so, with Try again.
+
+The main window's first page greets by the name: "{name}, press Record when the call starts."
+
 ### Icons
 Authored inline SVG at 16px with a single 1.5px round-capped stroke in the text colour. The Assistant adds four in the same hand: a speech bubble with two lines inside (the rail item and Chats), a plus (New chat), a circular arrow (Regenerate) and a down arrow (Jump to latest, drawn at 12px, as the Steps chevron is). First-run setup adds four: a graphics card, a memory stick and a disk (This PC's facts, in rule green), and a right arrow (after Go's words). The check's stroke has a path length of 1, so it can draw itself in.
 
@@ -532,7 +547,7 @@ Authored inline SVG at 16px with a single 1.5px round-capped stroke in the text 
 - **Do** show hover, focus, progress, failure and selection by filling the whole row or block (band, band-deep, pad).
 - **Do** keep Libre Franklin at 15px/23px for reading and 13px for metadata, and use the condensed bold uppercase face (0.05em) for titles, heads, speakers and labels. Code in a General answer is the one exception: the system monospace at 13px.
 - **Do** use tabular figures for every time, duration and count.
-- **Do** keep motion on cubic-bezier(0.16, 1, 0.3, 1) at 140ms for state changes, and wrap anything longer in a reduced-motion check. The set: buttons move 1px down while pressed; a meeting, Settings, the Assistant and the welcome fade up 6px over 260ms when they open; the welcome steps follow 90ms apart; the recording pip and the listening dot pulse every 1.6s. On first-run setup, the stamps press in, each setup's fit fills as its row arrives, checks draw themselves in over 320ms, This PC's facts land heavy and settle, the rule (in the rail and down the steps) is drawn on over 600ms as each step is done, and the step coming in pulses its mark. Nothing moves because the pad scrolled.
+- **Do** keep motion on cubic-bezier(0.16, 1, 0.3, 1) at 140ms for state changes, and wrap anything longer in a reduced-motion check. The set: buttons move 1px down while pressed; a meeting, Settings, the Assistant and the welcome fade up 6px over 260ms when they open; the welcome steps follow 90ms apart; the recording pip and the listening dot pulse every 1.6s. On first-run setup, the stamps press in, each setup's fit fills as its row arrives, checks draw themselves in over 320ms, This PC's facts land heavy and settle, the rule (in the rail and down the steps) is drawn on over 600ms as each step is done, and the step coming in pulses its mark. On the welcome window, the rule is drawn down the cover over 900ms, Get started lifts the cover over 720ms, and the microphone's detents light within 90ms. Nothing moves because the pad scrolled.
 - **Do** give every token its dark value under the same name, and check both modes.
 
 ### Don't:

@@ -65,6 +65,22 @@ class StubControl:
     def note_models(self) -> dict[str, Any]:
         return {"ok": True, "models": ["gemma4:12b", "qwen3.5:9b"]}
 
+    def set_owner_name(self, name: str) -> bool:
+        self.calls.append(("set_owner_name", name))
+        return True
+
+    def choose_mic(self, mic_name: str) -> bool:
+        self.calls.append(("choose_mic", mic_name))
+        return True
+
+    def check_mic(self, mic_name: str) -> dict[str, Any]:
+        self.calls.append(("check_mic", mic_name))
+        return {"ok": True}
+
+    def stop_mic_check(self) -> dict[str, Any]:
+        self.calls.append(("stop_mic_check", None))
+        return {"ok": True}
+
 
 def _api(tmp_path: Path, bus: EventBus | None = None, **kwargs: Any) -> tuple[BridgeApi, Path]:
     db = tmp_path / "evra.db"
@@ -106,8 +122,11 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "ask_assistant",
         "ask_meeting",
         "assistant_starters",
+        "check_mic",
         "check_setup",
         "choose",
+        "choose_mic",
+        "close_window",
         "continue_chat",
         "delete_chat",
         "get_meeting",
@@ -118,8 +137,12 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "list_note_models",
         "list_people",
         "list_promises",
+        "minimize_window",
+        "open_app",
         "open_chat",
         "open_data_folder",
+        "open_mic_settings",
+        "page_ready",
         "ping",
         "prepare_ask",
         "prepare_assistant",
@@ -134,11 +157,13 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "set_item_status",
         "set_meeting_person",
         "set_note_model",
+        "set_owner_name",
         "set_theme",
         "setup_state",
         "skip_setup",
         "start_recording",
         "start_setup",
+        "stop_mic_check",
         "stop_recording",
         "stop_reply",
         "stop_setup",
@@ -355,9 +380,97 @@ def test_settings_show_the_theme_note_model_folder_and_version(tmp_path: Path) -
         "embedding_model": "qwen3-embedding:0.6b",
         "engine": "external",
         "setup_profile": "",
+        "owner_name": "",
         "data_dir": str(db.parent),
         "version": "0.1.0",
     }
+
+
+def test_the_owner_name_is_kept_tidy_and_never_logged(tmp_path: Path) -> None:
+    control = StubControl()
+    api, _ = _api(tmp_path, control=control)
+    with structlog.testing.capture_logs() as logs:
+        assert api.set_owner_name("  Sam   Rivera ") == {"ok": True, "name": "Sam Rivera"}
+        assert api.set_owner_name("Sam\nRivera") == {"ok": True, "name": "Sam Rivera"}
+        assert api.set_owner_name("") == {"ok": True, "name": ""}
+    assert control.calls == [
+        ("set_owner_name", "Sam Rivera"),
+        ("set_owner_name", "Sam Rivera"),
+        ("set_owner_name", ""),
+    ]
+    assert "Sam" not in json.dumps(logs, default=str)
+    assert [entry.get("named") for entry in logs] == [True, True, False]
+
+
+@pytest.mark.parametrize("name", [None, 7, "x" * 41, "Sam\x07", "Sam\x00"])
+def test_a_name_that_cannot_be_kept_is_refused(tmp_path: Path, name: Any) -> None:
+    control = StubControl()
+    api, _ = _api(tmp_path, control=control)
+    assert api.set_owner_name(name) == {"ok": False}
+    assert control.calls == []
+
+
+def test_the_mic_check_and_the_mic_choice_go_to_the_meeting_service(tmp_path: Path) -> None:
+    control = StubControl()
+    api, _ = _api(tmp_path, control=control)
+    assert api.check_mic("Headset (realme Buds Air7)") == {"ok": True}
+    assert api.stop_mic_check() == {"ok": True}
+    assert api.choose_mic("Headset (realme Buds Air7)") == {"ok": True}
+    assert api.check_mic(3) == {"ok": False, "reason": "invalid"}  # type: ignore[arg-type]
+    assert api.check_mic("m" * 201) == {"ok": False, "reason": "invalid"}
+    assert api.choose_mic(None) == {"ok": False}  # type: ignore[arg-type]
+    assert control.calls == [
+        ("check_mic", "Headset (realme Buds Air7)"),
+        ("stop_mic_check", None),
+        ("choose_mic", "Headset (realme Buds Air7)"),
+    ]
+
+
+class StubWindows:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def open_main(self) -> bool:
+        self.calls.append("open_main")
+        return True
+
+    def main_ready(self) -> None:
+        self.calls.append("main_ready")
+
+    def minimize(self) -> bool:
+        self.calls.append("minimize")
+        return True
+
+    def close(self) -> bool:
+        self.calls.append("close")
+        return True
+
+
+class DoneSetup:
+    def state(self) -> dict[str, Any]:
+        return {"done": True, "profile": "light", "run": None, "check": None}
+
+
+def test_the_welcome_window_opens_the_app_only_once_setup_is_behind_the_owner(
+    tmp_path: Path,
+) -> None:
+    windows = StubWindows()
+    api, _ = _api(tmp_path / "a", setup=StubSetup(), windows=windows)
+    assert api.open_app() == {"ok": False, "reason": "setup"}
+    assert windows.calls == []
+    api, _ = _api(tmp_path / "b", setup=DoneSetup(), windows=windows)
+    assert api.open_app() == {"ok": True}
+    api.page_ready()
+    assert api.minimize_window() == {"ok": True}
+    assert api.close_window() == {"ok": True}
+    assert windows.calls == ["open_main", "main_ready", "minimize", "close"]
+
+
+def test_without_windows_the_window_calls_do_nothing(tmp_path: Path) -> None:
+    api, _ = _api(tmp_path)
+    assert api.open_app() == {"ok": False}
+    api.page_ready()
+    assert api.minimize_window() == {"ok": False} and api.close_window() == {"ok": False}
 
 
 def test_the_theme_is_light_dark_or_match_windows(tmp_path: Path) -> None:
@@ -572,3 +685,16 @@ def test_without_a_setup_service_the_app_counts_as_set_up(tmp_path: Path) -> Non
     assert api.check_setup() == {"ok": False}
     assert api.start_setup("best") == {"ok": False, "reason": "invalid"}
     assert api.stop_setup() == {"ok": False} and api.skip_setup() == {"ok": False}
+
+
+def test_a_blocked_microphone_opens_windows_microphone_settings(tmp_path: Path) -> None:
+    opened: list[str] = []
+    api, _ = _api(tmp_path, settings_opener=opened.append)
+    assert api.open_mic_settings() == {"ok": True}
+    assert opened == ["ms-settings:privacy-microphone"]
+
+    def refuse(page: str) -> None:
+        raise OSError("no shell")
+
+    api, _ = _api(tmp_path / "b", settings_opener=refuse)
+    assert api.open_mic_settings() == {"ok": False}

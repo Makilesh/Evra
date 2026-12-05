@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "@/App";
 import { emit, setApiForTests, type MeetingSummary } from "@/bridge";
-import { DETAIL, MEETING, makeFakeApi } from "@/test/fakeApi";
+import { DETAIL, MEETING, SETTINGS, makeFakeApi } from "@/test/fakeApi";
 
 afterEach(() => setApiForTests(null));
 
@@ -213,6 +213,22 @@ it("welcomes a first run with what Record does and the two shortcuts", async () 
   expect(shortcuts).toHaveTextContent("Search your meetings");
   expect(shortcuts).toHaveTextContent("Ctrl ,");
   expect(shortcuts).toHaveTextContent("Settings");
+});
+
+it("greets the owner by the name the welcome window asked", async () => {
+  setApiForTests(
+    makeFakeApi({ list_meetings: async () => [], get_settings: async () => ({ ...SETTINGS, owner_name: "Sam" }) }),
+  );
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Sam, press Record when the call starts." })).toBeInTheDocument();
+});
+
+it("tells Python once the app is drawn, so its window never shows blank", async () => {
+  const api = makeFakeApi();
+  setApiForTests(api);
+  render(<App />);
+  await screen.findByText("Launch moves to October 14.");
+  await waitFor(() => expect(api.page_ready).toHaveBeenCalledTimes(1));
 });
 
 it("asks about the open meeting and shows the answer when it arrives", async () => {

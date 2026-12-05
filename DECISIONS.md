@@ -1264,3 +1264,28 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A setup option carries what its profile needs (`need_gpu_mb`, `need_ram_mb`) to the window.
   - Under each setup, a line says how quick a note is there. A setup that can't run says what the PC has instead: its graphics memory, no graphics card for AI, or a processor too old.
   - The done page's lead says what the place means for each note, since the stamp now says where.
+
+## A welcome window opens first (2026-12-05)
+- **Context:** the owner asked that a first run begin with their name, in "something like a separate window upfront", as other apps do. Until now first-run setup filled the main window.
+- **Decision:**
+  - Until setup is done or put off, Evra opens a welcome window instead of the main window: 920 by 620, fixed, without Windows' frame, and centred on the screen. It has its own minimise and close buttons; its cover, its rail's head and a strip along its top drag it.
+  - A cover comes first: the app's name across the rule from the three things to do. Get started lifts it over the top, as a steno pad's cover flips; with reduced motion it is simply gone.
+  - Then the sheets, tracked down a seven-step rail: the owner's name and the theme, a microphone check, then setup's own pages (look, choose, download, check).
+  - The name is optional and stays on this PC: `owner_name` in settings.toml, at most 40 characters, spaces collapsed, no control characters. It is logged only as named or not. The main window's first page greets by it, and Settings has a Your name row.
+  - The microphone check opens the chosen microphone and sends the page only its level, 15 times a second, on the recording meters' scale (−60 to 0 dBFS). Nothing is recorded or kept.
+    - A recording, Evra closing, or the page leaving stops it.
+    - The page makes its calls one after another, so a stop is never overtaken by the check it ends (pywebview runs each call on a thread of its own).
+    - The microphone chosen there becomes the rail's.
+  - The welcome window's end (Open Evra, or Set up later) opens the main window hidden, shows it once its page has drawn the app (at most 2 s after it loads), then closes the welcome window. The main window opens where the welcome window was. If it can't open, the welcome window stays and says so. Closing the welcome window during the handover closes Evra, so no hidden window keeps it running.
+  - Every window is centred before it shows. pywebview asks WinForms to centre a window only after the window exists, which is too late, so Windows had been cascading the main window.
+- **Evidence:** the real windows on a fresh data folder at 150%:
+  - the welcome window measured 1380×930 (920×620), centred on the screen's work area;
+  - the cover, the rail's head and the top strip drag it, and Get started doesn't;
+  - Minimize, the name, the microphone (128 levels reached the page in about 10 s), setup's choices and Set up later all worked;
+  - the main window opened centred where the welcome window was, with "Sam, press Record when the call starts.";
+  - the cover's lift, sampled in the page, was 64% done at 126 ms and 98% at 404 ms;
+  - the captures were of Evra's windows only, deleted after.
+- **Consequences:**
+  - An install that already has its speech models never sees the welcome window (setup's `adopt_existing_install`).
+  - The note model doesn't know the name yet: the transcript and the note still say You (BACKLOG).
+  - In a quiet room this laptop's microphone measured −96.5 dBFS (the median of 3 s), far under the meter's −60 dBFS floor, so the meter showed nothing, just as it would for a muted microphone. So the check says only that it hasn't heard anything yet, and what to check if the owner is speaking.

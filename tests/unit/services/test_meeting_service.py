@@ -202,6 +202,7 @@ def make(
     idle_check_s: float = 60.0,
     slot: JobSlot | None = None,
     settings: Settings | None = None,
+    mic_check_for: Callable[[Callable[[float], None]], Any] | None = None,
     **kit: Any,
 ) -> tuple[MeetingService, Events, FakeKit, AppPaths]:
     paths = AppPaths.under(tmp_path)
@@ -219,6 +220,7 @@ def make(
         level_interval_s=0.02,
         idle_check_s=idle_check_s,
         slot=slot,
+        **({} if mic_check_for is None else {"mic_check_for": mic_check_for}),
     )
     return service, events, fake_kit, paths
 
@@ -655,3 +657,122 @@ def test_speech_recognition_is_unloaded_only_while_idle(tmp_path: Path) -> None:
     after = kit.releases
     time.sleep(0.15)
     assert kit.releases == after  # and never after the window closed
+
+
+# --- the welcome window's mic check ------------------------------------------------------------
+
+
+class FakeMicCheck:
+    def __init__(self, on_level: Callable[[float], None], error: Exception | None = None) -> None:
+        self.on_level, self.error = on_level, error
+        self.running = False
+        self.started: list[str] = []
+        self.stops = 0
+
+    def start(self, mic_name: str) -> None:
+        if self.error is not None:
+            raise self.error
+        self.started.append(mic_name)
+        self.running = True
+
+    def stop(self) -> None:
+        self.stops += 1
+        self.running = False
+
+
+def make_checked(
+    tmp_path: Path, error: Exception | None = None
+) -> tuple[MeetingService, Events, FakeMicCheck, AppPaths]:
+    checks: list[FakeMicCheck] = []
+
+    def check_for(on_level: Callable[[float], None]) -> FakeMicCheck:
+        checks.append(FakeMicCheck(on_level, error))
+        return checks[-1]
+
+    service, events, _, paths = make(tmp_path, mic_check_for=check_for)
+    return service, events, checks[0], paths
+
+
+def test_a_mic_check_sends_only_how_loud_it_is(tmp_path: Path) -> None:
+    service, events, check, _ = make_checked(tmp_path)
+    assert service.check_mic("Headset (realme Buds Air7)") == {"ok": True}
+    assert check.started == ["Headset (realme Buds Air7)"]
+    check.on_level(0.51234)
+    assert events.wait_for("mic.level") == {"level": 0.512}
+    assert service.stop_mic_check() == {"ok": True}
+    assert check.running is False
+
+
+def test_a_mic_that_cannot_open_says_why_and_what_to_do(tmp_path: Path) -> None:
+    from evra.capture.sources import MIC_PRIVACY_HINT
+
+    error = MicUnavailableError("could not open microphone 'Headset'", MIC_PRIVACY_HINT)
+    service, _, _, _ = make_checked(tmp_path, error)
+    assert service.check_mic("Headset") == {
+        "ok": False,
+        "reason": "mic",
+        "error": "could not open microphone 'Headset'",
+        "hint": MIC_PRIVACY_HINT,
+    }
+
+
+def test_no_mic_check_while_recording(tmp_path: Path) -> None:
+    service, events, check, _ = make_checked(tmp_path)
+    service.start("")
+    assert service.check_mic("") == {"ok": False, "reason": "busy"}
+    assert check.started == []
+    events.wait_for("transcript.utterance")
+    service.stop()
+    events.wait_for("note.ready")
+
+
+def test_a_record_lets_go_of_the_checked_mic_first(tmp_path: Path) -> None:
+    service, events, check, _ = make_checked(tmp_path)
+    service.check_mic("")
+    assert service.start("")["ok"] is True
+    assert check.running is False
+    events.wait_for("transcript.utterance")
+    service.stop()
+    events.wait_for("note.ready")
+
+
+def test_the_devices_are_not_listed_again_while_a_mic_is_checked(tmp_path: Path) -> None:
+    """Listing again closes every open stream, the check's too."""
+    from evra.capture.devices import MicList
+
+    refreshed: list[bool] = []
+    service, _, _, _ = make_checked(tmp_path)
+    service._refresh_devices = lambda: refreshed.append(True)  # type: ignore[method-assign]
+    service._list_mics = lambda: MicList("Array", ("Array",))  # type: ignore[method-assign]
+    service.check_mic("")
+    service.list_mics()
+    assert refreshed == []
+    service.stop_mic_check()
+    service.list_mics()
+    assert refreshed == [True]
+
+
+def test_closing_ends_the_mic_check(tmp_path: Path) -> None:
+    service, _, check, _ = make_checked(tmp_path)
+    service.check_mic("")
+    service.shutdown()
+    assert check.running is False
+    assert service.check_mic("") == {"ok": False, "reason": "closing"}
+
+
+def test_the_owner_name_and_the_mic_are_saved_without_losing_other_settings(
+    tmp_path: Path,
+) -> None:
+    from evra.config import save_settings
+
+    service, _, _, paths = make(tmp_path)
+    save_settings(paths.settings_file, Settings(theme="dark"))
+    assert service.set_owner_name("Sam Rivera") is True
+    assert service.choose_mic("Headset (realme Buds Air7)") is True
+    saved = load_settings(paths.settings_file)
+    assert (saved.owner_name, saved.mic_name, saved.theme) == (
+        "Sam Rivera",
+        "Headset (realme Buds Air7)",
+        "dark",
+    )
+    assert service.mic_name == "Headset (realme Buds Air7)"

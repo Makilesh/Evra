@@ -248,6 +248,15 @@ The spec is `docs/superpowers/specs/2026-12-05-first-run-setup-design.md`; the d
 - **A setup run while recording:** a run started from Settings goes on while the owner records, so the check's model load can compete with a note for graphics memory. Hold the check until the note is written.
 - **Ollama version bumps:** re-pin with `tools/pin_engine.py`, re-measure the profiles, and move the minimum for the owner's Ollama with it.
 
+## The welcome window, later (2026-12-05)
+
+The decision is DECISIONS 2026-12-05, "A welcome window opens first".
+- **Give the note model the owner's name.** The transcript and the note still say You. Measure first whether naming the owner in the prompts changes the notes, and how a misheard name in the transcript is handled (PROGRESS, 2026-10).
+- **Offer the Windows account's name** in the name field, as a suggestion the owner can change.
+- **Tell a blocked microphone from a quiet room.** A quiet room here measured −96.5 dBFS, with no block of exact zeros. Measure what Windows sends when it keeps desktop apps from the microphone (exact zeros, or an error); if the two differ, the check can say which it is.
+- **Remember where the main window was** and its size, and open it there.
+- **Voice enrolment and the retention choice** belong in the welcome window when they come (BUILD.md §8.4, M4).
+
 ## From the competitor review (2026-11-10)
 The full list (100 features, with links) is in `private/research/reports/`.
 - **Switch the microphone during a recording.** The picker is locked while recording, so a headset that drops can't be swapped mid-call.

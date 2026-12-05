@@ -419,6 +419,12 @@ export function useEvra() {
     [saveSetting],
   );
 
+  /** What Evra calls the owner, tidied as Python keeps it; "" for no name. */
+  const setOwnerName = useCallback(
+    (name: string) => saveSetting({ owner_name: name }, async () => (await getApi()).set_owner_name(name)),
+    [saveSetting],
+  );
+
   const setNoteModel = useCallback(
     (model: string) => saveSetting({ note_model: model }, async () => (await getApi()).set_note_model(model)),
     [saveSetting],
@@ -471,6 +477,7 @@ export function useEvra() {
     dismissStartError,
     refreshMics,
     setTheme,
+    setOwnerName,
     setNoteModel,
     loadNoteModels,
     reloadSettings,

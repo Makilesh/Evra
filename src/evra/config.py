@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tomllib
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
@@ -19,6 +20,17 @@ Situation = Literal["call_headphones", "call_speakers", "in_person", "hybrid"]
 Retention = Literal["7d", "30d", "90d", "forever"]
 # Light by default; Dark or Match Windows ("system") in Settings (DECISIONS 2026-11-10)
 Theme = Literal["light", "dark", "system"]
+OWNER_NAME_MAX = 40  # what Evra calls the owner: a first name or a full one, in display type
+
+
+def clean_owner_name(raw: str) -> str | None:
+    """The owner's name as Evra keeps it: spaces collapsed, at most OWNER_NAME_MAX characters,
+    no control characters. "" says no name. None when it can't be kept as typed. A name is
+    content: it goes to the owner's window, never to a log."""
+    cleaned = " ".join(raw.split())
+    if len(cleaned) > OWNER_NAME_MAX or any(unicodedata.category(c) == "Cc" for c in cleaned):
+        return None
+    return cleaned
 
 
 class LlmSettings(BaseModel):
@@ -78,6 +90,8 @@ class Settings(BaseModel):
     live_transcript: bool = True
     audio_retention: Retention = "30d"
     theme: Theme = "light"
+    # what Evra calls the owner: asked in the welcome window, changed in Settings ("" = no name)
+    owner_name: str = ""
     llm: LlmSettings = Field(default_factory=LlmSettings)
     setup: SetupSettings = Field(default_factory=SetupSettings)
 
@@ -86,6 +100,12 @@ class Settings(BaseModel):
     def _known_theme(cls, value: object) -> object:
         """An unknown value means light: one stale value never resets the whole file."""
         return value if value in ("light", "dark", "system") else "light"
+
+    @field_validator("owner_name", mode="before")
+    @classmethod
+    def _kept_name(cls, value: object) -> object:
+        """A name that can't be kept means no name, and the rest of the file stays."""
+        return (clean_owner_name(value) if isinstance(value, str) else None) or ""
 
 
 def load_settings(path: Path) -> Settings:

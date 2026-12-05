@@ -19,6 +19,7 @@ from typing import Any, Literal, Protocol
 import structlog
 
 from evra.capture.devices import MicList, list_mics, refresh_devices
+from evra.capture.mic_check import LevelListener, MicCheck
 from evra.capture.sources import CaptureError
 from evra.config import LlmSettings, Settings, Theme, load_settings, save_settings
 from evra.llm.ollama import OllamaProvider
@@ -72,6 +73,21 @@ class Kit(Protocol):
     def close(self) -> None: ...
 
 
+class MicChecker(Protocol):
+    """The welcome window's mic check (`evra.capture.mic_check.MicCheck`)."""
+
+    @property
+    def running(self) -> bool: ...
+
+    def start(self, mic_name: str) -> None: ...
+
+    def stop(self) -> None: ...
+
+
+def _mic_check(on_level: LevelListener) -> MicChecker:
+    return MicCheck(on_level=on_level)
+
+
 class MeetingService:
     def __init__(
         self,
@@ -86,6 +102,7 @@ class MeetingService:
         device_refresher: Callable[[], None] = refresh_devices,
         idle_check_s: float = 60.0,
         slot: JobSlot | None = None,
+        mic_check_for: Callable[[LevelListener], MicChecker] = _mic_check,
     ) -> None:
         self._paths = paths
         self._settings = settings
@@ -108,6 +125,7 @@ class MeetingService:
         self._ticker: threading.Thread | None = None
         self._idle_check = idle_check_s
         self._idle_stop = threading.Event()
+        self._mic_check = mic_check_for(self._on_mic_level)
         threading.Thread(target=self._unload_when_idle, name="idle-unloader", daemon=True).start()
 
     @property
@@ -129,6 +147,17 @@ class MeetingService:
             lambda s: s.model_copy(update={"llm": s.llm.model_copy(update={"model": model})})
         )
 
+    def set_owner_name(self, name: str) -> bool:
+        """What Evra calls the owner, already cleaned (`config.clean_owner_name`); "" for none."""
+        return self._change_settings(lambda s: s.model_copy(update={"owner_name": name}))
+
+    def choose_mic(self, mic_name: str) -> bool:
+        """The microphone the next recording uses, by name ("" = Windows default), as the
+        rail's picker keeps it once a recording starts."""
+        if mic_name == self._settings.mic_name:
+            return True
+        return self._change_settings(lambda s: s.model_copy(update={"mic_name": mic_name}))
+
     def note_models(self) -> dict[str, Any]:
         """The models installed in Ollama. Asked with a short timeout: a settings list must
         never wait minutes for an Ollama that is starting or busy."""
@@ -145,15 +174,51 @@ class MeetingService:
             return self._payload()
 
     def list_mics(self) -> MicList:
-        """The mics as they are now. Devices are enumerated again only while nothing records:
-        re-enumerating closes open streams, so the lock keeps a Record from starting meanwhile."""
+        """The mics as they are now. Devices are enumerated again only while nothing records
+        and no mic is being checked: re-enumerating closes open streams, so the lock keeps a
+        Record from starting meanwhile."""
         with self._lock:
-            if self._state == "idle" and not self._closing:
+            if self._state == "idle" and not self._closing and not self._mic_check.running:
                 try:
                     self._refresh_devices()
                 except Exception as exc:
                     log.warning("devices_not_refreshed", error=type(exc).__name__)
         return self._list_mics()
+
+    # --- the welcome window's mic check ----------------------------------------------------
+
+    def check_mic(self, mic_name: str) -> dict[str, Any]:
+        """Measure `mic_name` ("" = Windows default): its loudness comes as `mic.level` events
+        until stop_mic_check, a Record or the window closing. Nothing is recorded. Refused
+        while a recording or a note runs ("busy"); a mic that can't be opened says why, with
+        the fix ("mic")."""
+        refused = self._check_refused()
+        if refused:
+            return {"ok": False, "reason": refused}
+        try:
+            self._mic_check.start(mic_name)
+        except CaptureError as exc:
+            log.info("mic_check_failed", error=type(exc).__name__)
+            return {"ok": False, "reason": "mic", "error": str(exc), "hint": exc.hint}
+        except Exception as exc:  # a sound stack that fails some other way: say so plainly
+            log.warning("mic_check_failed", error=type(exc).__name__)
+            return {"ok": False, "reason": "mic", "error": type(exc).__name__, "hint": ""}
+        refused = self._check_refused()  # a Record that started meanwhile ends the check
+        if refused:
+            self._mic_check.stop()
+            return {"ok": False, "reason": refused}
+        return {"ok": True}
+
+    def stop_mic_check(self) -> dict[str, Any]:
+        self._mic_check.stop()
+        return {"ok": True}
+
+    def _check_refused(self) -> str:
+        with self._lock:
+            return "closing" if self._closing else "" if self._state == "idle" else "busy"
+
+    def _on_mic_level(self, level: float) -> None:  # the mic check's thread
+        self._emit("mic.level", {"level": round(level, 3)})
 
     # --- recording -------------------------------------------------------------------------
 
@@ -164,6 +229,7 @@ class MeetingService:
         self._announce(payload)
         if refused:
             return {"ok": False, "reason": refused}
+        self._mic_check.stop()  # the welcome window's check lets go of the microphone
         try:
             self._kit.prepare()
             if self._is_closing():  # the window closed while speech recognition loaded
@@ -396,6 +462,7 @@ class MeetingService:
             self._closing = True
             recording = self._recording if self._state == "recording" else None
             self._recording = None
+        self._mic_check.stop()
         self._stop_ticker()
         if recording is not None:
             try:
