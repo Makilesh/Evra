@@ -282,6 +282,36 @@ components:
     typography: "{typography.code}"
     rounded: "{rounded.well}"
     padding: "10px 12px"
+  go-button:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.pad}"
+    rounded: "{rounded.block}"
+    height: "48px"
+  setup-journey-current:
+    backgroundColor: "{colors.chip-well}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.well}"
+    height: "40px"
+  setup-option:
+    rounded: "{rounded.block}"
+    padding: "14px 12px 15px"
+  setup-option-hover:
+    backgroundColor: "{colors.band}"
+  setup-option-chosen:
+    backgroundColor: "{colors.band-deep}"
+  setup-tick-box:
+    textColor: "{colors.pad}"
+    rounded: "{rounded.tab}"
+    height: "20px"
+  setup-gauge:
+    backgroundColor: "{colors.band-deep}"
+    height: "6px"
+  setup-gauge-fill:
+    backgroundColor: "{colors.rule}"
+  stamp-line:
+    textColor: "{colors.rule}"
+    rounded: "{rounded.stamp}"
+    padding: "4px 9px 3px"
 ---
 
 # Design System: Evra
@@ -303,7 +333,7 @@ The world runs in light and dark. Light is the default; Dark, or Match Windows (
 - State shown as filled areas in band greens, never as outlines.
 - Red only while recording.
 - Condensed uppercase display face for structure; Libre Franklin at 15px for reading and 13px for metadata.
-- Provenance as one rotated rubber-stamp mark.
+- Provenance as a rotated rubber-stamp mark: Evra's own word on what it did, or suggests, on this PC.
 
 ## Colors
 
@@ -350,7 +380,8 @@ A one-green palette: the pad and its bands, a deeper rail, a deep green rule, gr
 ### Hierarchy
 - **Display** (800, clamp(2.25rem, 4.6vw, 3.75rem), 0.95): the meeting title, a page's title (Open promises, Settings, a chat's title) and the welcome title; balanced, at most two lines, max 18ch on the welcome.
 - **Wordmark** (800, 30px, 1): the app name at the top of the rail.
-- **Timer** (700, 28px, 32px, tabular): the elapsed time on the red record block.
+- **Timer** (700, 28px, 32px, tabular): the elapsed time on the red record block, and the share downloaded on first-run setup.
+- **Setup name** (700, 28px/30px, 0.05em, uppercase): a setup's name on first-run setup (Best, Light, Transcripts only), the timer's size in the caps face, so a choice reads at a glance from across its row.
 - **Caps head** (700, 15px/18px, 0.05em, uppercase): note section heads (rule green), the stamp's first line, the writing and failed row titles, the Chats list's head.
 - **Caps speaker** (700, 14px, 0.05em, uppercase): speaker names in quotes and at each transcript turn, "From your notes" before the owner's own line, the "where it came from" column head, "Listening…", day heads in the rail and in the Chats list.
 - **Caps label** (700, 13px/16px, 0.05em, uppercase): small rail labels (Microphone, Recording), and in muted ink the groups within the Assistant's list answers (You promised, They promised).
@@ -388,7 +419,7 @@ Flat. There are no drop shadows anywhere. Depth comes from tonal areas: the gree
 
 ## Shapes
 
-Gently rounded, never pill-shaped except for dots and meters (the level meters and the Assistant's context meter). Small marks (time tabs, Jump to latest, keyboard hint) and inline code take 4px; the stamp 7px; buttons, sheet rows, the Assistant's chats and the sides of its switch 8px; wells (the switch, the field, code blocks) and banners 10px; the record block and rail meeting items 11px. A selected meeting is rounded on its left side only, so it opens into the pad. Recording and live indicators are full circles (8px and 12px). The stamp is the one rotated shape (-1.2deg), laid flat and wrapping when the window is narrow.
+Gently rounded, never pill-shaped except for dots and meters (the level meters and the Assistant's context meter). Small marks (time tabs, Jump to latest, keyboard hint) and inline code take 4px; the stamp 7px; buttons, sheet rows, the Assistant's chats and the sides of its switch 8px; wells (the switch, the field, code blocks) and banners 10px; the record block, rail meeting items and the setups to choose from on first-run setup 11px (a skeleton standing in for them too). A selected meeting is rounded on its left side only, so it opens into the pad. Recording and live indicators are full circles (8px and 12px). Stamps are the one rotated shape (-1.2deg), laid flat and wrapping when the window is narrow.
 
 ## Components
 
@@ -396,6 +427,7 @@ Gently rounded, never pill-shaped except for dots and meters (the level meters a
 - **Shape:** gently curved (8px); the record button and record block 11px.
 - **Primary:** green-black ink fill with pad-coloured text, semibold, 8px 16px (Write note, Retry, banner action, Ask, Ask again); hover lightens the ink to 88%.
 - **Primary, disabled:** ink at 40% with the same pad-coloured text and no hover (Ask and Ask again while an answer is being written or the meeting is recording).
+- **Go:** the record button's shape for a page's one decisive action: 48px tall (44px on short windows), 11px radius, ink fill, pad-coloured semibold words, 20px left and 16px right, then a 16px arrow that moves 3px right on hover (Set up {name} and Open Evra on first-run setup). Disabled, ink at 40%.
 - **Record:** full rail width, 48px tall (44px on short windows), ink fill, a 12px red dot then the word. While busy it is disabled and shows the stage; while a note is being written it fills rule green.
 - **Recording block:** the record button becomes a red-filled block (rec-fill) with a "Recording" caps label, the running timer, a warm-white Stop button (36px) and two level meters (you, them).
 - **Copy as Markdown:** band fill, 13px semibold with a 16px icon, 6px 12px; hover fills band-deep; the label changes to Copied or the failure text for 2 seconds, and the icon with it (a check, or an alert circle). Folded on a narrow strip, it is the icon alone, 40 by 32px, as tall as unfolded.
@@ -462,7 +494,7 @@ Asking about the meetings, or anything, in chats that are kept, on a page on the
 **Read out.** A screen reader hears "Writing…" when an answer starts and "Answer ready" when it lands, never its words as they arrive.
 
 ### Stamp (signature)
-Provenance as one mark: a 2px rule-green bordered box, 7px radius, rotated -1.2deg, in rule green, with a caps first line ("written on this PC"), the model, and the number of points checked against the transcript. Shown only once a note is settled.
+Provenance as a mark: a 2px rule-green bordered box, 7px radius, rotated -1.2deg, in rule green, with a caps first line ("written on this PC"), the model, and the number of points checked against the transcript. Shown only once a note is settled. A stamp is Evra vouching for something on this PC, so first-run setup stamps twice: a one-line stamp, "Suggested for this PC" (4px 9px 3px), on the suggested setup, drawn in deep rule green on a chosen row; and, at the end, "Set up on this PC" with the note model and where it runs. Both are pressed in: each comes down from 1.4 times its size at -7deg and settles at -1.2deg over 460ms; on a narrow window it fades in flat.
 
 ### Banner
 A notice that fills its row in band-deep, 10px radius, 12px 16px: a semibold message, an optional hint in ink at 80%, at most one primary action and an optional close.
@@ -471,10 +503,27 @@ A notice that fills its row in band-deep, 10px radius, 12px 16px: a semibold mes
 A page on the pad, never a dialog: the display title with a close icon button at the top right, then one row per setting on the timed rule. Closing it (or Esc) goes back to the page it was opened from, the Assistant's open chat too. Each row has a detent, a caps head in rule green, an optional 13px muted line and its control. Theme shows the window in miniature, drawn in each theme's own tokens (the `.light` and `.dark` scopes); Match Windows shows both, split on a diagonal. The chosen option fills band-deep with a check, hover fills band. The note model is a band-filled select; when Ollama can't be asked it is disabled, with the reason and a Check again link. Changes apply at once; one that could not be saved shows a banner. A setting appears only when its feature exists. AI models names the setup and the engine it runs on, or a run's progress in bytes, with one band button: Change setup, Set up AI models (after Set up later or Transcripts only) or Show setup (while a run is going, stopped or failed). With Evra's own engine, the note model's texts speak of it, never of starting Ollama or `ollama pull`.
 
 ### First-run setup
-A page on the pad, shown instead of the app until setup is done or put off, and opened again from Settings → AI models (then with a close icon button). The display title "Set up Evra", a lead of two lines, then three rows on the timed rule: This PC (card, memory as sold, free disk), Choose a setup, and AI engine. While the PC is looked at, each row holds a skeleton in band at its final height, breathing only when motion is allowed. Setups are labels around hidden radios in a radiogroup: a semibold name, a caps "Suggested" tag in rule green on the suggested one, a muted line saying what the setup gives and where it runs (or why it can't run here), and a facts line (model · Downloads size · Needs size free when the disk is short). The chosen setup fills band-deep with a check; one this PC can't run, or the disk has no room for, has its name in muted ink, no hover, and can't be chosen. Below: the primary "Set up {name}", "Set up later" as a quiet text button on first run, and one muted line saying where the files come from. Running, the rows are the steps: a detent that becomes a check when the step is done, band fill on the active one, a 4px progress bar under its name, "X of Y · Z/s" at the right, and the total with the time left above them; Stop is a secondary button. The end says where notes run, offers the lighter setup in a banner when the check was slow, and opens the app with one primary button. A failure or a stop is one banner with one action (Try again, Resume), with Choose another setup and Set up later beside it. Focus goes to the heading at each change of phase. With transcripts only, chosen or put off, a meeting's note tab says no AI model is set up, in muted ink, with "Set up AI models" as a band button where Write note would be; Settings shows no Note model row.
+Evra's first sheet: it looks at this PC, measures each setup against it, downloads only once the owner chooses, and stamps the result. Shown instead of the app until setup is done or put off, and opened again from Settings → AI models.
+
+**The rail.** On first run the page has a rail of its own, drawn as the app's: the wordmark and claim at the top, and at the foot, in 13px rail ink, where the files come from (the claim stays on short windows too: this rail has the room the app's doesn't). Between them, the way through setup as an ordered list named Setup: Look at this PC, Choose a setup, Download, Check it works, Ready to record. Each is a 40px row (10px radius, 15px semibold) with a 16px mark. Waiting: rail-ink words and a hollow 10px square. Current: the rail-well fill, ink words, a solid rule-green square that pulses every 1.6s while a run downloads, and aria-current. Done: ink words and a rule-green check that draws itself in. Stopped or failed: the current row with a rail-ink square that doesn't pulse. A 2px line joins the marks, in rail edge where setup hasn't been and in rule green as far as it has got, drawn on over 600ms. From Settings the page sits on the pad beside the app's own rail, with a close icon button at the top right and where the files come from under the rows.
+
+**The sheet and its bar.** The pad scrolls, its last 28px fading out, above a bar that doesn't: the page's actions are always in view, as the Assistant's box is. Each phase comes in with the 6px fade-up and gives its heading the focus.
+
+**Choosing.** The display title "Set up Evra", the lead, then three rows on the timed rule. On a short window the lead is read out only and the rows close up, so the suggested setup and its fit are in the first view.
+- *This PC:* three facts, each a 16px rule-green icon (a graphics card, a memory stick, a disk) and semibold words: the card with its graphics memory (the size kept on the line of the card name's last word), memory as sold (Windows' figure rounded up to an even number of GB) and the free disk. They arrive 90ms apart, landing at 800 weight and settling to 600.
+- *Choose a setup:* a radiogroup of rows (11px radius, 14px 12px 15px): hover fills band, the chosen one band-deep; one this PC can't run, or the disk has no room for, is muted, with no hover, and can't be chosen. Each row has a tick box (the Done box at 20px), the setup's name in caps at 28px, and what it gives in 15px ink at 85%. Beside them (under them on a list narrower than 40rem) is its fit: a 13px caps label (Graphics memory, or Memory when it runs on the processor), "{need} of {have} GB" in 13px semibold tabular figures, a 6px meter (band-deep, pad on the chosen row) filled rule green to the share it takes, how quick a note is there, and the facts line (model · Downloads size · Needs size free when the disk is short). A setup this PC can't run fills its meter in muted ink, says "Needs {n} GB" and then what this PC has instead: its graphics memory, no graphics card for AI, or a processor too old. On band-deep, the quiet lines are ink at 80%. The suggested setup carries the one-line stamp. Rows arrive 90ms apart and each fit fills over 800ms as its row lands. The radio is named by the setup's name alone; its stamp, blurb and fit describe it.
+- *AI engine:* one line on the engine Evra uses (its own copy and its download, or the Ollama already on this PC); when an installed Ollama isn't running, a 13px muted line says so, with Check again.
+
+While the PC is looked at, each row holds a skeleton in band at its final height, breathing only when motion is allowed, and one status line says so to a screen reader. The bar holds Go ("Set up {name}"), the chosen setup's download in 13px muted tabular figures, and on first run "Set up later" as a quiet button at its far end; a refusal shows as a banner above them.
+
+**Running.** "Setting up {name}", the share of all downloads in the timer style (28px condensed bold, tabular figures) with "X of Y · time left" beside it and a 6px meter under them (named All downloads), then the steps on the rule, in a list named for what setup downloads and checks. Each step has its name (and model), a 13px muted line on what it is for, and its size at the right; on a failed step, filled band-deep, those quiet lines are ink at 80%. The rule is rule green at 30%, drawn solid down to each finished step over 600ms as its check draws itself in. Each step's state is read out after its name, and the active one is the current step. The active step fills band (8px radius, as a sheet row) and pulses its square, a 28px stretch runs down the faint rule below it, and a download shows a 4px meter with "X of Y · Z/s" at the right. Stop is a band button, with "Stopping keeps what's downloaded." beside it.
+
+**The end.** "Evra is ready", with the stamp pressed in at the top right: "Set up on this PC", the note model, and where it runs (on the graphics card, partly on it, or on the processor). The lead says what that means for each note; a banner offers the lighter setup when the check was slow; Go reads "Open Evra" (from Settings, "Done" with no arrow). A failure or a stop is one banner with one action (Try again, Resume), the steps under it, and Choose another setup and Set up later as quiet buttons in the bar.
+
+With transcripts only, chosen or put off, a meeting's note tab says no AI model is set up, in muted ink, with "Set up AI models" as a band button where Write note would be; Settings shows no Note model row.
 
 ### Icons
-Authored inline SVG at 16px with a single 1.5px round-capped stroke in the text colour. The Assistant adds four in the same hand: a speech bubble with two lines inside (the rail item and Chats), a plus (New chat), a circular arrow (Regenerate) and a down arrow (Jump to latest, drawn at 12px, as the Steps chevron is).
+Authored inline SVG at 16px with a single 1.5px round-capped stroke in the text colour. The Assistant adds four in the same hand: a speech bubble with two lines inside (the rail item and Chats), a plus (New chat), a circular arrow (Regenerate) and a down arrow (Jump to latest, drawn at 12px, as the Steps chevron is). First-run setup adds four: a graphics card, a memory stick and a disk (This PC's facts, in rule green), and a right arrow (after Go's words). The check's stroke has a path length of 1, so it can draw itself in.
 
 ## Do's and Don'ts
 
@@ -483,12 +532,12 @@ Authored inline SVG at 16px with a single 1.5px round-capped stroke in the text 
 - **Do** show hover, focus, progress, failure and selection by filling the whole row or block (band, band-deep, pad).
 - **Do** keep Libre Franklin at 15px/23px for reading and 13px for metadata, and use the condensed bold uppercase face (0.05em) for titles, heads, speakers and labels. Code in a General answer is the one exception: the system monospace at 13px.
 - **Do** use tabular figures for every time, duration and count.
-- **Do** keep motion on cubic-bezier(0.16, 1, 0.3, 1) at 140ms for state changes, and wrap anything longer in a reduced-motion check. The set: buttons move 1px down while pressed; a meeting, Settings, the Assistant and the welcome fade up 6px over 260ms when they open; the welcome steps follow 90ms apart; the recording pip and the listening dot pulse every 1.6s. Nothing moves because the pad scrolled.
+- **Do** keep motion on cubic-bezier(0.16, 1, 0.3, 1) at 140ms for state changes, and wrap anything longer in a reduced-motion check. The set: buttons move 1px down while pressed; a meeting, Settings, the Assistant and the welcome fade up 6px over 260ms when they open; the welcome steps follow 90ms apart; the recording pip and the listening dot pulse every 1.6s. On first-run setup, the stamps press in, each setup's fit fills as its row arrives, checks draw themselves in over 320ms, This PC's facts land heavy and settle, the rule (in the rail and down the steps) is drawn on over 600ms as each step is done, and the step coming in pulses its mark. Nothing moves because the pad scrolled.
 - **Do** give every token its dark value under the same name, and check both modes.
 
 ### Don't:
 - **Don't** use red for anything but recording; errors and failures fill band-deep.
-- **Don't** mark state with a thin outline; the only outlines are the focus ring and the rule-green marks drawn in the rule's own line (time tabs, Jump to latest, stamp, keyboard hint).
+- **Don't** mark state with a thin outline; the only outlines are the focus ring and the rule-green marks drawn in the rule's own line (time tabs, Jump to latest, stamp, keyboard hint, the Done box and setup's tick box and waiting marks).
 - **Don't** add drop shadows or floating cards.
 - **Don't** put a small label above a heading.
 - **Don't** add text sizes between 13px and 15px or above 15px for reading text.

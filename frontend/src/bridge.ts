@@ -445,6 +445,10 @@ export interface SetupOption {
   embedding_model: string;
   /** The note model's download, 0 when it is on this PC already. */
   note_mb: number;
+  /** What it needs to run (MiB, as Windows reports them): graphics memory on the card, and PC
+   * memory on the processor (0 when it is never run there). Both 0 for transcripts only. */
+  need_gpu_mb: number;
+  need_ram_mb: number;
 }
 
 export interface SetupCheck {

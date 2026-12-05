@@ -52,7 +52,7 @@ export function CopyIcon(props: IconProps) {
 export function CheckIcon(props: IconProps) {
   return (
     <Icon {...props}>
-      <path d="M3 8.5l3 3 7-7" />
+      <path d="M3 8.5l3 3 7-7" pathLength={1} />
     </Icon>
   );
 }
@@ -139,6 +139,43 @@ export function DownIcon(props: IconProps) {
   return (
     <Icon width={12} height={12} {...props}>
       <path d="M8 3v9.25M4.25 8.5L8 12.25l3.75-3.75" />
+    </Icon>
+  );
+}
+
+// First-run setup: the parts of the PC a setup is measured against, and Set up's arrow.
+export function CardIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="1.75" y="4" width="12.5" height="7.5" rx="1.25" />
+      <circle cx="6.25" cy="7.75" r="1.9" />
+      <path d="M10.25 6.25h1.75M10.25 9.25h1.75M4 11.5v1.75M9 11.5v1.75" />
+    </Icon>
+  );
+}
+
+export function MemoryIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="1.75" y="4.75" width="12.5" height="6" rx="1" />
+      <path d="M4.75 7v1.5M8 7v1.5M11.25 7v1.5M3.75 10.75v1.75M6.25 10.75v1.75M9.75 10.75v1.75M12.25 10.75v1.75" />
+    </Icon>
+  );
+}
+
+export function DiskIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <ellipse cx="8" cy="4.25" rx="5.25" ry="1.75" />
+      <path d="M2.75 4.25v7.5c0 .97 2.35 1.75 5.25 1.75s5.25-.78 5.25-1.75v-7.5M2.75 8c0 .97 2.35 1.75 5.25 1.75S13.25 8.97 13.25 8" />
+    </Icon>
+  );
+}
+
+export function ArrowIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M2.75 8h10.5M9.25 4l4 4-4 4" />
     </Icon>
   );
 }

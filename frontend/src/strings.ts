@@ -336,12 +336,7 @@ export const strings = {
     best: "The larger model, with the most reliable answers about your meetings.",
     light: "A smaller model: notes close to Best's, but less reliable answers.",
   } as Record<string, string>,
-  setupWhere: {
-    gpu: "On the graphics card, a note in a minute or two.",
-    cpu: "On the processor, a long call's note can take 15 minutes or more.",
-  },
   transcriptsWhere: "Record and read transcripts on this PC. No AI notes or answers until you add a model.",
-  tooMuch: "Needs more graphics memory than this PC has.",
   noEngineHere: `${APP} can't run AI models on this kind of PC yet.`,
   needsDisk: (size: string) => `Needs ${size} free on the disk.`,
   suggested: "Suggested",
@@ -356,6 +351,50 @@ export const strings = {
   setUpLater: "Set up later",
   setupClose: "Close setup",
   setupFinePrint: "The models come from the Ollama library and the engine from Ollama's own release. Every file is checked before use.",
+  /** First run's rail: the app's name, then where setup has got to. */
+  appName: APP,
+  setupJourneyLabel: "Setup",
+  setupJourney: ["Look at this PC", "Choose a setup", "Download", "Check it works", "Ready to record"],
+  /** No break inside "GPU · 12 GB" (no-break spaces): a long card name wraps before its last word. */
+  pcCard: (name: string, size: string) =>
+    `${name.replace(/ (?=\S+$)/, "\u00a0")}\u00a0·\u00a0${size.replace(" ", "\u00a0")}`,
+  pcNoCard: "No graphics card for AI",
+  pcMemory: (size: string) => `${size} memory`,
+  pcFree: (size: string) => `${size} free on disk`,
+  /** The fit: how much of this PC's graphics memory (or memory) a setup needs. */
+  gaugeCard: "Graphics memory",
+  gaugeMemory: "Memory",
+  /** Under the fit: how long a note takes where the setup runs, or why it can't run here. */
+  setupSpeed: {
+    gpu: "A note in a minute or two.",
+    cpu: "On the processor, a long call's note can take 15 minutes or more.",
+  },
+  tooMuch: (have: string) => `This PC has ${have} GB.`,
+  noCardHere: "This PC has no graphics card for AI.",
+  oldProcessor: "This PC's processor is too old to run it.",
+  gaugeOf: (need: string, have: string) => `${need} of ${have} GB`,
+  gaugeOver: (need: string) => `Needs ${need} GB`,
+  noAiModel: "No AI model",
+  suggestedHere: "Suggested for this PC",
+  setUpHere: "Set up on this PC",
+  stampWhere: {
+    gpu: "On the graphics card",
+    partial: "Partly on the graphics card",
+    cpu: "On the processor",
+  } as Record<string, string>,
+  stepPurposes: {
+    speech: "Turns what's said into text, on this PC.",
+    engine: `Runs the AI models on this PC, only for ${APP}.`,
+    note_model: "Writes each meeting's note and answers your questions.",
+    embedding_model: "Finds the meetings that answer a question.",
+    check: "Makes sure each model runs on this PC.",
+  } as Record<SetupStepKind, string>,
+  setupProgress: "All downloads",
+  setupParts: "What setup downloads and checks",
+  /** A step's state, read out after its name: its mark shows it. */
+  stepStates: { waiting: "not started", active: "in progress", done: "done", failed: "failed" } as Record<string, string>,
+  percent: (n: number) => `${n}%`,
+  stopKeeps: "Stopping keeps what's downloaded.",
   settingUp: (name: string) => `Setting up ${name}`,
   stepNames: {
     speech: "Speech models",
@@ -372,10 +411,11 @@ export const strings = {
   stopSetup: "Stop",
   stoppingSetup: "Stopping…",
   setupDone: `${APP} is ready`,
+  /** Under the done stamp (which says where the model runs): what that means for each note. */
   setupDoneWhere: {
-    gpu: "Notes run on the graphics card.",
-    partial: "Notes run partly on the graphics card, so each takes a little longer.",
-    cpu: "Notes run on the processor, so each takes several minutes.",
+    gpu: "Each meeting's note is ready a minute or two after it ends.",
+    partial: "Part of the model runs on the processor, so each note takes a little longer.",
+    cpu: "The model runs on the processor, so each note takes several minutes.",
   } as Record<string, string>,
   setupDoneTranscripts: `Recordings are transcribed on this PC. You can add AI notes later in Settings.`,
   lighterOffer: (name: string) => `${name} would write notes faster on this PC.`,

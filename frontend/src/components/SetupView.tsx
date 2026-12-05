@@ -1,7 +1,7 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { SetupCheck, SetupOption, SetupRun, SetupStep } from "@/bridge";
 import { Banner } from "@/components/Banner";
-import { CheckIcon, CloseIcon } from "@/components/icons";
+import { ArrowIcon, CardIcon, CheckIcon, CloseIcon, DiskIcon, MemoryIcon } from "@/components/icons";
 import { size, sizeOfBytes, strings } from "@/strings";
 import type { Setup } from "@/useSetup";
 
@@ -31,15 +31,31 @@ function phaseOf(run: SetupRun | null): Phase {
   return run.state;
 }
 
-// First-run setup: a short page on the same timed rule as Settings. It looks at the PC,
-// suggests a setup, and downloads only after the owner chooses one; each download is a row on
-// the rule with its own progress, and the check at the end says where notes will run.
+/** Memory as sold: Windows reports a little less than the 16 or 32 GB on the box. */
+const memoryGb = (ramMb: number) => Math.ceil(ramMb / 1024 / 2) * 2;
+
+/** Graphics memory as people say it: Windows' MiB as "12", "11" or "5.5" (GB). */
+function gib(mib: number): string {
+  const value = mib / 1024;
+  return String(value >= 9.95 ? Math.round(value) : Math.round(value * 10) / 10);
+}
+
+/** How far setup has got, for the rail: looking, choosing, downloading, checking, ready. */
+function reached(phase: Phase, run: SetupRun | null, looked: boolean): number {
+  if (phase === "choose") return looked ? 1 : 0;
+  if (phase === "done") return 4;
+  const check = run?.steps.find((step) => step.kind === "check");
+  return check && check.state !== "waiting" ? 3 : 2;
+}
+
+// First-run setup, laid out as Evra's first sheet: it looks at the PC, measures each setup
+// against it, and downloads only after the owner chooses one; the rule is drawn as each part
+// arrives, and the end is stamped. On first run it has the app's own rail, which tracks how far
+// setup has got; from Settings it is a page on the pad.
 export function SetupView({ setup, firstRun, onClose, onFinished }: SetupViewProps) {
   const { state, check: look } = setup;
   const phase = phaseOf(state.run);
-  const heading = useRef<HTMLHeadingElement>(null);
 
-  useEffect(() => heading.current?.focus(), [phase]);
   // Look at the PC each time the choices show: as the page opens, and after a run, whose
   // downloads change what is left to download.
   useEffect(() => {
@@ -47,55 +63,168 @@ export function SetupView({ setup, firstRun, onClose, onFinished }: SetupViewPro
   }, [phase, look]);
 
   const run = state.run;
-  const title =
-    phase === "choose" ? strings.setupTitle : phase === "done" ? strings.setupDone : strings.settingUp(nameOf(run?.profile ?? ""));
-
+  const frame = { firstRun, onClose };
+  const page =
+    phase === "choose" ? (
+      <Chooser setup={setup} {...frame} />
+    ) : run === null ? null : phase === "running" ? (
+      <Running run={run} speed={state.speed} onStop={() => void setup.stop()} {...frame} />
+    ) : phase === "done" ? (
+      <Finished
+        run={run}
+        check={state.check}
+        onOpen={onFinished}
+        onSwitch={(id) => void setup.start(id)}
+        {...frame}
+      />
+    ) : (
+      <Ended
+        run={run}
+        onAgain={() => void setup.start(run.profile)}
+        onChoose={setup.choose}
+        onLater={() => void setup.skip()}
+        {...frame}
+      />
+    );
+  if (!firstRun) return page;
   return (
-    <div className="enter h-full overflow-y-auto">
-      <div className="measure-pad px-[var(--gutter)] pt-[30px] pb-10">
-        <header className="flex items-start justify-between gap-6">
-          <h1
-            ref={heading}
-            tabIndex={-1}
-            className="font-display text-[clamp(2.25rem,4.6vw,3.75rem)] leading-[0.95] font-extrabold text-balance outline-none"
-          >
-            {title}
-          </h1>
-          {!firstRun && (
-            <button
-              type="button"
-              aria-label={strings.setupClose}
-              title={strings.closeHint}
-              onClick={onClose}
-              className="mt-[0.15em] inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-band hover:text-ink"
-            >
-              <CloseIcon />
-            </button>
-          )}
-        </header>
-        {phase === "choose" ? (
-          <Chooser setup={setup} firstRun={firstRun} />
-        ) : run === null ? null : phase === "running" ? (
-          <Running run={run} speed={state.speed} onStop={() => void setup.stop()} />
-        ) : phase === "done" ? (
-          <Finished run={run} firstRun={firstRun} onOpen={onFinished} onSwitch={(id) => void setup.start(id)} />
-        ) : (
-          <Ended
-            run={run}
-            firstRun={firstRun}
-            onAgain={() => void setup.start(run.profile)}
-            onChoose={setup.choose}
-            onLater={() => void setup.skip()}
-          />
-        )}
-      </div>
+    <div className="grid h-full grid-cols-[var(--rail-w)_minmax(0,1fr)]">
+      <SetupRail
+        at={reached(phase, run, state.check !== null)}
+        live={phase === "running"}
+        stalled={phase === "stopped" || phase === "failed"}
+      />
+      <div className="min-h-0 min-w-0">{page}</div>
     </div>
+  );
+}
+
+// --- the frame: the sheet scrolls, its actions stay at its foot ---------------------------------
+
+interface FrameProps {
+  firstRun: boolean;
+  onClose: () => void;
+}
+
+function Frame({
+  title,
+  stamp,
+  actions,
+  firstRun,
+  onClose,
+  children,
+}: FrameProps & { title: string; stamp?: ReactNode; actions: ReactNode; children: ReactNode }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []); // each phase is a frame of its own
+  return (
+    <div className="enter flex h-full min-h-0 flex-col">
+      <div className="setup-sheet min-h-0 flex-1 overflow-y-auto">
+        <div className="px-[var(--gutter)] pt-[30px] pb-9 short:pt-5">
+          <header className="flex max-w-[46rem] items-start justify-between gap-6">
+            <h1
+              ref={heading}
+              tabIndex={-1}
+              className="font-display text-[clamp(2.25rem,4.6vw,3.75rem)] leading-[0.95] font-extrabold text-balance outline-none"
+            >
+              {title}
+            </h1>
+            {(stamp || !firstRun) && (
+              // the stamp at the top right, as on a note, with Close after it from Settings
+              <div className="flex shrink-0 items-start gap-3">
+                {stamp}
+                {!firstRun && (
+                  <button
+                    type="button"
+                    aria-label={strings.setupClose}
+                    title={strings.closeHint}
+                    onClick={onClose}
+                    className="mt-[0.15em] inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-band hover:text-ink"
+                  >
+                    <CloseIcon />
+                  </button>
+                )}
+              </div>
+            )}
+          </header>
+          {children}
+        </div>
+      </div>
+      <div className="setup-bar shrink-0 px-[var(--gutter)] pt-1 pb-6 short:pb-4">{actions}</div>
+    </div>
+  );
+}
+
+/** The one big action at the foot: Set up, Open. */
+function GoButton({ label, disabled = false, arrow = true, onClick }: { label: string; disabled?: boolean; arrow?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="setup-go inline-flex h-12 items-center gap-2.5 rounded-[11px] bg-ink pr-4 pl-5 font-semibold text-pad hover:bg-ink/88 disabled:cursor-not-allowed disabled:bg-ink/40 short:h-11"
+    >
+      {label}
+      {arrow && <ArrowIcon />}
+    </button>
+  );
+}
+
+function QuietButton({ label, onClick, push = false }: { label: string; onClick: () => void; push?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={
+        "h-8 rounded-lg px-1.5 text-[13px] font-medium text-muted hover:bg-band hover:text-ink" + (push ? " ml-auto" : "")
+      }
+    >
+      {label}
+    </button>
+  );
+}
+
+// --- the rail on first run ------------------------------------------------------------------
+
+function SetupRail({ at, live, stalled }: { at: number; live: boolean; stalled: boolean }) {
+  return (
+    <aside className="flex h-full min-h-0 flex-col bg-chip shadow-[inset_-1px_0_0_var(--chip-edge)]">
+      <div className="px-[18px] pt-[22px] short:pt-3.5">
+        <p className="font-display text-[30px] leading-none font-extrabold">{strings.appName}</p>
+        <p className="mt-1.5 text-[13px] leading-[18px] text-chip-ink">{strings.claim}</p>
+      </div>
+      <ol
+        aria-label={strings.setupJourneyLabel}
+        className="setup-journey mx-2 mt-8 short:mt-4"
+        style={{ "--reached": at } as CSSProperties}
+      >
+        {strings.setupJourney.map((label, index) => {
+          const state = index < at ? "done" : index === at ? (stalled ? "stalled" : "current") : "waiting";
+          return (
+            <li
+              key={label}
+              data-state={state}
+              data-live={(live && index === at) || undefined}
+              aria-current={index === at ? "step" : undefined}
+            >
+              <span className="journey-mark" aria-hidden="true">
+                {state === "done" && <CheckIcon className="draw-in" />}
+              </span>
+              {label}
+              {state === "done" && <span className="sr-only">{`, ${strings.stepStates.done}`}</span>}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="mt-auto px-[18px] pt-6 pb-5 text-[13px] leading-[18px] text-chip-ink short:pt-4 short:pb-3.5">
+        {strings.setupFinePrint}
+      </p>
+    </aside>
   );
 }
 
 // --- choosing ------------------------------------------------------------------------------
 
-function Chooser({ setup, firstRun }: { setup: Setup; firstRun: boolean }) {
+function Chooser({ setup, firstRun, onClose }: FrameProps & { setup: Setup }) {
   const { check, checking, checkFailed, refusal } = setup.state;
   const ids = useId();
   const [picked, setPicked] = useState("");
@@ -103,13 +232,35 @@ function Chooser({ setup, firstRun }: { setup: Setup; firstRun: boolean }) {
   const pickedOption = check?.options.find((one) => one.id === picked);
   const chosen = pickedOption && usable(pickedOption) ? picked : (check?.recommended ?? "");
   const option = check?.options.find((one) => one.id === chosen);
+  const ready = option !== undefined && usable(option);
   const busy = checking && !check;
 
-  return (
+  const actions = (
     <>
-      <p className="mt-4 max-w-[36rem] text-ink/85">{strings.setupLead}</p>
+      {refusal && (
+        <div className="mb-2 basis-full">
+          <Banner message={strings.setupRefusals[refusal]} />
+        </div>
+      )}
+      <GoButton
+        label={strings.setUpChoice(nameOf(chosen || check?.recommended || ""))}
+        disabled={!ready}
+        onClick={() => void setup.start(chosen)}
+      />
+      {ready && (
+        <span className="text-[13px] leading-5 text-muted tabular-nums">
+          {option.download_mb > 0 ? strings.downloads(size(option.download_mb)) : strings.nothingToDownload}
+        </span>
+      )}
+      {firstRun && <QuietButton label={strings.setUpLater} onClick={() => void setup.skip()} push />}
+    </>
+  );
+
+  return (
+    <Frame title={strings.setupTitle} actions={actions} firstRun={firstRun} onClose={onClose}>
+      <p className="mt-4 max-w-[36rem] text-ink/85 short:sr-only">{strings.setupLead}</p>
       {checkFailed && (
-        <div className="mt-5 max-w-[42rem]">
+        <div className="mt-5 max-w-[46rem]">
           <Banner
             message={strings.checkFailed}
             hint={strings.checkFailedHint}
@@ -117,60 +268,55 @@ function Chooser({ setup, firstRun }: { setup: Setup; firstRun: boolean }) {
           />
         </div>
       )}
-      <ol className="mt-8 max-w-[42rem]" aria-busy={busy}>
+      {/* one status for the look, rendered from the start so a screen reader hears it change */}
+      <p role="status" className="sr-only">
+        {busy ? strings.checkingPc : ""}
+      </p>
+      <ol className="mt-7 max-w-[46rem] short:mt-4" aria-busy={busy}>
         <Row id={`${ids}-pc`} title={strings.setupThisPc}>
-          {check ? <PcLine check={check} /> : <Skeleton lines={1} />}
+          {check ? <PcFacts check={check} /> : <Skeleton lines={1} />}
         </Row>
         <Row id={`${ids}-choose`} title={strings.setupChoose}>
           {check ? (
             <Options labelledBy={`${ids}-choose`} check={check} chosen={chosen} onChoose={setPicked} />
           ) : (
-            <Skeleton lines={4} tall />
+            <Skeleton lines={3} tall />
           )}
         </Row>
         <Row id={`${ids}-engine`} title={strings.setupEngineHead} last>
           {check ? <EngineLine check={check} chosen={chosen} onCheck={() => void setup.check()} /> : <Skeleton lines={1} />}
         </Row>
       </ol>
-      {refusal && (
-        <div className="mt-5 max-w-[42rem]">
-          <Banner message={strings.setupRefusals[refusal]} />
-        </div>
-      )}
-      <div className="mt-6 flex flex-wrap items-center gap-3 pl-[3rem]">
-        <button
-          type="button"
-          disabled={!option || !usable(option)}
-          onClick={() => void setup.start(chosen)}
-          className="rounded-lg bg-ink px-4 py-2 font-semibold text-pad hover:bg-ink/88 disabled:cursor-not-allowed disabled:bg-ink/40"
-        >
-          {strings.setUpChoice(nameOf(chosen || check?.recommended || ""))}
-        </button>
-        {firstRun && (
-          <button
-            type="button"
-            onClick={() => void setup.skip()}
-            className="h-8 rounded-lg px-1.5 text-[13px] font-medium text-muted hover:bg-band hover:text-ink"
-          >
-            {strings.setUpLater}
-          </button>
-        )}
-      </div>
-      <p className="mt-4 max-w-[36rem] pl-[3rem] text-[13px] leading-5 text-muted">{strings.setupFinePrint}</p>
-    </>
+      {!firstRun && <p className="mt-7 max-w-[36rem] pl-[3rem] text-[13px] leading-5 text-muted">{strings.setupFinePrint}</p>}
+    </Frame>
   );
 }
 
-function PcLine({ check }: { check: SetupCheck }) {
+// This PC: its graphics card, memory and free disk, each landing as it is read.
+function PcFacts({ check }: { check: SetupCheck }) {
   const { pc } = check;
-  // Memory as sold: Windows reports a little less than the 16 or 32 GB on the box.
-  const memory = Math.ceil(pc.ram_mb / 1024 / 2) * 2;
-  const parts = [
-    pc.gpu ? `${pc.gpu} (${Math.round(pc.gpu_mb / 1024)} GB)` : "No graphics card for AI",
-    `${memory} GB memory`,
-    `${size(pc.free_mb)} free`,
-  ];
-  return <p>{parts.join(" · ")}</p>;
+  return (
+    <ul className="flex flex-wrap gap-x-7 gap-y-2">
+      <Fact icon={<CardIcon />} index={0}>
+        {pc.gpu ? strings.pcCard(pc.gpu, `${gib(pc.gpu_mb)} GB`) : strings.pcNoCard}
+      </Fact>
+      <Fact icon={<MemoryIcon />} index={1}>
+        {strings.pcMemory(`${memoryGb(pc.ram_mb)} GB`)}
+      </Fact>
+      <Fact icon={<DiskIcon />} index={2}>
+        {strings.pcFree(size(pc.free_mb))}
+      </Fact>
+    </ul>
+  );
+}
+
+function Fact({ icon, index, children }: { icon: ReactNode; index: number; children: ReactNode }) {
+  return (
+    <li className="welcome-step flex items-center gap-2" style={{ "--i": index } as CSSProperties}>
+      <span className="text-rule">{icon}</span>
+      <span className="setup-fact font-semibold">{children}</span>
+    </li>
+  );
 }
 
 function Options({
@@ -184,38 +330,58 @@ function Options({
   chosen: string;
   onChoose: (id: string) => void;
 }) {
-  const name = useId();
+  const group = useId();
   return (
-    <div role="radiogroup" aria-labelledby={labelledBy} className="-mx-3 grid gap-1">
-      {check.options.map((option) => {
+    <div role="radiogroup" aria-labelledby={labelledBy} className="setup-options">
+      {check.options.map((option, index) => {
         const canChoose = usable(option);
         const isChosen = option.id === chosen;
+        const suggested = option.id === check.recommended;
+        // The radio is named by the setup's name alone; the rest of its row describes it.
+        const id = `${group}-${option.id}`;
+        const about = [suggested && `${id}-stamp`, `${id}-about`, `${id}-fit`].filter(Boolean).join(" ");
         return (
           <label
             key={option.id}
-            className={
-              "block rounded-[10px] px-3 py-2.5 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-rule " +
-              (!canChoose ? "cursor-not-allowed" : isChosen ? "cursor-pointer bg-band-deep" : "cursor-pointer hover:bg-band")
-            }
+            className="setup-option welcome-step"
+            data-chosen={isChosen || undefined}
+            data-off={!canChoose || undefined}
+            style={{ "--i": index } as CSSProperties}
           >
             <input
               type="radio"
-              name={name}
+              name={group}
               value={option.id}
               checked={isChosen}
               disabled={!canChoose}
               onChange={() => onChoose(option.id)}
+              aria-labelledby={id}
+              aria-describedby={about}
               className="sr-only"
             />
-            <span className={"flex items-center gap-2 font-semibold" + (canChoose ? "" : " text-muted")}>
-              {isChosen ? <CheckIcon /> : <span aria-hidden="true" className="size-4 shrink-0" />}
-              {nameOf(option.id)}
-              {option.id === check.recommended && (
-                <span className="caps ml-1 text-[13px] leading-4 text-rule">{strings.suggested}</span>
-              )}
+            <span className="setup-box" aria-hidden="true">
+              {isChosen && <CheckIcon className="draw-in" />}
             </span>
-            <span className="mt-0.5 block pl-6 text-[13px] leading-5 text-muted">{where(option, check)}</span>
-            <span className="block pl-6 text-[13px] leading-5 text-muted">{facts(option)}</span>
+            <span className="min-w-0">
+              <span className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+                <span id={id} className={"caps text-[28px] leading-[30px]" + (canChoose ? "" : " text-muted")}>
+                  {nameOf(option.id)}
+                </span>
+                {suggested && (
+                  <span
+                    id={`${id}-stamp`}
+                    className="stamp stamp-line stamp-press"
+                    style={{ "--delay": "620ms" } as CSSProperties}
+                  >
+                    <span className="caps text-[13px] leading-4">{strings.suggestedHere}</span>
+                  </span>
+                )}
+              </span>
+              <span id={`${id}-about`} className="mt-1.5 block text-ink/85">
+                {option.id === TRANSCRIPTS ? strings.transcriptsWhere : strings.setupBlurbs[option.id]}
+              </span>
+            </span>
+            <Fit id={`${id}-fit`} option={option} check={check} index={index} />
           </label>
         );
       })}
@@ -223,16 +389,61 @@ function Options({
   );
 }
 
-/** What the setup gives, then where it runs on this PC (or why it can't). */
-function where(option: SetupOption, check: SetupCheck): string {
-  if (option.id === TRANSCRIPTS) return strings.transcriptsWhere;
-  const place = !check.engine.available
-    ? strings.noEngineHere
-    : option.runs_on === null
-      ? strings.tooMuch
-      : strings.setupWhere[option.runs_on];
-  const blurb = strings.setupBlurbs[option.id];
-  return blurb ? `${blurb} ${place}` : place;
+/** What a setup needs of this PC: graphics memory on the card, or memory on the processor. */
+function fitOf(option: SetupOption, check: SetupCheck) {
+  const { pc } = check;
+  const onProcessor =
+    option.runs_on === "cpu" || (option.runs_on === null && pc.gpu_mb === 0 && option.need_ram_mb > 0);
+  const [label, need, have, haveText] = onProcessor
+    ? [strings.gaugeMemory, option.need_ram_mb, pc.ram_mb, String(memoryGb(pc.ram_mb))]
+    : [strings.gaugeCard, option.need_gpu_mb, pc.gpu_mb, gib(pc.gpu_mb)];
+  if (option.runs_on === null) {
+    // It can't run here: say what this PC has instead (or that its processor is the reason).
+    const why =
+      onProcessor && need <= have
+        ? strings.oldProcessor
+        : !onProcessor && pc.gpu_mb === 0
+          ? strings.noCardHere
+          : strings.tooMuch(haveText);
+    return { label, over: true, share: 1, value: strings.gaugeOver(gib(need)), line: why };
+  }
+  return {
+    label,
+    over: false,
+    share: have > 0 ? Math.min(1, need / have) : 1,
+    value: strings.gaugeOf(gib(need), haveText),
+    line: strings.setupSpeed[option.runs_on],
+  };
+}
+
+// The fit: how much of this PC the setup takes, how quick its notes are, and what it downloads.
+function Fit({ id, option, check, index }: { id: string; option: SetupOption; check: SetupCheck; index: number }) {
+  if (option.id === TRANSCRIPTS || !check.engine.available) {
+    return (
+      <span id={id} className="setup-fit">
+        {option.id === TRANSCRIPTS ? (
+          <span className="caps block text-[13px] leading-4 setup-quiet">{strings.noAiModel}</span>
+        ) : (
+          <span className="block text-[13px] leading-5 setup-quiet">{strings.noEngineHere}</span>
+        )}
+        <span className="mt-2 block text-[13px] leading-5 setup-quiet">{facts(option)}</span>
+      </span>
+    );
+  }
+  const fit = fitOf(option, check);
+  return (
+    <span id={id} className="setup-fit">
+      <span className="flex items-baseline justify-between gap-3">
+        <span className="caps text-[13px] leading-4 setup-quiet">{fit.label}</span>
+        <span className="text-[13px] leading-4 font-semibold tabular-nums">{fit.value}</span>
+      </span>
+      <span className="setup-gauge mt-2" data-over={fit.over || undefined} aria-hidden="true">
+        <span style={{ "--share": fit.share, "--i": index } as CSSProperties} />
+      </span>
+      <span className="mt-2 block text-[13px] leading-5 setup-quiet">{fit.line}</span>
+      <span className="block text-[13px] leading-5 setup-quiet">{facts(option)}</span>
+    </span>
+  );
 }
 
 function facts(option: SetupOption): string {
@@ -269,13 +480,12 @@ function EngineLine({ check, chosen, onCheck }: { check: SetupCheck; chosen: str
   );
 }
 
-// Grey blocks in the shape of what is coming: the PC's line, or the setups.
+// Blocks in band, in the shape of what is coming: the PC's line, or the setups.
 function Skeleton({ lines, tall = false }: { lines: number; tall?: boolean }) {
   return (
     <div aria-hidden="true" className="grid gap-2">
-      <span className="sr-only">{strings.checkingPc}</span>
       {Array.from({ length: lines }, (_, index) => (
-        <span key={index} className={"skeleton block rounded-[10px] bg-band" + (tall ? " h-[62px]" : " h-[20px] max-w-[28rem]")} />
+        <span key={index} className={"skeleton block rounded-[11px] bg-band" + (tall ? " h-[100px]" : " h-[22px] max-w-[30rem]")} />
       ))}
     </div>
   );
@@ -291,127 +501,170 @@ function totals(run: SetupRun): { done: number; total: number } {
   };
 }
 
-function Running({ run, speed, onStop }: { run: SetupRun; speed: number | null; onStop: () => void }) {
+function Running({ run, speed, onStop, firstRun, onClose }: FrameProps & { run: SetupRun; speed: number | null; onStop: () => void }) {
   const { done, total } = totals(run);
   const left = speed && total > done ? (total - done) / speed : null;
+  const share = total > 0 ? Math.min(1, done / total) : 0;
+  const percent = Math.floor(share * 100);
   const stopping = run.state === "stopping";
-  return (
+  const actions = (
     <>
-      <p className="mt-4 text-ink/85 tabular-nums">
-        {total > 0 && strings.bytesOf(sizeOfBytes(done), sizeOfBytes(total))}
-        {left !== null && ` · ${strings.timeLeft(left)}`}
-      </p>
-      <Steps steps={run.steps} speed={speed} />
-      <div className="mt-5 pl-[3rem]">
-        <button
-          type="button"
-          onClick={onStop}
-          disabled={stopping}
-          className="rounded-lg bg-band px-4 py-2 font-semibold text-ink hover:bg-band-deep disabled:cursor-not-allowed disabled:text-muted"
-        >
-          {stopping ? strings.stoppingSetup : strings.stopSetup}
-        </button>
-      </div>
+      <button
+        type="button"
+        onClick={onStop}
+        disabled={stopping}
+        className="h-10 rounded-lg bg-band px-4 font-semibold text-ink hover:bg-band-deep disabled:cursor-not-allowed disabled:text-muted"
+      >
+        {stopping ? strings.stoppingSetup : strings.stopSetup}
+      </button>
+      <span className="text-[13px] leading-5 text-muted">{strings.stopKeeps}</span>
     </>
+  );
+  return (
+    <Frame title={strings.settingUp(nameOf(run.profile))} actions={actions} firstRun={firstRun} onClose={onClose}>
+      {total > 0 && (
+        <div className="mt-5 max-w-[46rem]">
+          <p className="flex flex-wrap items-baseline gap-x-3">
+            <span className="font-display text-[28px] leading-8 font-bold tabular-nums">{strings.percent(percent)}</span>
+            <span className="text-ink/85 tabular-nums">
+              {strings.bytesOf(sizeOfBytes(done), sizeOfBytes(total))}
+              {left !== null && ` · ${strings.timeLeft(left)}`}
+            </span>
+          </p>
+          <span
+            role="progressbar"
+            aria-label={strings.setupProgress}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent}
+            className="setup-total mt-3"
+          >
+            <span style={{ transform: `scaleX(${share})` }} />
+          </span>
+        </div>
+      )}
+      <Steps steps={run.steps} speed={speed} enter />
+    </Frame>
   );
 }
 
 function Finished({
   run,
-  firstRun,
+  check,
   onOpen,
   onSwitch,
-}: {
+  firstRun,
+  onClose,
+}: FrameProps & {
   run: SetupRun;
-  firstRun: boolean;
+  check: SetupCheck | null;
   onOpen: () => void;
   onSwitch: (id: string) => void;
 }) {
-  const place = run.result.notes?.place;
-  const lead = run.profile === TRANSCRIPTS ? strings.setupDoneTranscripts : strings.setupDoneWhere[place ?? "gpu"];
+  const place = run.result.notes?.place ?? null;
+  const transcripts = run.profile === TRANSCRIPTS;
+  const lead = transcripts ? strings.setupDoneTranscripts : strings.setupDoneWhere[place ?? "gpu"];
   const lighter = run.result.lighter;
+  const model = check?.options.find((one) => one.id === run.profile)?.note_model || nameOf(run.profile);
+  // Provenance, as a note is stamped: set up on this PC, with which model, running where.
+  const stamp = (
+    <div className="stamp stamp-press" style={{ "--delay": "240ms" } as CSSProperties}>
+      <p className="caps text-[15px] leading-4">{strings.setUpHere}</p>
+      <p className="text-[13px] leading-4 font-medium">{transcripts ? nameOf(TRANSCRIPTS) : model}</p>
+      {!transcripts && place && <p className="text-[13px] leading-4 font-medium">{strings.stampWhere[place]}</p>}
+    </div>
+  );
+  const actions = firstRun ? (
+    <GoButton label={strings.openApp} onClick={onOpen} />
+  ) : (
+    <GoButton label={strings.setupFinished} onClick={onOpen} arrow={false} />
+  );
   return (
-    <>
+    <Frame title={strings.setupDone} stamp={stamp} actions={actions} firstRun={firstRun} onClose={onClose}>
       <p className="mt-4 max-w-[36rem] text-ink/85">{lead}</p>
-      <Steps steps={run.steps} speed={null} />
       {lighter && (
-        <div className="mt-5 max-w-[42rem]">
+        <div className="mt-5 max-w-[46rem]">
           <Banner
             message={strings.lighterOffer(nameOf(lighter))}
             action={{ label: strings.switchTo(nameOf(lighter)), onClick: () => onSwitch(lighter) }}
           />
         </div>
       )}
-      <div className="mt-6 pl-[3rem]">
-        <button type="button" onClick={onOpen} className="rounded-lg bg-ink px-4 py-2 font-semibold text-pad hover:bg-ink/88">
-          {firstRun ? strings.openApp : strings.setupFinished}
-        </button>
-      </div>
-    </>
+      <Steps steps={run.steps} speed={null} />
+    </Frame>
   );
 }
 
 function Ended({
   run,
-  firstRun,
   onAgain,
   onChoose,
   onLater,
-}: {
+  firstRun,
+  onClose,
+}: FrameProps & {
   run: SetupRun;
-  firstRun: boolean;
   onAgain: () => void;
   onChoose: () => void;
   onLater: () => void;
 }) {
   const failed = run.state === "failed";
-  return (
+  const actions = (
     <>
-      <div className="mt-5 max-w-[42rem]">
+      <QuietButton label={strings.chooseAnother} onClick={onChoose} />
+      {firstRun && <QuietButton label={strings.setUpLater} onClick={onLater} />}
+    </>
+  );
+  return (
+    <Frame title={strings.settingUp(nameOf(run.profile))} actions={actions} firstRun={firstRun} onClose={onClose}>
+      <div className="mt-5 max-w-[46rem]">
         {failed ? (
-          <Banner
-            message={strings.setupFailures[run.failure ?? "error"]}
-            action={{ label: strings.tryAgain, onClick: onAgain }}
-          />
+          <Banner message={strings.setupFailures[run.failure ?? "error"]} action={{ label: strings.tryAgain, onClick: onAgain }} />
         ) : (
           <Banner message={strings.setupStopped} hint={strings.setupStoppedHint} action={{ label: strings.resume, onClick: onAgain }} />
         )}
       </div>
       <Steps steps={run.steps} speed={null} />
-      <div className="mt-5 flex flex-wrap items-center gap-3 pl-[3rem]">
-        <button
-          type="button"
-          onClick={onChoose}
-          className="h-8 rounded-lg px-1.5 text-[13px] font-medium text-muted hover:bg-band hover:text-ink"
-        >
-          {strings.chooseAnother}
-        </button>
-        {firstRun && (
-          <button
-            type="button"
-            onClick={onLater}
-            className="h-8 rounded-lg px-1.5 text-[13px] font-medium text-muted hover:bg-band hover:text-ink"
-          >
-            {strings.setUpLater}
-          </button>
-        )}
-      </div>
-    </>
+    </Frame>
   );
 }
 
-function Steps({ steps, speed }: { steps: SetupStep[]; speed: number | null }) {
+// Each part on the rule: the rule is drawn down to it once it is in, and runs while it comes.
+function Steps({ steps, speed, enter = false }: { steps: SetupStep[]; speed: number | null; enter?: boolean }) {
   return (
-    <ol className="mt-8 max-w-[42rem]">
+    <ol aria-label={strings.setupParts} className="mt-7 max-w-[46rem]">
       {steps.map((step, index) => (
-        <StepRow key={step.id} step={step} speed={step.state === "active" ? speed : null} last={index === steps.length - 1} />
+        <StepRow
+          key={step.id}
+          step={step}
+          speed={step.state === "active" ? speed : null}
+          index={index}
+          first={index === 0}
+          last={index === steps.length - 1}
+          enter={enter}
+        />
       ))}
     </ol>
   );
 }
 
-function StepRow({ step, speed, last }: { step: SetupStep; speed: number | null; last: boolean }) {
+function StepRow({
+  step,
+  speed,
+  index,
+  first,
+  last,
+  enter,
+}: {
+  step: SetupStep;
+  speed: number | null;
+  index: number;
+  first: boolean;
+  last: boolean;
+  enter: boolean;
+}) {
   const active = step.state === "active";
+  const waiting = step.state === "waiting";
   const share = step.total > 0 ? Math.min(1, step.done / step.total) : 0;
   const downloading = active && step.kind !== "check" && !step.stage;
   let side = "";
@@ -420,30 +673,31 @@ function StepRow({ step, speed, last }: { step: SetupStep; speed: number | null;
     if (downloading && speed) side += ` · ${strings.perSecond(sizeOfBytes(speed))}`;
   }
   const label = strings.stepNames[step.kind];
+  const failed = step.state === "failed";
+  const quiet = failed ? "text-ink/80" : "text-muted"; // muted is too faint on band-deep
   return (
-    <li className="grid grid-cols-[2.5rem_minmax(0,1fr)]" data-state={step.state}>
-      <span className={"flex justify-center pt-[13px]" + (last ? "" : " on-rule")}>
-        {step.state === "done" ? (
-          <span className="flex size-4 items-center justify-center bg-pad text-rule">
-            <CheckIcon />
-          </span>
-        ) : (
-          <span className={"detent" + (step.state === "waiting" ? " opacity-40" : "")} />
-        )}
+    <li
+      className={"setup-step grid grid-cols-[2.5rem_minmax(0,1fr)]" + (enter ? " welcome-step" : "")}
+      data-state={step.state}
+      aria-current={active ? "step" : undefined}
+      style={{ "--i": index, "--delay": `${index * 70}ms` } as CSSProperties}
+    >
+      <span className="setup-step-rule" data-first={first || undefined} data-last={last || undefined}>
+        <span className="setup-step-mark">{step.state === "done" && <CheckIcon className="draw-in" />}</span>
+        {active && <span className="setup-step-run" />}
       </span>
       <div className="min-w-0 pb-2 pl-2">
-        <div
-          className={
-            "rounded-[10px] px-3 py-2.5 " + (active ? "bg-band" : step.state === "failed" ? "bg-band-deep" : "")
-          }
-        >
+        <div className={"rounded-lg px-3 py-2.5 " + (active ? "bg-band" : failed ? "bg-band-deep" : "")}>
           <p className="flex flex-wrap items-baseline justify-between gap-x-4">
-            <span className={"font-semibold" + (step.state === "waiting" ? " text-muted" : "")}>
+            <span className={"font-semibold" + (waiting ? " text-muted" : "")}>
               {label}
-              {step.model && <span className="font-normal text-muted"> · {step.model}</span>}
+              {step.model && <span className={"font-normal " + quiet}> · {step.model}</span>}
+              {/* the mark shows the state; say it too */}
+              <span className="sr-only">{`, ${strings.stepStates[step.state]}`}</span>
             </span>
-            {side && <span className="text-[13px] leading-5 text-muted tabular-nums">{side}</span>}
+            {side && <span className={"text-[13px] leading-5 tabular-nums " + quiet}>{side}</span>}
           </p>
+          <p className={"text-[13px] leading-5 " + quiet}>{strings.stepPurposes[step.kind]}</p>
           {downloading && (
             <span
               role="progressbar"
@@ -451,15 +705,15 @@ function StepRow({ step, speed, last }: { step: SetupStep; speed: number | null;
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(share * 100)}
-              className="mt-2 block h-1 overflow-hidden rounded-full bg-band-deep"
+              className="mt-2.5 block h-1 overflow-hidden rounded-full bg-band-deep"
             >
               <span className="meter-fill block h-full w-full bg-rule" style={{ transform: `scaleX(${share})` }} />
             </span>
           )}
           {active && step.stage && (
-            <p className="mt-1 text-[13px] leading-5 text-muted">{strings.stepStages[step.stage] ?? step.stage}</p>
+            <p className="mt-1 text-[13px] leading-5 text-ink/80">{strings.stepStages[step.stage] ?? step.stage}</p>
           )}
-          {active && step.kind === "check" && <p className="mt-1 text-[13px] leading-5 text-muted">{strings.checkStepHint}</p>}
+          {active && step.kind === "check" && <p className="mt-1 text-[13px] leading-5 text-ink/80">{strings.checkStepHint}</p>}
         </div>
       </div>
     </li>
@@ -482,11 +736,11 @@ function Row({
       <span className={"flex justify-center pt-[4px]" + (last ? "" : " on-rule")}>
         <span className="detent" />
       </span>
-      <section aria-labelledby={id} className={"min-w-0 pl-2" + (last ? "" : " pb-9")}>
+      <section aria-labelledby={id} className={"min-w-0 pl-2" + (last ? "" : " pb-9 short:pb-4")}>
         <h2 id={id} className="caps text-[15px] leading-[18px] text-rule">
           {title}
         </h2>
-        <div className="mt-3">{children}</div>
+        <div className="mt-3.5 short:mt-2">{children}</div>
       </section>
     </li>
   );

@@ -25,6 +25,10 @@ FORM: Steno pad, 3rd of 7 on my list, assigned by the roll. Raises kept: one rea
 
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
 
+## Extensions under this contract
+
+- First-run setup (2026-12-05): extended inside this world under the contract above, with no direction round and no new roll (the seed stands). Evra's first sheet: a rail tracking the way through setup, each setup measured against this PC with a fit meter, the steps drawn on the rule, and the end stamped. "Provenance as one mark" widens to a stamp family, each one Evra vouching for something on this PC (the note, the suggested setup, the finished setup). See DESIGN.md "First-run setup" and DECISIONS "D19 extended".
+
 ## Unresolved
 
 - Per-meeting talk rhythm glyphs in the rail need a bridge field (not in list_meetings today).

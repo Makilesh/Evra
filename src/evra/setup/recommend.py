@@ -46,6 +46,10 @@ class Option:
     note_model: str = ""
     embedding_model: str = ""
     note_mb: int = 0  # the note model's download, 0 when it is already there
+    # what it needs to run (its profile's), so the window can show the fit: graphics memory to
+    # run on the card, PC memory to run on the processor (0: never offered there)
+    need_gpu_mb: int = 0
+    need_ram_mb: int = 0
 
 
 def runs_on(profile: Profile, hardware: Hardware) -> RunsOn | None:
@@ -75,6 +79,8 @@ def options(catalog: Catalog, hardware: Hardware, have: Have, free_mb: int) -> l
                 note_model=profile.note_model,
                 embedding_model=profile.embedding_model,
                 note_mb=catalog.size_mb(profile.note_model) if profile.note_model in missing else 0,
+                need_gpu_mb=profile.gpu_mb,
+                need_ram_mb=profile.ram_mb,
             )
         )
     speech_disk = have.speech_missing_mb * 2 + DISK_SPARE_MB  # the archive, then its contents

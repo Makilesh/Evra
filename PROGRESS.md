@@ -25,6 +25,13 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
     - The Ollama library republished gemma4:12b since September (new weights, a draft model), and today's build isn't repeatable at temperature 0.
     - `OLLAMA_GPU_OVERHEAD` can't emulate a smaller card on 0.34.4.
 - **The real window:** on a fresh data folder, the setup page in light and dark, at 760×640, and Settings after "Set up later" (captures of Evra's window only, deleted after).
+- **Redesigned** after the owner's first look ("very plain"), as Evra's first sheet (DECISIONS "D19 extended"):
+  - a rail of its own, with the way through setup on a rule drawn as it goes;
+  - This PC's facts with icons, and each setup measured against them with a meter of the graphics memory (or memory) it needs, how quick a note is there, and why it can't run when it can't;
+  - the page's actions in a bar that stays in view (the Set up button had fallen below the fold);
+  - the steps drawn on the rule as each part arrives, the total in the timer's figures, and the end stamped "Set up on this PC" with the model and where it runs;
+  - motion only where it is allowed: the stamps press in, meters fill, checks draw in, the rule draws on;
+  - checked with a stand-in bridge at 1084×681 and 704×441, light and dark, with reduced motion, in every phase.
 - **Docs:** the spec and plan (2026-12-05), three DECISIONS entries, BUILD.md D4, D6 and §6, DESIGN.md "First-run setup", CLAUDE.md, the README, and BACKLOG "First-run setup, later".
 - **Next:** the owner's review. Then, if scheduled, the installer (plan Phase 2) and measurements on real 8 GB, 6 GB, AMD and Intel cards (Phase 3).
 

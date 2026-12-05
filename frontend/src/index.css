@@ -822,3 +822,463 @@
       border-radius 140ms var(--ease-out);
   }
 }
+
+/* --- First-run setup (DESIGN.md, First-run setup) ---------------------------------------- */
+@layer components {
+  /* The sheet scrolls under its actions, fading out over its last 28px above them. */
+  .setup-sheet {
+    mask-image: linear-gradient(to bottom, black calc(100% - 28px), transparent);
+  }
+
+  .setup-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    max-width: calc(46rem + 2 * var(--gutter));
+  }
+
+  /* Where setup has got to, in the rail: a short rule of its own, drawn as each step is done. */
+  .setup-journey {
+    position: relative;
+    display: grid;
+    gap: 2px;
+  }
+
+  .setup-journey::before,
+  .setup-journey::after {
+    content: "";
+    position: absolute;
+    top: 20px;
+    left: 17px;
+    width: 2px;
+    height: calc(4 * 42px);
+  }
+
+  .setup-journey::before {
+    background: var(--chip-edge);
+  }
+
+  .setup-journey::after {
+    background: var(--rule);
+    transform-origin: top;
+    transform: scaleY(calc(var(--reached, 0) / 4));
+  }
+
+  .setup-journey > li {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 40px;
+    padding: 0 10px;
+    border-radius: 10px;
+    font-weight: 600;
+    color: var(--chip-ink);
+  }
+
+  .setup-journey > li[data-state="done"] {
+    color: var(--ink);
+  }
+
+  .setup-journey > li[data-state="current"],
+  .setup-journey > li[data-state="stalled"] {
+    background: var(--chip-well);
+    color: var(--ink);
+  }
+
+  .journey-mark {
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    flex: none;
+    background: var(--chip);
+    color: var(--rule);
+  }
+
+  .journey-mark::before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    border: 1.5px solid color-mix(in oklab, var(--chip-ink) 55%, transparent);
+  }
+
+  [data-state="current"] > .journey-mark,
+  [data-state="stalled"] > .journey-mark {
+    background: var(--chip-well);
+  }
+
+  [data-state="current"] > .journey-mark::before {
+    border: 0;
+    background: var(--rule);
+  }
+
+  [data-state="stalled"] > .journey-mark::before {
+    border: 0;
+    background: var(--chip-ink);
+  }
+
+  [data-state="done"] > .journey-mark::before {
+    display: none;
+  }
+
+  /* The setups: a row each on the form; from 40rem of sheet each has its fit beside it. */
+  .setup-options {
+    container: setup-options / inline-size;
+    display: grid;
+    gap: 6px;
+    margin-inline: -12px;
+  }
+
+  .setup-option {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr);
+    gap: 12px 14px;
+    padding: 14px 12px 15px;
+    border-radius: 11px;
+    cursor: pointer;
+    transition: background-color 140ms var(--ease-out);
+  }
+
+  .setup-option:hover {
+    background: var(--band);
+  }
+
+  .setup-option[data-chosen] {
+    background: var(--band-deep);
+  }
+
+  .setup-option[data-off] {
+    cursor: not-allowed;
+  }
+
+  .setup-option[data-off]:hover {
+    background: transparent;
+  }
+
+  .setup-option:has(:focus-visible) {
+    outline: 2px solid var(--rule);
+    outline-offset: 2px;
+  }
+
+  .setup-fit {
+    display: block;
+    grid-column: 2;
+  }
+
+  @container setup-options (width >= 40rem) {
+    .setup-option {
+      grid-template-columns: 20px minmax(0, 1fr) minmax(0, 15.5rem);
+    }
+
+    .setup-fit {
+      grid-column: 3;
+      grid-row: 1;
+      padding-top: 7px;
+      padding-left: 10px;
+    }
+  }
+
+  .setup-quiet {
+    color: var(--muted);
+  }
+
+  /* On band-deep muted is too faint: the chosen setup's quiet lines are ink at 80%, and its
+     stamp is deep rule green. */
+  .setup-option[data-chosen] .setup-quiet {
+    color: color-mix(in oklab, var(--ink) 80%, transparent);
+  }
+
+  .setup-option[data-chosen] .stamp {
+    border-color: var(--rule-ink);
+    color: var(--rule-ink);
+  }
+
+  /* The pick is ticked as a Done box is: a rule-green line, filled rule green once chosen. */
+  .setup-box {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    margin-top: 5px;
+    border: 1.5px solid color-mix(in oklab, var(--rule) 60%, transparent);
+    border-radius: 4px;
+    color: var(--pad);
+    transition:
+      background-color 140ms var(--ease-out),
+      border-color 140ms var(--ease-out);
+  }
+
+  .setup-option:hover .setup-box,
+  .setup-option[data-chosen] .setup-box {
+    border-color: var(--rule);
+  }
+
+  .setup-option[data-chosen] .setup-box {
+    background: var(--rule);
+  }
+
+  .setup-option[data-off] .setup-box {
+    border-color: color-mix(in oklab, var(--muted) 40%, transparent);
+  }
+
+  /* The fit: a meter of this PC's graphics memory (or memory), filled to what the setup needs. */
+  .setup-gauge {
+    display: block;
+    height: 6px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--band-deep);
+  }
+
+  .setup-option[data-chosen] .setup-gauge {
+    background: var(--pad);
+  }
+
+  .setup-gauge > span {
+    display: block;
+    height: 100%;
+    background: var(--rule);
+    transform-origin: left center;
+    transform: scaleX(var(--share, 0));
+  }
+
+  .setup-gauge[data-over] > span {
+    background: color-mix(in oklab, var(--muted) 55%, transparent);
+  }
+
+  /* The suggestion is stamped on its row, one line long. */
+  .stamp-line {
+    display: inline-flex;
+    padding: 4px 9px 3px;
+  }
+
+  /* All the downloads, then each part on the rule. */
+  .setup-total {
+    display: block;
+    height: 6px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--band-deep);
+  }
+
+  .setup-total > span {
+    display: block;
+    height: 100%;
+    background: var(--rule);
+    transform-origin: left center;
+  }
+
+  .setup-step-rule {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    padding-top: 13px;
+  }
+
+  .setup-step-rule::before,
+  .setup-step-rule::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(50% - 1px);
+    width: 2px;
+  }
+
+  .setup-step-rule::before {
+    background: color-mix(in oklab, var(--rule) 30%, transparent);
+  }
+
+  .setup-step-rule::after {
+    background: var(--rule);
+    transform-origin: top;
+    transform: scaleY(0);
+  }
+
+  [data-state="done"] > .setup-step-rule::after {
+    transform: scaleY(1);
+  }
+
+  /* The part coming in: the rule is drawn down to its mark, then a stretch runs on the faint one. */
+  [data-state="active"] > .setup-step-rule {
+    overflow: hidden;
+  }
+
+  [data-state="active"] > .setup-step-rule::after {
+    bottom: auto;
+    height: 21px;
+    transform: scaleY(1);
+  }
+
+  .setup-step-rule[data-first]::before,
+  .setup-step-rule[data-first]::after {
+    top: 21px;
+  }
+
+  .setup-step-rule[data-last]::before,
+  .setup-step-rule[data-last]::after {
+    bottom: auto;
+    height: 21px;
+  }
+
+  [data-state="active"] > .setup-step-rule[data-first]::after,
+  .setup-step-rule[data-first][data-last]::before,
+  .setup-step-rule[data-first][data-last]::after {
+    display: none;
+  }
+
+  .setup-step-mark {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    background: var(--pad);
+    color: var(--rule);
+  }
+
+  .setup-step-mark::before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    background: var(--rule);
+  }
+
+  [data-state="waiting"] .setup-step-mark::before {
+    background: color-mix(in oklab, var(--rule) 40%, transparent);
+  }
+
+  [data-state="failed"] .setup-step-mark::before {
+    background: var(--muted);
+  }
+
+  [data-state="done"] .setup-step-mark::before {
+    display: none;
+  }
+
+  .setup-step-rule[data-last] > .setup-step-run {
+    display: none;
+  }
+
+  .setup-step-run {
+    position: absolute;
+    top: 21px;
+    left: calc(50% - 1px);
+    width: 2px;
+    height: 28px;
+    background: var(--rule);
+  }
+}
+
+/* A rubber stamp comes down crooked and settles at its angle; flat on a narrow window. */
+@keyframes stamp-press {
+  0% {
+    opacity: 0;
+    transform: scale(1.4) rotate(-7deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.97) rotate(-0.6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-1.2deg);
+  }
+}
+
+@keyframes stamp-flat {
+  from {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* A semibold fact lands heavier and settles, as a new transcript line does. */
+@keyframes settle-strong {
+  from {
+    font-weight: 800;
+  }
+  to {
+    font-weight: 600;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* The suggestion, and the finished setup, are stamped. */
+  .stamp-press {
+    animation: stamp-press 460ms cubic-bezier(0.2, 0.9, 0.3, 1) backwards;
+    animation-delay: var(--delay, 0ms);
+  }
+
+  /* Each setup's fit fills as its row arrives. */
+  .setup-gauge > span {
+    animation: grow-x 800ms var(--ease-out) backwards;
+    animation-delay: calc(320ms + var(--i, 0) * 90ms);
+  }
+
+  /* A tick draws itself in. */
+  .draw-in path {
+    stroke-dasharray: 1;
+    animation: draw 320ms var(--ease-out) backwards;
+    animation-delay: var(--delay, 0ms);
+  }
+
+  .setup-fact {
+    animation: settle-strong 900ms var(--ease-out) both;
+    animation-delay: calc(160ms + var(--i, 0) * 90ms);
+  }
+
+  .setup-total > span {
+    transition: transform 400ms var(--ease-out);
+  }
+
+  .setup-step-rule::after,
+  .setup-journey::after {
+    transition: transform 600ms var(--ease-out);
+  }
+
+  .setup-step-run {
+    animation: run-down 1600ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  }
+
+  [data-state="active"] .setup-step-mark::before {
+    animation: pulse 1600ms ease-in-out infinite;
+  }
+
+  .setup-journey > li[data-live] > .journey-mark::before {
+    animation: pulse 1600ms ease-in-out infinite;
+  }
+
+  .setup-go svg {
+    transition: transform 140ms var(--ease-out);
+  }
+
+  .setup-go:not(:disabled):hover svg {
+    transform: translateX(3px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (max-width: 860px) {
+  .stamp-press {
+    animation-name: stamp-flat;
+  }
+}

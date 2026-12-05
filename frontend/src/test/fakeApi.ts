@@ -112,9 +112,9 @@ export const SETUP_CHECK: SetupCheck = {
   pc: { gpu: "NVIDIA GeForce RTX 4070", gpu_vendor: "nvidia", gpu_mb: 12282, ram_mb: 32480, cores: 16, free_mb: 120_000, arch: "x64" },
   engine: { kind: "managed", available: true, found: "", usable: false, installed: false, download_mb: 554 },
   options: [
-    { id: "best", runs_on: "gpu", download_mb: 9_900, disk_mb: 13_000, fits_disk: true, note_model: "gemma4:12b", embedding_model: "qwen3-embedding:0.6b", note_mb: 8_022 },
-    { id: "light", runs_on: "gpu", download_mb: 5_200, disk_mb: 8_300, fits_disk: true, note_model: "qwen3.5:4b", embedding_model: "qwen3-embedding:0.6b", note_mb: 3_324 },
-    { id: "transcripts", runs_on: null, download_mb: 740, disk_mb: 3_480, fits_disk: true, note_model: "", embedding_model: "", note_mb: 0 },
+    { id: "best", runs_on: "gpu", download_mb: 9_900, disk_mb: 13_000, fits_disk: true, note_model: "gemma4:12b", embedding_model: "qwen3-embedding:0.6b", note_mb: 8_022, need_gpu_mb: 11_000, need_ram_mb: 0 },
+    { id: "light", runs_on: "gpu", download_mb: 5_200, disk_mb: 8_300, fits_disk: true, note_model: "qwen3.5:4b", embedding_model: "qwen3-embedding:0.6b", note_mb: 3_324, need_gpu_mb: 5_600, need_ram_mb: 14_500 },
+    { id: "transcripts", runs_on: null, download_mb: 740, disk_mb: 3_480, fits_disk: true, note_model: "", embedding_model: "", note_mb: 0, need_gpu_mb: 0, need_ram_mb: 0 },
   ],
   recommended: "best",
   speech_mb: 740,

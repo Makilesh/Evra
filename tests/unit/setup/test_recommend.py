@@ -115,6 +115,13 @@ def test_each_option_counts_only_what_is_missing() -> None:
     assert (transcripts.id, transcripts.download_mb) == (TRANSCRIPTS, 0)
 
 
+def test_each_option_says_what_it_needs_so_the_window_can_show_the_fit() -> None:
+    big, small, transcripts = options(small_catalogue(), pc(vram=12_000), NOTHING_YET, PLENTY)
+    assert (big.need_gpu_mb, big.need_ram_mb) == (10_000, 0)
+    assert (small.need_gpu_mb, small.need_ram_mb) == (5_000, 14_000)
+    assert (transcripts.need_gpu_mb, transcripts.need_ram_mb) == (0, 0)  # no AI model
+
+
 def test_speech_and_engine_are_part_of_every_ai_option() -> None:
     have = Have(speech_missing_mb=670, engine_mb=550, engine_disk_mb=740, models=frozenset())
     big, _, transcripts = options(small_catalogue(), pc(vram=12_000), have, PLENTY)

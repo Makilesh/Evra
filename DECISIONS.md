@@ -1249,3 +1249,18 @@ One entry per decision. Format: context · evidence · decision · consequences.
 - **Evidence:** `tools/bakeoff_notes.py qwen3.5:9b --path single --minutes 30,45` through the managed engine: 30 minutes kept 19 points in 81.2 s with a 3,018-token reply; 45 and 60 minutes were cut off. Read in parts, the hour's 7 parts took about 199 s, and then the combine step (A3, an 8,192-token reply) was cut off too. gemma4:12b's one-pass note for the whole hour is far shorter: 1,163–1,237 tokens on 27 November (A1 v4), 548–1,151 on 5 December.
 - **Decision:** when A1's reply is cut off and the call has two parts or more (`split_windows`), the call is read in parts, as when Ollama cuts the prompt: each part's reply is shorter. A one-part call is still `cut_off`.
 - **Consequences:** a cut-off note costs its one pass before the parts (about 80 s for qwen3.5:9b at 45 minutes). A combine step that is itself cut off still fails as `cut_off`.
+
+## D19 extended — first-run setup as Evra's first sheet (2026-12-05)
+- **Context:** on the first look the owner found the setup page "very plain" and asked for it to be designed well, with animation. It was a narrow column of small text: at the default window size its Set up button sat below the fold, and nothing moved once the PC had been looked at.
+- **Decision:** the page uses only the Steno pad's own parts, made bolder.
+  - First run gets a rail of its own, holding the way through setup on a rule drawn as it goes.
+  - The page's actions sit in a bar at its foot that doesn't scroll.
+  - Each setup is measured against this PC with a meter of the graphics memory (or memory) it needs.
+  - The steps are rows on the rule, drawn solid as each part arrives.
+  - The end is stamped with "Set up on this PC", the model and where it runs.
+  - New in DESIGN.md: the Go button (the record button's shape, for a page's one decisive action), the one-line stamp, the stamp press (the page's one authored motion) and four icons. There is no new colour, font, radius or shadow, and all motion waits for prefers-reduced-motion: no-preference.
+- **Evidence:** rendered through a stand-in bridge at 1084×681 and 704×441, in light and dark, with reduced motion, in every phase (look, choose, download, check, done, stopped, failed, from Settings). Frontend tests cover the fit, the rail's place and the stamp.
+- **Consequences:**
+  - A setup option carries what its profile needs (`need_gpu_mb`, `need_ram_mb`) to the window.
+  - Under each setup, a line says how quick a note is there. A setup that can't run says what the PC has instead: its graphics memory, no graphics card for AI, or a processor too old.
+  - The done page's lead says what the place means for each note, since the stamp now says where.
