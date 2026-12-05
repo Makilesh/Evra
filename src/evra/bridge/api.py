@@ -59,6 +59,34 @@ def open_windows_settings(page: str) -> None:
     os.startfile(page)
 
 
+_NAME_DISPLAY = 3  # GetUserNameExW's NameDisplay: "a friendly display name", such as Sam Rivera
+_ERROR_MORE_DATA = 234
+
+
+def windows_display_name() -> str:
+    """The name Windows shows for the signed-in person (GetUserNameExW, NameDisplay): the full
+    name of a Microsoft or work account. "" off Windows, or when Windows has none. A local
+    call: nothing is sent."""
+    if sys.platform != "win32":
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        get = ctypes.WinDLL("secur32", use_last_error=True).GetUserNameExW
+    except OSError:
+        return ""
+    get.argtypes = (ctypes.c_int, wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG))
+    get.restype = wintypes.BOOLEAN
+    size = wintypes.ULONG(0)  # first asked for the size, in characters with the closing null
+    if get(_NAME_DISPLAY, None, ctypes.byref(size)) or ctypes.get_last_error() != _ERROR_MORE_DATA:
+        return ""
+    buffer = ctypes.create_unicode_buffer(size.value)
+    if not get(_NAME_DISPLAY, buffer, ctypes.byref(size)):
+        return ""
+    return buffer.value
+
+
 def _person(person: Person) -> dict[str, str]:
     return {"id": person.id, "name": person.name}
 
@@ -192,6 +220,7 @@ class BridgeApi:
         mic_lister: Callable[[], MicList] = list_mics,
         folder_opener: Callable[[Path], None] = open_folder,
         settings_opener: Callable[[str], None] = open_windows_settings,
+        name_guesser: Callable[[], str] = windows_display_name,
     ) -> None:
         self._app_name = app_name
         self._version = version
@@ -204,6 +233,7 @@ class BridgeApi:
         self._mic_lister = mic_lister
         self._open_folder = folder_opener
         self._open_settings = settings_opener
+        self._guess_name = name_guesser
 
     def ping(self, message: str) -> PingReply:
         return {"reply": f"pong: {message}"}
@@ -506,6 +536,19 @@ class BridgeApi:
         saved = self._control.set_owner_name(cleaned)
         log.info("owner_name_set", named=bool(cleaned), saved=saved)
         return {"ok": saved, "name": cleaned}
+
+    def guess_owner_name(self) -> dict[str, str]:
+        """The name Windows has for the owner, tidied, for the welcome's name box to start with:
+        {"name"}, "" when Windows has none Evra would keep. An account's email or a login with
+        its domain is not a name. Nothing is saved. A name is content: never logged."""
+        try:
+            raw = self._guess_name()
+        except Exception as exc:
+            log.warning("owner_name_not_guessed", error=type(exc).__name__)
+            return {"name": ""}
+        if not isinstance(raw, str) or "@" in raw or "\\" in raw:
+            return {"name": ""}
+        return {"name": clean_owner_name(raw) or ""}
 
     def set_note_model(self, model: str) -> dict[str, Any]:
         if not isinstance(model, str) or not MODEL_NAME.fullmatch(model):

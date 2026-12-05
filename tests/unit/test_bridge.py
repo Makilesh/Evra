@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -130,6 +131,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "delete_chat",
         "get_meeting",
         "get_settings",
+        "guess_owner_name",
         "list_chats",
         "list_meetings",
         "list_mics",
@@ -404,6 +406,50 @@ def test_a_name_that_cannot_be_kept_is_refused(tmp_path: Path, name: Any) -> Non
     api, _ = _api(tmp_path, control=control)
     assert api.set_owner_name(name) == {"ok": False}
     assert control.calls == []
+
+
+def test_the_name_windows_has_is_offered_tidied(tmp_path: Path) -> None:
+    api, _ = _api(tmp_path, name_guesser=lambda: "  Sam   Rivera ")
+    assert api.guess_owner_name() == {"name": "Sam Rivera"}
+
+
+def _failing(error: Exception) -> Callable[[], str]:
+    def guesser() -> str:
+        raise error
+
+    return guesser
+
+
+@pytest.mark.parametrize(
+    "guesser",
+    [
+        lambda: "",  # a local account with no full name
+        lambda: "sam@outlook.com",  # an account's email is not a name
+        lambda: "PC\\sam",  # nor is a login with its domain
+        lambda: "x" * 41,  # longer than a name Evra keeps
+        _failing(OSError("sam")),
+    ],
+)
+def test_no_name_is_offered_unless_windows_has_a_real_one(
+    tmp_path: Path, guesser: Callable[[], str]
+) -> None:
+    api, _ = _api(tmp_path, name_guesser=guesser)
+    with structlog.testing.capture_logs() as logs:
+        assert api.guess_owner_name() == {"name": ""}
+    assert "sam" not in json.dumps(logs, default=str).lower()
+
+
+def test_asking_windows_for_the_name_never_fails() -> None:
+    from evra.bridge.api import windows_display_name
+
+    assert isinstance(windows_display_name(), str)
+
+
+def test_windows_display_name_is_empty_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    from evra.bridge.api import windows_display_name
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert windows_display_name() == ""
 
 
 def test_the_mic_check_and_the_mic_choice_go_to_the_meeting_service(tmp_path: Path) -> None:
