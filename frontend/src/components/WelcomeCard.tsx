@@ -144,7 +144,8 @@ export function WelcomeCard({
 function WelcomeCover({ lifting, onBegin, onLifted }: { lifting: boolean; onBegin: () => void; onLifted: () => void }) {
   const ids = useId();
   const go = useRef<HTMLButtonElement>(null);
-  useEffect(() => go.current?.focus(), []);
+  // In the commit that shows the card: no frame shows the dialog without the focus in it.
+  useLayoutEffect(() => go.current?.focus(), []);
   useEffect(() => {
     if (!lifting) return;
     const timer = window.setTimeout(onLifted, LIFT_MS);
