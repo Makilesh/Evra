@@ -1388,13 +1388,14 @@
 
   /* The microphone's level: 10px detents along a faint rule, filling from the left as the voice
      rises. Hollow, they wait as the rail's marks do, outlined in rule green strong enough to read
-     (3:1 or more on the pad in both themes); lit, they fill as its current one. */
+     (3:1 or more on the pad in both themes); lit, they fill as its current one. 6px apart where
+     the sheet has room (28 detents: 442px); on a narrower card only the gaps close up. */
   .mic-meter {
     position: relative;
-    display: grid;
-    grid-template-columns: repeat(28, 10px);
-    gap: 6px;
-    width: max-content;
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    max-width: calc(28 * 10px + 27 * 6px);
   }
 
   .mic-meter::before {
@@ -1407,6 +1408,8 @@
 
   .mic-meter > span {
     position: relative;
+    flex: none;
+    width: 10px;
     height: 10px;
     background: var(--pad);
     border: 1.5px solid color-mix(in oklab, var(--rule) 80%, transparent);

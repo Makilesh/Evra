@@ -112,8 +112,13 @@ export function Frame({
   useEffect(() => heading.current?.focus(), []); // each phase is a frame of its own
   return (
     <div className="enter flex h-full min-h-0 flex-col">
-      <div className="setup-sheet min-h-0 flex-1 overflow-y-auto" data-welcome={welcome ? "" : undefined}>
-        <div className="px-[var(--gutter)] pt-[30px] pb-9 short:pt-5">
+      {/* on the welcome card the scroller starts a corner's radius (12px) down, so its scrollbar
+          clears the card's rounded corner; its padding is as much less, so the page stays put */}
+      <div
+        className={"setup-sheet min-h-0 flex-1 overflow-y-auto" + (welcome ? " mt-3" : "")}
+        data-welcome={welcome ? "" : undefined}
+      >
+        <div className={"px-[var(--gutter)] pb-9 " + (welcome ? "pt-[18px] short:pt-2" : "pt-[30px] short:pt-5")}>
           <header className="flex max-w-[46rem] items-start justify-between gap-6">
             <h1
               ref={heading}
