@@ -464,6 +464,7 @@ export const strings = {
   nameTitle: `What should ${APP} call you?`,
   namePlaceholder: "Your name",
   nameHelp: "It stays on this PC. You can change it in Settings.",
+  nameFromWindows: "This is your name in Windows. Keep it or change it: it stays on this PC.",
   continueOn: "Continue",
   back: "Back",
   micTitle: `Can ${APP} hear you?`,

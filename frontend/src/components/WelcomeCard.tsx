@@ -1,4 +1,4 @@
-import { type CSSProperties, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { getApi, onEvent, type EvraApi, type MicCheckReply, type MicList, type Theme } from "@/bridge";
 import { Banner } from "@/components/Banner";
 import { CheckIcon, ChevronIcon } from "@/components/icons";
@@ -208,14 +208,40 @@ function NameStage({
   const field = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(saved);
   const [shown, setShown] = useState(saved);
+  const [guess, setGuess] = useState(""); // the name Windows has, once it has filled the field
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   if (saved !== shown) {
     // the saved name came in after the page opened: it fills the field unless something was typed
+    // (Windows' name, still as it came, was not typed)
     setShown(saved);
-    if (draft === shown) setDraft(saved);
+    if (draft === shown || (guess !== "" && draft === guess)) setDraft(saved);
   }
   useEffect(() => field.current?.focus(), []); // after the frame's heading: typing goes to the name
+
+  // No name saved: the field starts from the one Windows has, if it is still empty when that
+  // comes. A saved name is the owner's own, so Windows isn't asked.
+  useEffect(() => {
+    if (saved) return;
+    let live = true;
+    getApi()
+      .then((api) => api.guess_owner_name())
+      .then(({ name }) => {
+        if (!live || !name || field.current?.value !== "") return; // something was typed: it stays
+        setDraft(name);
+        setGuess(name);
+      })
+      .catch(() => undefined); // no name from Windows: the field starts empty
+    return () => {
+      live = false;
+    };
+  }, [saved]);
+  // All of it selected, once, so typing another name replaces it. Not select(): in WebView2 that
+  // also takes the focus, which may have moved on to the theme by now.
+  useLayoutEffect(() => {
+    if (guess) field.current?.setSelectionRange(0, field.current.value.length);
+  }, [guess]);
+  const fromWindows = guess !== "" && draft === guess;
 
   const next = async () => {
     if (saving) return;
@@ -263,7 +289,7 @@ function NameStage({
         className="name-field mt-7 block w-full max-w-[34rem]"
       />
       <p id={`${ids}-help`} aria-live="polite" className="mt-2 text-[13px] leading-5 text-muted">
-        {failed ? strings.ownNameNotSaved : strings.nameHelp}
+        {failed ? strings.ownNameNotSaved : fromWindows ? strings.nameFromWindows : strings.nameHelp}
       </p>
       <section aria-labelledby={`${ids}-theme`} className="mt-10">
         <h2 id={`${ids}-theme`} className="caps text-[15px] leading-[18px] text-rule">

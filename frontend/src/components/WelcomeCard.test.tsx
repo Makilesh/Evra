@@ -182,6 +182,40 @@ describe("your name", () => {
     expect(nameField()).toHaveAttribute("aria-invalid", "true");
   });
 
+  it("offers the name Windows has, selected, when none is saved", async () => {
+    const api = await begin({ guess_owner_name: vi.fn(async () => ({ name: "Sam Rivera" })) });
+    await waitFor(() => expect(nameField()).toHaveValue("Sam Rivera"));
+    const field = nameField() as HTMLInputElement;
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 10]); // typing replaces it
+    expect(
+      screen.getByText("This is your name in Windows. Keep it or change it: it stays on this PC."),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(api.set_owner_name).toHaveBeenCalledWith("Sam Rivera");
+  });
+
+  it("never asks Windows for a name when one is saved", async () => {
+    const api = await begin({ guess_owner_name: vi.fn(async () => ({ name: "Sam Rivera" })) }, { name: "Priya" });
+    expect(nameField()).toHaveValue("Priya");
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("heading", { level: 1, name: "Can Evra hear you?" });
+    expect(api.guess_owner_name).not.toHaveBeenCalled();
+    expect(api.set_owner_name).toHaveBeenCalledWith("Priya");
+  });
+
+  it("never puts Windows' name over one being typed", async () => {
+    let answer: (reply: { name: string }) => void = () => undefined;
+    const api = await begin({
+      guess_owner_name: vi.fn(() => new Promise<{ name: string }>((resolve) => (answer = resolve))),
+    });
+    await waitFor(() => expect(api.guess_owner_name).toHaveBeenCalled());
+    await userEvent.type(nameField(), "Sa");
+    await act(async () => answer({ name: "Sam Rivera" }));
+    await userEvent.type(nameField(), "m");
+    expect(nameField()).toHaveValue("Sam");
+    expect(screen.getByText("It stays on this PC. You can change it in Settings.")).toBeInTheDocument();
+  });
+
   it("offers the theme beside it", async () => {
     const onTheme = vi.fn();
     await begin({}, { onTheme });

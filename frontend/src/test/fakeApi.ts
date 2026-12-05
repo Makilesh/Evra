@@ -183,6 +183,7 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     skip_setup: vi.fn(async () => ({ ok: true })),
     // Python tidies a name as it keeps it.
     set_owner_name: vi.fn(async (name: string) => ({ ok: true, name: name.split(/\s+/).filter(Boolean).join(" ") })),
+    guess_owner_name: vi.fn(async () => ({ name: "" })),
     choose_mic: vi.fn(async () => ({ ok: true })),
     check_mic: vi.fn(async () => ({ ok: true })),
     stop_mic_check: vi.fn(async () => ({ ok: true })),

@@ -189,6 +189,12 @@ export interface OwnerNameReply {
   name?: string;
 }
 
+/** guess_owner_name: the name Windows has for the owner, tidied; "" when it has none worth
+ *  offering (none at all, an email address, or a DOMAIN\user sign-in). */
+export interface OwnerNameGuess {
+  name: string;
+}
+
 /** check_mic: a microphone that can't be opened says why ("mic"), with what to do (`hint`). */
 export interface MicCheckReply {
   ok: boolean;
@@ -629,6 +635,8 @@ export interface EvraApi {
   skip_setup(): Promise<OkReply>;
   /** What Evra calls the owner; "" for no name. */
   set_owner_name(name: string): Promise<OwnerNameReply>;
+  /** The name Windows has for the owner, for the welcome's name box to start from. */
+  guess_owner_name(): Promise<OwnerNameGuess>;
   /** The microphone the next recording uses, by name ("" = Windows default), as the rail keeps it. */
   choose_mic(micName: string): Promise<OkReply>;
   /** The welcome card's mic check: `mic.level` events ({level: 0..1}) until stop_mic_check.
