@@ -283,8 +283,10 @@ export default function App() {
 // First run: what pressing Record will do, on the same rule the note uses; by name, once the
 // welcome has asked it. The welcome card leaves the focus on its title.
 function Welcome({ name, ref }: { name: string; ref?: Ref<HTMLHeadingElement> }) {
+  // the rail's chords, in the rail's order
   const shortcuts = [
     { keys: strings.searchShortcut, label: strings.searchShortcutHelp },
+    { keys: strings.assistantShortcut, label: strings.assistant },
     { keys: strings.settingsShortcut, label: strings.settings },
   ];
   return (

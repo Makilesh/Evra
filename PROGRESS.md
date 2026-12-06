@@ -5,6 +5,8 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
 ## 2026-12-06 — The research's "fix now" bugs (branch `fix-now`)
 
 - **Asked for:** the ten bugs and silent failures the whole-product research marked "fix now", each with a test that failed first. The branch is cut from `first-run-setup`, since some of them exist only there. Built without a review gate, as the owner asked; they review the finished branch.
+- **Fixed** (one commit each):
+  - The greeting listed Ctrl K and Ctrl , but not Ctrl J, the Assistant's chord, which came later. It now lists the rail's three chords in the rail's order.
 - **Found and fixed on the way:**
   - Two focus tests failed under load: 5 runs in 72, 24 at a time. One was the greeting's; the other was the name editor's return to its button. Both moved the focus in a passive effect. When the update comes from a timer or a reply rather than a click, React runs that effect a task after the commit, so for a moment the focus was on the page. Both now move it in the commit, as the cover's Get started does: 0 runs in 72 failed.
 

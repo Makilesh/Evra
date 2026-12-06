@@ -204,17 +204,17 @@ it("says so when Python can't be reached", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("couldn't reach its Python side");
 });
 
-it("welcomes a first run with what Record does and the two shortcuts", async () => {
+it("welcomes a first run with what Record does and the three shortcuts", async () => {
   setApiForTests(makeFakeApi({ list_meetings: async () => [] }));
   render(<App />);
   const title = await screen.findByRole("heading", { name: "Press Record when the call starts." });
   // the window never scrolls as a whole (index.css): the welcome scrolls in its own scroller
   expect(title.closest(".overflow-y-auto")).not.toBeNull();
-  const shortcuts = screen.getByRole("list", { name: "Shortcuts" });
-  expect(shortcuts).toHaveTextContent("Ctrl K");
-  expect(shortcuts).toHaveTextContent("Search your meetings");
-  expect(shortcuts).toHaveTextContent("Ctrl ,");
-  expect(shortcuts).toHaveTextContent("Settings");
+  // in the rail's order: search, the Assistant, Settings
+  const shortcuts = within(screen.getByRole("list", { name: "Shortcuts" }))
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
+  expect(shortcuts).toEqual(["Ctrl KSearch your meetings", "Ctrl JAssistant", "Ctrl ,Settings"]);
 });
 
 it("greets the owner by the name the welcome asked", async () => {
