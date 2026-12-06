@@ -84,6 +84,32 @@ it("shows sections with time tabs that jump to the transcript", async () => {
   expect(props.onCite).toHaveBeenCalledWith("u2");
 });
 
+it("gives lines said in the same second one time tab, which jumps to the earlier", async () => {
+  const utterances = [
+    { id: "u1", channel: 1, speaker: "Them", start_ms: 65_400, end_ms: 70_000, text: "Marketing wants October 14." },
+    { id: "u3", channel: 0, speaker: "You", start_ms: 65_100, end_ms: 68_000, text: "October 14 works for us." },
+    { id: "u4", channel: 1, speaker: "Them", start_ms: 72_000, end_ms: 75_000, text: "Then it's settled." },
+  ];
+  const citations = [
+    { utterance_id: "u1", start_ms: 65_400 },
+    { utterance_id: "u3", start_ms: 65_100 },
+    { utterance_id: "u4", start_ms: 72_000 },
+  ];
+  const note: Note = {
+    model: "gemma4:12b",
+    sections: [{ id: "summary", title: "Summary", blocks: [{ text: "Launch moves to October 14.", citations }] }],
+  };
+  const props = sheet({ note, utterances });
+  const row = screen.getByText("Launch moves to October 14.").closest("li")!;
+  const tabs = within(row).getAllByRole("button", { name: /^Jump to/ });
+  expect(tabs.map((tab) => tab.textContent)).toEqual(["01:05", "01:12"]);
+  await userEvent.click(tabs[0]);
+  expect(props.onCite).toHaveBeenCalledWith("u3");
+  // each line still shows beside the point, with who said it
+  expect(row).toHaveTextContent("Marketing wants October 14.");
+  expect(row).toHaveTextContent("October 14 works for us.");
+});
+
 it("puts each point beside the lines it came from", () => {
   sheet();
   const row = screen.getByText("Launch moves to October 14.").closest("li")!;
