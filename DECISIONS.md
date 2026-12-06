@@ -1316,3 +1316,26 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - The dev server's page has no policy (Vite's client needs its own scripts and a socket); only the built page ships.
 - **Evidence:** `src/csp.test.ts`; `test_file_urls_are_off_before_the_window_starts`. The built page: one inline script, its hash listed, the meta before it. The real window, on a fresh data folder (2026-12-06): the policy on the `file:` page; the bridge's functions made and a call answered by Python; a `fetch` refused as a `connect-src` violation (to 127.0.0.1:9); the welcome card drawn with no error; both fonts loaded and none failed; WebView2 started without file access.
 - **Consequences:** a new script, image, font or connection the page needs has to be added to the policy on purpose. A remote image in a note (a pasted link) never loads, and that is intended. If pywebview stops using `new Function`, drop `'unsafe-eval'`.
+
+## D27 — The app icon: "Evra" in our own brush lettering (2026-12-06)
+- **Context:** Evra had no icon of its own: the window and the taskbar showed python.exe's. Three rounds of options were compared outside the repository: a letter E (E1–E6), the whole name in a script (W1–W8), then Brush (W3) against six other brush scripts (B1–B6), each at its real size in the title bar, taskbar, Start and Explorer. The owner chose Brush in the C1 Forest colours: "the brush is actually good, we can go with that".
+- **Decision:**
+  - **The lettering is ours,** redrawn from the Yellowtail font (Astigmatic, Apache-2.0), because the font is common (#230 of 1,961 Google Fonts families by use). The E's tail runs on into the v (the font ends it in a ball and gives the v its own flick); the E's middle stroke is 3.5% of an em longer, so the E reads as an E when small; the r and the a sit 2% of an em closer to the v, which evens the gaps.
+  - **The icon** (`src/evra/ui/app.ico`, 14 sizes from 16 to 256 px) is the lettering in pad paper on a forest tile (#4a9a70 to #2e6b4b). Below 64 px it is the E alone on a plate aligned to whole pixels; from 64 px up, the whole name. The board showed the switch at 48, but Windows draws the taskbar button from the window's large icon, which is 48 px at 150% scaling, and a big E reads better there than a small word.
+  - **The window** hands it to pywebview (`webview.start(icon=…)`: 6.2.1's docs say GTK and Qt only, but its WinForms window loads it) and gives the process its own taskbar ID (`APP_USER_MODEL_ID` in `constants.py`), so Windows doesn't group the window under python.exe.
+  - **The font's licence** is listed in `THIRD_PARTY_LICENSES.md` under a new Artwork section, read from `tools/artwork.yaml`.
+- **Consequences:**
+  - In the real window at 150% scaling, the title bar shows the 24 px E and the window's large icon (taskbar, Alt+Tab) is the 48 px E. .NET Framework's `System.Drawing.Icon` loads the 16, 24, 32 and 48 px frames exactly; the 256 px frame is a PNG, which Explorer reads and System.Drawing skips.
+  - The rail's wordmark is unchanged (Sofia Sans Extra Condensed, D19). Setting it in the brush lettering would be its own decision.
+  - An installer's Start menu shortcut must carry the same taskbar ID and icon (BACKLOG, Platforms and distribution).
+
+## D28 — The rail's wordmark in the icon's brush lettering (2026-12-06)
+- **Context:** D27 left the rail's wordmark in Sofia Sans Extra Condensed and made the brush lettering there its own decision. The owner saw the top of the rail both ways (R1, the brush lettering; R2, as it was) in light and dark at 150% scaling, drawn from the built interface with its test data under the real title bar, and chose R1: "r1 is good".
+- **Decision:**
+  - **The wordmark is drawn, not set:** the icon's lettering as one SVG path (`frontend/src/components/Wordmark.tsx`), 35px tall (the E stands 34px), in the text colour, so it follows the theme. Its left edge is the ink's, in line with the claim.
+  - **It is read out as the app's name,** which still comes from the bridge's `app_info`, so the name lives only in `constants.py`.
+  - **The claim sits 9px below it** (6px before), so the claim and everything under it move down 8px, on whole pixels.
+- **Consequences:**
+  - Like the icon, the wordmark is a drawing of the name: renaming the app means redrawing both.
+  - `tools/artwork.yaml` lists both files that carry the Yellowtail outlines, the register's attribution names both, and a test checks that every listed file exists.
+  - DESIGN.md: the wordmark leaves the type tokens, since no face sets it, and gets its own entry under Components.

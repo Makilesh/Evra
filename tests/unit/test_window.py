@@ -1,4 +1,5 @@
 import re
+import struct
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -188,6 +189,56 @@ def test_a_window_is_centred_inside_the_work_area_of_its_screen() -> None:
 def test_placing_a_window_off_windows_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "platform", "linux")
     place_window(object())  # no form, no Win32: nothing is touched
+
+
+def test_the_window_shows_the_app_icon(tmp_path: Path) -> None:
+    from evra.ui.window import APP_ICON
+
+    fake = _FakeWebview()
+    _open(tmp_path, fake)
+    assert fake.started is not None
+    assert fake.started["icon"] == str(APP_ICON)
+
+
+def test_the_app_icon_has_every_size_windows_draws() -> None:
+    """Title bar 16, taskbar 24, Start 32 and Explorer 48, their 125-200 % steps, and 256."""
+    from evra.ui.window import APP_ICON
+
+    data = APP_ICON.read_bytes()
+    reserved, kind, count = struct.unpack_from("<HHH", data)
+    assert (reserved, kind) == (0, 1)
+    sizes = {data[6 + 16 * i] or 256 for i in range(count)}
+    assert {16, 20, 24, 30, 32, 36, 40, 48, 64, 96, 256} <= sizes
+
+
+def test_the_app_id_is_set_before_the_window_opens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import evra.ui.window as window
+
+    fake = _FakeWebview()
+    monkeypatch.setattr(window, "set_taskbar_identity", lambda: fake.log.append("app id"))
+    _open(tmp_path, fake)
+    assert fake.log == ["app id", "create"]
+    assert fake.started is not None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows taskbar")
+def test_the_taskbar_shows_the_app_as_itself_not_as_python() -> None:
+    """Without its own app ID, Windows groups the window with python.exe and may show its icon."""
+    import ctypes
+
+    from evra.constants import APP_USER_MODEL_ID
+    from evra.ui.window import set_taskbar_identity
+
+    set_taskbar_identity()
+    got = ctypes.c_wchar_p()
+    result = ctypes.windll.shell32.GetCurrentProcessExplicitAppUserModelID(ctypes.byref(got))
+    try:
+        assert result == 0
+        assert got.value == APP_USER_MODEL_ID
+    finally:
+        ctypes.windll.ole32.CoTaskMemFree(got)
 
 
 def test_window_background_follows_the_chosen_theme() -> None:

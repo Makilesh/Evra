@@ -38,6 +38,15 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
     One minor is kept as it is: a recording cut before its first line ends where it started.
   - Two focus tests failed under load: 5 runs in 72, 24 at a time. One was the greeting's; the other was the name editor's return to its button. Both moved the focus in a passive effect. When the update comes from a timer or a reply rather than a click, React runs that effect a task after the commit, so for a moment the focus was on the page. Both now move it in the commit, as the cover's Get started does: 0 runs in 72 failed.
 
+## 2026-12-06 — The app icon and the rail's wordmark (branch `app-icon`, from `main`)
+
+- **Chosen:** after three rounds of options (a letter E, the whole name in a script, then Brush against six brush scripts), the owner chose Brush in the Forest colours (W3 C1). DECISIONS D27.
+- **Built** (0376c8f): the lettering redrawn from Yellowtail (Apache-2.0): the E's tail runs on into the v, the E's middle stroke is longer, the r and the a sit closer to the v. `src/evra/ui/app.ico` has 14 sizes: the E alone below 64 px, the whole name from 64 px up. The window passes it to pywebview and takes its own taskbar ID; the licence gate lists artwork, and the register names the font.
+- **Checked:** in the real window at 150% scaling, the title bar carries the 24 px E and the window's large icon (the taskbar's) is the 48 px E; Windows PowerShell's .NET Framework loads the 16, 24, 32 and 48 px frames exactly.
+- **The rail's wordmark** (this entry's commit): the owner saw the top of the rail both ways (R1, the brush lettering; R2, as it was), drawn from the built interface, and chose R1. DECISIONS D28. The rail draws the name in the icon's lettering, 35px tall, read out as the app's name; the claim sits 9px below it, so everything under it moves down 8px. The built interface, rendered in both themes, matches the preview the owner approved; the licence register's Yellowtail row names both files.
+- **Checks:** `tools/check.py`'s steps all pass for both commits (Smart App Control blocks the main checkout's venv python, so the Python steps ran on uv's base interpreter with the venv's packages).
+- **Next:** the owner checks the taskbar button; an installer shortcut with the same taskbar ID.
+
 ## 2026-12-06 — The note model list no longer offers the search model (branch `first-run-setup`)
 
 - **Found** by the whole-product research. Settings → Note model listed every model in Ollama, and setup puts the search model (`qwen3-embedding:0.6b`) into that same Ollama. The search model only embeds: chosen as the note model, every note after it would fail.

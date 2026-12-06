@@ -24,11 +24,6 @@ typography:
     fontSize: "clamp(2.25rem, 4.6vw, 3.75rem)"
     fontWeight: 800
     lineHeight: 0.95
-  wordmark:
-    fontFamily: "Sofia Sans Extra Condensed Variable, Arial Narrow, sans-serif"
-    fontSize: "30px"
-    fontWeight: 800
-    lineHeight: 1
   timer:
     fontFamily: "Sofia Sans Extra Condensed Variable, Arial Narrow, sans-serif"
     fontSize: "28px"
@@ -379,7 +374,8 @@ A one-green palette: the pad and its bands, a deeper rail, a deep green rule, gr
 
 ### Hierarchy
 - **Display** (800, clamp(2.25rem, 4.6vw, 3.75rem), 0.95): the meeting title, a page's title (Open promises, Settings, a chat's title) and the welcome title; balanced, at most two lines, max 18ch on the welcome.
-- **Wordmark** (800, 30px, 1): the app name at the top of the rail, and the owner's name as they type it on the welcome card.
+- **Wordmark** (drawn, 35px tall): the app name at the top of the rail, and of first-run setup's rail, is not set in either face but drawn in the app icon's brush lettering (see Components, Wordmark).
+- **Typed name** (800, 30px, 1): the owner's name as they type it on the welcome card, the type the rail's name was set in before it was drawn.
 - **Cover name** (800, 120px, 0.8): the app's name on the welcome card's cover, and nowhere else.
 - **Timer** (700, 28px, 32px, tabular): the elapsed time on the red record block, and the share downloaded on first-run setup.
 - **Setup name** (700, 28px/30px, 0.05em, uppercase): a setup's name on first-run setup (Best, Light, Transcripts only), the timer's size in the caps face, so a choice reads at a glance from across its row.
@@ -532,11 +528,17 @@ On first run Evra opens its main window with the welcome over it, as other apps 
 **The cover.** The whole card in the rail's green, with the 2px rule down it, drawn down over 900ms as the card opens. Across the rule, as a point and its quote sit across it: on one side the cover name with the claim under it, right-aligned to the rule; on the other a 15px lead, the three things to do (semibold, each with its 10px detent on the rule, arriving 90ms apart) and Get started (Go). Get started lifts the cover: its foot rises over the top in 720ms, as a top-bound pad's cover goes, and the first sheet is already under it, with the focus in the name. With reduced motion the cover is simply gone. On a window 860px wide or less, the cover pads 32px, keeps 28px each side of the rule, and its name shrinks with the window to no less than 88px.
 
 **The sheets.** First-run setup's rail and frame (the sheet, its bar). The rail lists seven steps: Your name, Your microphone, then setup's five. Where the files come from shows from setup on. A sheet starts 30px down (20px on a short window), as any sheet does, and fades in over its first 8px as it fades out above its bar. Its scroller starts 12px down, the card's corner radius, so the scrollbar clears the rounded corner; the page itself still starts 30px down.
-- *Your name:* "What should Evra call you?", then the name in the wordmark's type on a band well (56px tall, 10px radius). With no name saved, the well starts from the name Windows has for the owner, all of it selected so typing replaces it: never an email address or a DOMAIN\user sign-in, and never over anything already typed. Once cleared and saved empty, it stays cleared on the way back. A 13px muted line under it says that the name stays on this PC (for Windows' name, that it is the name in Windows, to keep or change), or, if it couldn't be saved, that it wasn't. Below, the theme as in Settings (a caps head in rule green, its line, the three miniatures), applied at once. Continue (Go) saves the name, empty or not.
+- *Your name:* "What should Evra call you?", then the name in the typed name's type on a band well (56px tall, 10px radius). With no name saved, the well starts from the name Windows has for the owner, all of it selected so typing replaces it: never an email address or a DOMAIN\user sign-in, and never over anything already typed. Once cleared and saved empty, it stays cleared on the way back. A 13px muted line under it says that the name stays on this PC (for Windows' name, that it is the name in Windows, to keep or change), or, if it couldn't be saved, that it wasn't. Below, the theme as in Settings (a caps head in rule green, its line, the three miniatures), applied at once. Continue (Go) saves the name, empty or not.
 - *Your microphone:* "Can Evra hear you?", the lead, and the Microphone select (the band select, as wide as the meter). Then the level as 28 detents (10px, 6px apart; on a narrower card only the gaps close up) along a faint rule (rule green at 30%). Hollow, they wait as the rail's marks do, outlined in rule green at 80% (3:1 or more on the pad in both themes); lit, they fill as its current one. They fill from the left, rise at once and fall gently. Under them, "Listening…" with the listening dot, and once it has heard about a quarter of a second of sound at a speaking level in all, a check drawn in and "Evra hears you." A microphone that can't be opened, or 6 seconds without a sound, gets a banner with "Open microphone settings". Then Continue, and Back as a quiet button at the bar's end.
 - *Setup:* setup's own pages, with Back to the microphone beside "Set up later"; the end reads "Evra is ready, {name}", and Go reads "Start using Evra". Start using Evra and Set up later close the card, and the app is under it.
 
 The main window's first page greets by the name: "{name}, press Record when the call starts." Under its steps it lists the rail's three chords in the rail's order: Ctrl K (Search your meetings), Ctrl J (Assistant) and Ctrl , (Settings).
+
+### App icon
+`src/evra/ui/app.ico`: "Evra" in the app's own brush lettering, redrawn from Yellowtail (the E's tail runs on into the v; the E's middle stroke is longer), in pad paper on a forest tile that runs #4a9a70 to #2e6b4b from the top left. Below 64px it is the E alone on a plate aligned to whole pixels; from 64px up, the whole name (DECISIONS D27).
+
+### Wordmark
+The app name at the top of the rail, in the app icon's brush lettering (`frontend/src/components/Wordmark.tsx`): one drawn path, 35px tall (the E stands 34px), in the text colour, so it is ink on the light rail and pale on the dark one. Its left edge is the claim's, 18px in; the claim sits 9px below it. It is read out as the app's name, which comes from the bridge (DECISIONS D28).
 
 ### Icons
 Authored inline SVG at 16px with a single 1.5px round-capped stroke in the text colour. The Assistant adds four in the same hand: a speech bubble with two lines inside (the rail item and Chats), a plus (New chat), a circular arrow (Regenerate) and a down arrow (Jump to latest, drawn at 12px, as the Steps chevron is). First-run setup adds four: a graphics card, a memory stick and a disk (This PC's facts, in rule green), and a right arrow (after Go's words). The check's stroke has a path length of 1, so it can draw itself in.
