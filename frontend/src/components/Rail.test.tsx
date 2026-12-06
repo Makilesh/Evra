@@ -81,9 +81,10 @@ it("marks the Assistant while it is the open page", () => {
   expect(screen.getByRole("button", { name: "Assistant" })).toHaveAttribute("aria-current", "page");
 });
 
-it("shows the app name and that everything stays on this PC", () => {
+it("draws the app name in the icon's brush lettering and says that everything stays on this PC", () => {
   rail({ state: "idle" });
-  expect(screen.getByText("Evra")).toBeInTheDocument();
+  const wordmark = screen.getByRole("img", { name: "Evra" }); // read out as the name
+  expect(wordmark).toHaveAttribute("fill", "currentColor"); // the rail's ink, light or dark
   expect(screen.getByText("Everything stays on this PC")).toBeInTheDocument();
 });
 

@@ -282,10 +282,6 @@
         "displayName": "Display",
         "purpose": "Meeting title and welcome title."
       },
-      "wordmark": {
-        "displayName": "Wordmark",
-        "purpose": "App name at the top of the rail."
-      },
       "timer": {
         "displayName": "Timer",
         "purpose": "Elapsed time on the red record block."

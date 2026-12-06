@@ -135,7 +135,7 @@ def test_artwork_from_a_font_is_listed_with_its_attribution(policy: Policy) -> N
         "artwork": [
             {
                 "id": "yellowtail",
-                "used_in": "src/evra/ui/app.ico",
+                "used_in": ["src/evra/ui/app.ico"],
                 "source": "https://github.com/google/fonts/tree/main/apache/yellowtail",
                 "licence": "Apache-2.0",
                 "attribution": "The icon lettering is redrawn from Yellowtail (Apache-2.0).",
@@ -153,11 +153,13 @@ def test_artwork_from_a_font_is_listed_with_its_attribution(policy: Policy) -> N
     assert "redrawn from Yellowtail (Apache-2.0)." in register
 
 
-def test_the_repo_lists_the_app_icons_font() -> None:
+def test_the_repo_lists_the_font_behind_the_icon_and_the_wordmark() -> None:
     import yaml
 
     catalogue = yaml.safe_load((ROOT / "tools" / "artwork.yaml").read_text(encoding="utf-8"))
-    assert "src/evra/ui/app.ico" in {a["used_in"] for a in catalogue["artwork"]}
+    used_in = {path for a in catalogue["artwork"] for path in a["used_in"]}
+    assert {"src/evra/ui/app.ico", "frontend/src/components/Wordmark.tsx"} <= used_in
+    assert all((ROOT / path).is_file() for path in used_in)  # the register never names a lost file
     assert all(art.licence for art in artwork_components(catalogue))
 
 

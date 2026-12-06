@@ -2,13 +2,15 @@
 # which lists it in THIRD_PARTY_LICENSES.md.
 # Entry shape:
 #   - id: yellowtail
-#     used_in: src/evra/ui/app.ico
+#     used_in: [src/evra/ui/app.ico]   # every file that carries it
 #     source: https://github.com/google/fonts/tree/main/apache/yellowtail
 #     licence: Apache-2.0
 #     attribution: "What was used, by whom, under which licence."
 artwork:
   - id: yellowtail
-    used_in: src/evra/ui/app.ico
+    used_in:
+      - src/evra/ui/app.ico
+      - frontend/src/components/Wordmark.tsx
     source: https://github.com/google/fonts/tree/main/apache/yellowtail
     licence: Apache-2.0
-    attribution: "The app icon's lettering is redrawn from the Yellowtail font, Copyright (c) 2011 by Brian J. Bonislawsky DBA Astigmatic (AOETI), Apache License 2.0."
+    attribution: "The lettering of the app icon and of the wordmark at the top of the rail is redrawn from the Yellowtail font, Copyright (c) 2011 by Brian J. Bonislawsky DBA Astigmatic (AOETI), Apache License 2.0."

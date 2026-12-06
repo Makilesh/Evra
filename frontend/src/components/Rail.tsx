@@ -3,6 +3,7 @@ import type { Levels, MicList, RecordingPhase, RecordingState } from "@/bridge";
 import { Banner } from "@/components/Banner";
 import { ChatIcon, ChevronIcon, PromisesIcon, SettingsIcon } from "@/components/icons";
 import { LevelMeter } from "@/components/LevelMeter";
+import { Wordmark } from "@/components/Wordmark";
 import { formatClock } from "@/format";
 import { strings } from "@/strings";
 import type { StartError } from "@/useEvra";
@@ -80,8 +81,8 @@ export function Rail({
   return (
     <aside className="flex h-full min-h-0 flex-col bg-chip shadow-[inset_-1px_0_0_var(--chip-edge)]">
       <div className="px-[18px] pt-[22px] short:pt-3.5">
-        <p className="font-display text-[30px] leading-none font-extrabold">{appName}</p>
-        <p className="mt-1.5 text-[13px] leading-[18px] text-chip-ink short:sr-only">{strings.claim}</p>
+        <Wordmark label={appName} />
+        <p className="mt-[9px] text-[13px] leading-[18px] text-chip-ink short:sr-only">{strings.claim}</p>
       </div>
 
       <div className="px-[18px] pt-5 short:pt-3.5">

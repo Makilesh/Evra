@@ -24,11 +24,6 @@ typography:
     fontSize: "clamp(2.25rem, 4.6vw, 3.75rem)"
     fontWeight: 800
     lineHeight: 0.95
-  wordmark:
-    fontFamily: "Sofia Sans Extra Condensed Variable, Arial Narrow, sans-serif"
-    fontSize: "30px"
-    fontWeight: 800
-    lineHeight: 1
   timer:
     fontFamily: "Sofia Sans Extra Condensed Variable, Arial Narrow, sans-serif"
     fontSize: "28px"
@@ -349,7 +344,7 @@ A one-green palette: the pad and its bands, a deeper rail, a deep green rule, gr
 
 ### Hierarchy
 - **Display** (800, clamp(2.25rem, 4.6vw, 3.75rem), 0.95): the meeting title, a page's title (Open promises, Settings, a chat's title) and the welcome title; balanced, at most two lines, max 18ch on the welcome.
-- **Wordmark** (800, 30px, 1): the app name at the top of the rail.
+- **Wordmark** (drawn, 35px tall): the app name at the top of the rail is not set in either face but drawn in the app icon's brush lettering (see Components, Wordmark).
 - **Timer** (700, 28px, 32px, tabular): the elapsed time on the red record block.
 - **Caps head** (700, 15px/18px, 0.05em, uppercase): note section heads (rule green), the stamp's first line, the writing and failed row titles, the Chats list's head.
 - **Caps speaker** (700, 14px, 0.05em, uppercase): speaker names in quotes and at each transcript turn, "From your notes" before the owner's own line, the "where it came from" column head, "Listening…", day heads in the rail and in the Chats list.
@@ -472,6 +467,9 @@ A page on the pad, never a dialog: the display title with a close icon button at
 
 ### App icon
 `src/evra/ui/app.ico`: "Evra" in the app's own brush lettering, redrawn from Yellowtail (the E's tail runs on into the v; the E's middle stroke is longer), in pad paper on a forest tile that runs #4a9a70 to #2e6b4b from the top left. Below 64px it is the E alone on a plate aligned to whole pixels; from 64px up, the whole name (DECISIONS D27).
+
+### Wordmark
+The app name at the top of the rail, in the app icon's brush lettering (`frontend/src/components/Wordmark.tsx`): one drawn path, 35px tall (the E stands 34px), in the text colour, so it is ink on the light rail and pale on the dark one. Its left edge is the claim's, 18px in; the claim sits 9px below it. It is read out as the app's name, which comes from the bridge (DECISIONS D28).
 
 ### Icons
 Authored inline SVG at 16px with a single 1.5px round-capped stroke in the text colour. The Assistant adds four in the same hand: a speech bubble with two lines inside (the rail item and Chats), a plus (New chat), a circular arrow (Regenerate) and a down arrow (Jump to latest, drawn at 12px, as the Steps chevron is).

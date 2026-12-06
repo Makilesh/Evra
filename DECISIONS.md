@@ -1173,3 +1173,14 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - In the real window at 150% scaling, the title bar shows the 24 px E and the window's large icon (taskbar, Alt+Tab) is the 48 px E. .NET Framework's `System.Drawing.Icon` loads the 16, 24, 32 and 48 px frames exactly; the 256 px frame is a PNG, which Explorer reads and System.Drawing skips.
   - The rail's wordmark is unchanged (Sofia Sans Extra Condensed, D19). Setting it in the brush lettering would be its own decision.
   - An installer's Start menu shortcut must carry the same taskbar ID and icon (BACKLOG, Platforms and distribution).
+
+## D28 — The rail's wordmark in the icon's brush lettering (2026-12-06)
+- **Context:** D27 left the rail's wordmark in Sofia Sans Extra Condensed and made the brush lettering there its own decision. The owner saw the top of the rail both ways (R1, the brush lettering; R2, as it was) in light and dark at 150% scaling, drawn from the built interface with its test data under the real title bar, and chose R1: "r1 is good".
+- **Decision:**
+  - **The wordmark is drawn, not set:** the icon's lettering as one SVG path (`frontend/src/components/Wordmark.tsx`), 35px tall (the E stands 34px), in the text colour, so it follows the theme. Its left edge is the ink's, in line with the claim.
+  - **It is read out as the app's name,** which still comes from the bridge's `app_info`, so the name lives only in `constants.py`.
+  - **The claim sits 9px below it** (6px before), so the claim and everything under it move down 8px, on whole pixels.
+- **Consequences:**
+  - Like the icon, the wordmark is a drawing of the name: renaming the app means redrawing both.
+  - `tools/artwork.yaml` lists both files that carry the Yellowtail outlines, the register's attribution names both, and a test checks that every listed file exists.
+  - DESIGN.md: the wordmark leaves the type tokens, since no face sets it, and gets its own entry under Components.
