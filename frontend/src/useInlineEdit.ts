@@ -1,4 +1,4 @@
-import { type ChangeEvent, type FocusEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type ChangeEvent, type FocusEvent, type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { strings } from "@/strings";
 
 interface InlineEditOptions<R> {
@@ -32,7 +32,9 @@ export function useInlineEdit<R>({ initial, save, refusalText, allowEmpty = fals
   const refocus = useRef(false);
   const refusalId = useId();
 
-  useEffect(() => {
+  // in the commit that closes the input, never a task later: a save's reply lands outside a
+  // click, and its passive effect would leave the focus on the page in between
+  useLayoutEffect(() => {
     if (editing || !refocus.current) return;
     refocus.current = false;
     button.current?.focus();

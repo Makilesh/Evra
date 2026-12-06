@@ -2,6 +2,12 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-06 — The research's "fix now" bugs (branch `fix-now`)
+
+- **Asked for:** the ten bugs and silent failures the whole-product research marked "fix now", each with a test that failed first. The branch is cut from `first-run-setup`, since some of them exist only there. Built without a review gate, as the owner asked; they review the finished branch.
+- **Found and fixed on the way:**
+  - Two focus tests failed under load: 5 runs in 72, 24 at a time. One was the greeting's; the other was the name editor's return to its button. Both moved the focus in a passive effect. When the update comes from a timer or a reply rather than a click, React runs that effect a task after the commit, so for a moment the focus was on the page. Both now move it in the commit, as the cover's Get started does: 0 runs in 72 failed.
+
 ## 2026-12-06 — The note model list no longer offers the search model (branch `first-run-setup`)
 
 - **Found** by the whole-product research. Settings → Note model listed every model in Ollama, and setup puts the search model (`qwen3-embedding:0.6b`) into that same Ollama. The search model only embeds: chosen as the note model, every note after it would fail.

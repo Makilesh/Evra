@@ -263,7 +263,8 @@ The decision is DECISIONS 2026-12-06, "The welcome moves inside the main window"
 - **Where Windows finds the name.** On a PC joined to a work domain, Windows may ask its domain controller for the display name, and off that network the answer may take seconds. Evra sends nothing either way, but the bridge's "a local call" wording needs a spike on such a PC.
 - **The review's smaller items (2026-12-06):**
   - Under `--debug`, Ctrl+J opens WebView2's downloads panel over the card: the card's guard returns before the shortcut's `preventDefault()`.
-  - The greeting takes the focus in a passive effect, the pattern that made the cover's focus test flaky. A layout effect would match the cover. With no greeting (a first run on a folder that has meetings), the focus falls to the page.
+  - With no greeting (a first run on a folder that has meetings), the focus falls to the page when the welcome leaves. The greeting's own focus moved to a layout effect on 2026-12-06, after its test failed under load.
+  - About ten effects still move the focus in a passive effect (Settings' and setup's headings, the meeting's tabs, the notepad, the chat list, among others). Two of that pattern failed under load, 5 runs in 72, until they became layout effects (2026-12-06): the greeting's, and the name editor's return to its button. The rest can race the same way whenever their update comes from a timer or a reply rather than a click.
   - DESIGN.md's type scale ("Cover name") still gives it as 120px; it is `clamp(5.5rem, 11vw, 7.5rem)`, as the "Welcome card" section says.
   - Untested: a saved name arriving after Windows' name replaces a draft that is still Windows' name; and the leave that ends on the scrim's own `animationend`.
   - `AssistantBox.test.tsx` timed out at 5 s in two of the reviewer's three full vitest runs ("starters show only with data"), then knocked over the next test. It passes alone, and in every `check.py` run here.

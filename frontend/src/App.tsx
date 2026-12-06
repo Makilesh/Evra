@@ -1,4 +1,4 @@
-import { type CSSProperties, type Ref, useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AssistantView } from "@/components/AssistantView";
 import { notesOff } from "@/bridge";
 import { Banner } from "@/components/Banner";
@@ -110,8 +110,9 @@ export default function App() {
     welcomeLeft.current = true;
     setWelcomeOpen(false);
   }, []);
-  // The focus goes to the greeting once the app can take it again: it was inert until now.
-  useEffect(() => {
+  // The focus goes to the greeting once the app can take it again: it was inert until now. It
+  // moves in the commit that removes the welcome, never a task later, so it is never on the page.
+  useLayoutEffect(() => {
     if (welcomeOpen !== false || !welcomeLeft.current) return;
     welcomeLeft.current = false;
     greeting.current?.focus();
