@@ -12,7 +12,7 @@ import {
   type RecordRow,
 } from "@/bridge";
 import { dayLabel } from "@/format";
-import { CHAT, MEETING, TODAY, chatMessage } from "@/test/fakeApi";
+import { CHAT, MEETING, SETTINGS, TODAY, chatMessage } from "@/test/fakeApi";
 import { QUESTION, exchange, openChat, updated } from "@/test/assistantPage";
 
 // the page reads each date's year against the clock: pinned, it reads the same in any year
@@ -370,4 +370,19 @@ it("a whole General answer says nothing about a limit", async () => {
   const whole = chatMessage({ id: "a1", kind: "answer", state: "answered", text: "Done." });
   await openChat({ chat: CHAT, messages: [QUESTION, whole], meter: null });
   expect(exchange(QUESTION.text)).not.toHaveTextContent("Cut off");
+});
+
+it("with no AI model set up, an answer's own buttons wait too: they would only fail", async () => {
+  const question = asked("q1", "What did we decide about the office move?");
+  const nothing = answered({
+    id: "a1",
+    state: "not_found",
+    coverage: { searched: 8, read: 0, from: null, to: null, source: "notes" },
+    offer: "general",
+  });
+  const list_chats = vi.fn(async (): Promise<ChatSummary[]> => [{ ...CHAT, mode: "meetings" }]);
+  const get_settings = async () => ({ ...SETTINGS, setup_profile: "later" });
+  await openChat(meetingsChat(question, nothing), { list_chats, get_settings });
+  expect(await screen.findByText("The Assistant needs an AI model, and none is set up.")).toBeInTheDocument();
+  expect(within(exchange(question.text)).getByRole("button", { name: "Ask in General" })).toBeDisabled();
 });

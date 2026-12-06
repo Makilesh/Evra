@@ -97,7 +97,9 @@ export function AssistantView({ assistant, promises, promisesUnread, onStatus, o
   }
 
   const answers: AnswerActions = {
-    writing: writing !== null,
+    // an answer's own asks (Ask in General, choices, Regenerate) wait while one is written, and
+    // with no AI model set up: they would only fail
+    writing: writing !== null || onSetUp !== undefined,
     promises,
     promisesUnread,
     onStatus,
@@ -150,9 +152,9 @@ export function AssistantView({ assistant, promises, promisesUnread, onStatus, o
         />
         {/* A chat being deleted: the box steps aside. With no AI model set up, the way to set one up
             stands in its place: a question would only fail. */}
-        {onSetUp ? (
+        {held ? null : onSetUp ? (
           <NoModel text={strings.assistantNoModel} onSetUp={onSetUp} className="shrink-0 px-[var(--gutter)] pt-3 pb-6" />
-        ) : !held && (
+        ) : (
           <AssistantBox
             field={field}
             mode={mode}

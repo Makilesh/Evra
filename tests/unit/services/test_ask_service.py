@@ -409,3 +409,28 @@ def test_a_note_job_begun_between_the_checks_and_the_take_goes_first(tmp_path: P
     service = h.service(provider, note_busy=lambda: next(writing), slot=slot)
     assert service.ask(h.meeting_id, "q?") == {"ok": False, "reason": "note"}
     assert not slot.busy() and provider.calls == [] and h.stored() == []
+
+
+def test_an_answer_is_kept_when_the_typed_lines_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lines only add quotes: a busy database reading them after the answer was stored
+    leaves the answer without quotes, never failed."""
+    import sqlite3
+
+    real = NotepadStore.lines
+    reads: list[str] = []
+
+    def busy_after_the_answer(self: NotepadStore, meeting_id: str) -> Any:
+        reads.append(meeting_id)
+        if QuestionStore(self._conn).for_meeting(meeting_id)[-1].state == "answered":
+            raise sqlite3.OperationalError("database is locked")
+        return real(self, meeting_id)  # the context's read, before the model is asked
+
+    monkeypatch.setattr(NotepadStore, "lines", busy_after_the_answer)
+    h = Harness(tmp_path)
+    h.service(FakeProvider([ANSWER])).ask(h.meeting_id, "What did they ask?")
+    question = h.wait_event()["question"]
+    assert question["state"] == "answered"
+    assert "user_quote" not in question["points"][0]
+    assert len(reads) >= 2  # the read after the answer was the one that failed

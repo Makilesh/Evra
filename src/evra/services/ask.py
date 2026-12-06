@@ -13,6 +13,7 @@ owner's window and the database; logs get codes and counts.
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 import time
 from collections import OrderedDict
@@ -279,8 +280,13 @@ class AskService:
             )
             assert version_id is not None  # ask_meeting raised NoTranscript otherwise
             stored = questions.answer(asked.id, result, transcript_version_id=version_id)
-            # the typed lines too: a point from the notes quotes its line, as a note's does
-            lines = NotepadStore(conn).lines(asked.meeting_id)
+            # the typed lines too: a point from the notes quotes its line, as a note's does. They
+            # only add quotes: the answer is stored, so a read that fails leaves it without them.
+            lines: Sequence[NoteLine] = ()
+            try:
+                lines = NotepadStore(conn).lines(asked.meeting_id)
+            except sqlite3.Error as exc:
+                log.warning("answer_quotes_not_read", error=type(exc).__name__)
             return stored, {u.id: u.start_ms for u in utterances}, lines
         finally:
             conn.close()

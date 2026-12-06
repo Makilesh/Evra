@@ -132,7 +132,7 @@ function MeetingMeta({ meeting, live, writing }: { meeting: MeetingSummary; live
   // a meeting with no note, and none on its way, says so
   const bare = !meeting.has_note && meeting.state !== "processing";
   return (
-    <span className="text-[13px] leading-[18px] text-chip-ink tabular-nums">
+    <span className="truncate text-[13px] leading-[18px] text-chip-ink tabular-nums">
       {bare ? [when, strings.rowNoNote].join(" · ") : when}
     </span>
   );
