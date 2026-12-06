@@ -45,8 +45,12 @@ LONG_CALL_NOTE = (
 _QUOTES = "\"'`\u2018\u2019\u201c\u201d"
 _TRAILING = ".,;:!?\u2026 "
 _WORD = re.compile(r"[^\W\d_][\w'-]*")
-# a word the model wrote twice in a row ("Outage duration duration")
-_REPEATED = re.compile(r"\b(\w+)(?:\s+\1\b)+", re.IGNORECASE)
+# a word the model wrote twice in a row ("Outage duration duration"): a whole word in lower case,
+# so a hyphen, a colon or a digit makes another word ("Check-in in", "Week 1 1:1"), and a capital
+# a name ("Bora Bora", "Will will")
+_REPEATED = re.compile(r"(?<![\w'\u2019:-])([a-z][a-z'\u2019-]*)(?:\s+\1)+(?![\w'\u2019:-])")
+# where a note's sentence starts, for a capital that says nothing: after . ! ? : ; a dash, a line
+_SENTENCES = re.compile(r"(?<=[.!?:;])\s+|\n+|\s[\u2013\u2014-]\s")
 
 
 def placeholder_title(when: datetime) -> str:
@@ -109,7 +113,7 @@ def _cased(source: str) -> dict[str, str]:
     sentence says nothing about the word."""
     forms: dict[str, Counter[str]] = {}
     lower: set[str] = set()
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", source):
+    for sentence in _SENTENCES.split(source):
         for n, match in enumerate(_WORD.finditer(sentence)):
             word = match.group()
             if word == word.lower():
