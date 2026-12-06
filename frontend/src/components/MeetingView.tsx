@@ -227,6 +227,7 @@ export function MeetingView({
             onAsk={onAsk}
             onPrepare={onPrepareAsk}
             onCite={cite}
+            onSetUp={onSetUp}
           />
         ) : (
           <NotepadView

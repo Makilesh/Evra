@@ -240,7 +240,6 @@ The spec is `docs/superpowers/specs/2026-12-05-first-run-setup-design.md`; the d
 - **Model housekeeping:** remove the models of a setup the owner left (asked first), choose the models folder, clean up partial downloads Ollama keeps (`OLLAMA_NOPRUNE`).
 - **Light's Assistant and topics never discussed:** qwen3.5:4b's plan call took all six such questions as General ones or asked back (gemma4:12b: six of six searched, then "not found"). Fix it with a code rule (a My meetings question naming nothing in any list is searched before it is called General) or a plan-call prompt measured on it; also its dates (4/6) and exact lists (12/20).
 - **Switch engines in Settings** (the owner's Ollama or Evra's own), and resume a stopped run after Evra restarts.
-- **Asking with no AI model:** after "Set up later" or "Transcripts only" a recording writes no note, but the Ask tab and the Assistant still take a question. It then fails with "Set up AI models in Settings". They could say so before a question is typed.
 - **A setup run while recording:** a run started from Settings goes on while the owner records, so the check's model load can compete with a note for graphics memory. Hold the check until the note is written.
 - **Ollama version bumps:** re-pin with `tools/pin_engine.py`, re-measure the profiles, and move the minimum for the owner's Ollama with it.
 

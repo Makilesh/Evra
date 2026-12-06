@@ -258,3 +258,14 @@ it("scrolls the newest question into view when it is added, and again when its a
   expect(scroll.mock.contexts[1]).toBe(section);
   scroll.mockRestore();
 });
+
+it("with no AI model set up, says asking needs one and offers setup instead of the form", async () => {
+  const onSetUp = vi.fn();
+  const { props } = view({ onSetUp, questions: [question()] });
+  expect(screen.getByText("Asking needs an AI model, and none is set up.")).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Ask about this meeting" })).toBeNull();
+  expect(screen.queryByRole("button", { name: SUGGESTIONS[0] })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Set up AI models" }));
+  expect(onSetUp).toHaveBeenCalledOnce();
+  expect(props.onPrepare).not.toHaveBeenCalled(); // nothing to warm
+});

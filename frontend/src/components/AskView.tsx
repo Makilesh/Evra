@@ -1,5 +1,6 @@
 import { type FormEvent, type Ref, useEffect, useMemo, useRef, useState } from "react";
 import { type AskRefusal, onEvent, type Question, type Utterance } from "@/bridge";
+import { NoModel } from "@/components/NoModel";
 import { PointRow } from "@/components/PointRow";
 import { cn } from "@/lib/utils";
 import { noteQuotes } from "@/note";
@@ -14,6 +15,8 @@ interface AskViewProps {
   onAsk: (text: string) => Promise<AskRefusal | null>;
   onPrepare: () => void;
   onCite: (utteranceId: string) => void;
+  /** No AI model is set up: the form gives way to the way to set one up. */
+  onSetUp?: () => void;
 }
 
 const MAX_QUESTION = 500;
@@ -21,7 +24,7 @@ const MAX_QUESTION = 500;
 // Ask: the meeting's questions as a thread on the note sheet, each answer a cited point beside
 // the lines it came from, and the form fixed under the thread. One question at a time, and
 // none while the meeting is being recorded.
-export function AskView({ questions, utterances, isLive, noteWriting = false, onAsk, onPrepare, onCite }: AskViewProps) {
+export function AskView({ questions, utterances, isLive, noteWriting = false, onAsk, onPrepare, onCite, onSetUp }: AskViewProps) {
   const byId = useMemo(() => new Map(utterances.map((u) => [u.id, u])), [utterances]);
   const [draft, setDraft] = useState("");
   const [refusal, setRefusal] = useState<AskRefusal | null>(null);
@@ -62,8 +65,8 @@ export function AskView({ questions, utterances, isLive, noteWriting = false, on
   useEffect(() => {
     if (prepared.current) return;
     prepared.current = true;
-    if (!isLive && utterances.length > 0) onPrepare();
-  }, [isLive, utterances.length, onPrepare]);
+    if (!isLive && utterances.length > 0 && !onSetUp) onPrepare(); // no model: nothing to warm
+  }, [isLive, utterances.length, onPrepare, onSetUp]);
 
   // The newest question comes into view when it is asked, and again when its answer lands below
   // it; "nearest" moves the thread only as far as that takes.
@@ -131,7 +134,11 @@ export function AskView({ questions, utterances, isLive, noteWriting = false, on
         </div>
       </div>
       {/* A short window keeps its room for the thread: the form tightens, and once there are
-          questions the one-click ones step aside (typing still works). */}
+          questions the one-click ones step aside (typing still works). With no AI model set up,
+          the form gives way to the way to set one up: a question would only fail. */}
+      {onSetUp ? (
+        <NoModel text={strings.askNoModel} onSetUp={onSetUp} className="measure-pad shrink-0 px-[var(--gutter)] pt-3 pb-6" />
+      ) : (
       <form
         onSubmit={submit}
         className="measure-pad flex shrink-0 flex-col gap-3 px-[var(--gutter)] pt-3 pb-6 short:gap-2 short:pt-2 short:pb-3"
@@ -175,6 +182,7 @@ export function AskView({ questions, utterances, isLive, noteWriting = false, on
           </div>
         </div>
       </form>
+      )}
       <p role="status" aria-live="polite" className="sr-only">
         {announced}
       </p>

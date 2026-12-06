@@ -242,6 +242,21 @@ it("keeps the app behind the welcome until it leaves, then puts the focus on the
   expect(screen.getByRole("heading", { level: 1, name: "Press Record when the call starts." })).toHaveFocus();
 });
 
+it("with no AI model set up, the Assistant and Promises say what they need and offer setup", async () => {
+  setApiForTests(makeFakeApi({ get_settings: async () => ({ ...SETTINGS, setup_profile: "later" }) }));
+  render(<App />);
+  await screen.findByText("Launch moves to October 14.");
+  await userEvent.click(screen.getByRole("button", { name: "Assistant" }));
+  expect(await screen.findByText("The Assistant needs an AI model, and none is set up.")).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Ask about your meetings, or anything" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Promises" }));
+  expect(await screen.findByText("Promises come from notes, and with no AI model set up, meetings get no note.")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Set up AI models" }));
+  // setup opens, in Settings
+  await waitFor(() => expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page"));
+  expect(screen.queryByRole("heading", { level: 1, name: "Open promises" })).toBeNull();
+});
+
 it("keeps the app's shortcuts off while the welcome shows", async () => {
   setApiForTests(makeFakeApi({ setup_state: vi.fn(async () => NOT_SET_UP) }));
   render(<App />);

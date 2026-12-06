@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import type { ItemStatus, OpenPromise } from "@/bridge";
+import { NoModel } from "@/components/NoModel";
 import { PromiseSections } from "@/components/PromiseSections";
 import { SetAside } from "@/components/SetAside";
 import { strings } from "@/strings";
@@ -15,13 +16,15 @@ interface PromisesViewProps {
   onStatus: (id: string, status: ItemStatus) => void;
   /** Open a promise's meeting; at the transcript line it cites, when given. */
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
+  /** No AI model is set up: an empty page says why, with the way to set one up. */
+  onSetUp?: () => void;
   now?: () => number;
 }
 
 // Every open promise across the 1:1s on the note's sheet, what you promised, then what they did,
 // then those set aside, collapsed. It scrolls in its own scroller, as every page does (#root
 // clips, RB65).
-export function PromisesView({ promises, setAside, unread, onStatus, onOpenMeeting, now = Date.now }: PromisesViewProps) {
+export function PromisesView({ promises, setAside, unread, onStatus, onOpenMeeting, onSetUp, now = Date.now }: PromisesViewProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const empty = promises !== null && promises.you.length === 0 && promises.them.length === 0;
   const sheet = !empty || (setAside?.length ?? 0) > 0;
@@ -36,7 +39,12 @@ export function PromisesView({ promises, setAside, unread, onStatus, onOpenMeeti
           {strings.openPromises}
         </h1>
         {promises === null && unread && <p className="mt-6 max-w-[40rem] text-muted">{strings.promisesUnread}</p>}
-        {empty && <p className="mt-6 max-w-[40rem] text-muted">{strings.noPromises}</p>}
+        {empty &&
+          (onSetUp ? (
+            <NoModel text={strings.promisesNoModel} onSetUp={onSetUp} className="mt-6 max-w-[40rem]" />
+          ) : (
+            <p className="mt-6 max-w-[40rem] text-muted">{strings.noPromises}</p>
+          ))}
         {promises && (
           <div className={sheet ? "sheet measure -mx-2.5 mt-4" : undefined}>
             <PromiseSections

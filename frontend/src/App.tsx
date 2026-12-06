@@ -200,6 +200,7 @@ export default function App() {
               promisesUnread={promisesUnread}
               onStatus={(itemId, status) => void setItemStatus(itemId, status)}
               onOpenMeeting={openMeeting}
+              onSetUp={noModel ? openSetup : undefined}
             />
           ) : page === "promises" ? (
             <PromisesView
@@ -208,6 +209,7 @@ export default function App() {
               unread={promisesUnread}
               onStatus={(itemId, status) => void setItemStatus(itemId, status)}
               onOpenMeeting={openMeeting}
+              onSetUp={noModel ? openSetup : undefined}
             />
           ) : page === "settings" && setupOpen ? (
             <SetupPage
