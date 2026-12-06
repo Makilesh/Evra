@@ -71,3 +71,19 @@ def test_meetings_left_mid_way_by_a_closed_app_are_recovered(conn: sqlite3.Conne
     assert store.get_meeting(recording)["ended_at"] is not None
     assert store.get_meeting(processing)["state"] == "ready"
     assert store.get_meeting(done)["state"] == "ready"
+
+
+def test_a_cut_recording_ends_where_its_transcript_does(conn: sqlite3.Connection) -> None:
+    """A recording a crash or a forced close cut short ends at its last line, not when Evra
+    starts again (which can be days later); one with no line ends where it started."""
+    store = MeetingStore(conn)
+    cut = _meeting(store, "a", 1_000_000)
+    vid = store.create_transcript_version(cut, kind="live", model="fake")
+    for start, end in [(60_000, 95_000), (10_000, 20_000)]:
+        store.add_utterance(
+            version_id=vid, meeting_id=cut, channel=0, start_ms=start, end_ms=end, text="words"
+        )
+    silent = _meeting(store, "b", 2_000_000)
+    assert store.recover_after_restart() == 2
+    assert store.get_meeting(cut)["ended_at"] == 1_095_000
+    assert store.get_meeting(silent)["ended_at"] == 2_000_000

@@ -15,7 +15,7 @@ import { NotepadView } from "@/components/NotepadView";
 import { NoteView } from "@/components/NoteView";
 import { Stamp } from "@/components/Stamp";
 import { TranscriptView } from "@/components/TranscriptView";
-import { meetingLine } from "@/format";
+import { formatTime, meetingLine } from "@/format";
 import { noteToMarkdown, pointCount } from "@/note";
 import { lineAt } from "@/notepad";
 import { strings } from "@/strings";
@@ -164,6 +164,11 @@ export function MeetingView({
               onRemovePerson={onRemovePerson}
               now={now}
             />
+            {meeting.state === "failed" && meeting.duration_ms !== null && ( // cut short when Evra closed
+              <p className="mt-2 text-[13px] leading-5 text-muted">
+                {strings.cutShort(formatTime(meeting.started_at + meeting.duration_ms))}
+              </p>
+            )}
             {hints && hints.length > 0 && (
               <ul aria-label={strings.captureNotes} className="mt-2 space-y-0.5 text-[13px] leading-5 text-muted">
                 {hints.map((hint) => (

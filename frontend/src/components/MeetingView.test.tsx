@@ -179,6 +179,14 @@ it("shows the title, then the day, time, length and kind of meeting", () => {
   expect(screen.getByText(/^Mon 28 Sept? · 13:51 · 12 min · 1:1$/)).toBeInTheDocument();
 });
 
+it("says when a recording was cut short by Evra closing, and that its transcript is kept", () => {
+  const { unmount } = view();
+  expect(screen.queryByText(/stopped at/)).toBeNull();
+  unmount();
+  view({ detail: { ...DETAIL, meeting: { ...MEETING, state: "failed" } } });
+  expect(screen.getByText("This recording stopped at 14:03, when Evra closed. Its transcript up to then is kept.")).toBeInTheDocument();
+});
+
 it("stamps how many points the check removed, when it removed any", () => {
   const { unmount } = view();
   expect(screen.queryByText(/removed/)).toBeNull();

@@ -106,6 +106,8 @@ export const strings = {
   whereFrom: "Where it came from",
   noteNotWritten: "Note not written",
   noteGaps: "Part of this note is missing",
+  /** A recording the app closing cut short (a crash, a forced close): kept as far as it got. */
+  cutShort: (at: string) => `This recording stopped at ${at}, when ${APP} closed. Its transcript up to then is kept.`,
   listMissing: (title: string) => `${APP} couldn't list the ${title.toLowerCase()}.`,
   partMissing: (from: string, to: string) => `${APP} couldn't read ${from}–${to} of the call, so the note leaves it out.`,
   writtenHere: "Written on this PC",

@@ -111,16 +111,18 @@ class MeetingStore:
     def recover_after_restart(self) -> int:
         """Meetings a closed or crashed app left mid-way keep their transcript: one still
         `processing` its note becomes `ready` (the note can be retried), one still `recording`
-        becomes `failed` (its audio may be recoverable from spill later, M2)."""
+        becomes `failed` (its audio may be recoverable from spill later, M2), ending where its
+        transcript does: Evra starting again can be days later."""
         now = now_ms()
         noted = self._conn.execute(
             "UPDATE meeting SET state = 'ready', updated_at = ? WHERE state = 'processing'",
             (now,),
         ).rowcount
         cut = self._conn.execute(
-            "UPDATE meeting SET state = 'failed', ended_at = COALESCE(ended_at, ?),"
-            " updated_at = ? WHERE state = 'recording'",
-            (now, now),
+            "UPDATE meeting SET state = 'failed', ended_at = COALESCE(ended_at, started_at"
+            " + COALESCE((SELECT MAX(u.end_ms) FROM utterance u WHERE u.meeting_id = meeting.id),"
+            " 0)), updated_at = ? WHERE state = 'recording'",
+            (now,),
         ).rowcount
         return noted + cut
 
