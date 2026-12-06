@@ -30,6 +30,21 @@ it("says Writing note… for a meeting whose note is being written", () => {
   expect(within(screen.getByRole("button", { name: /Weekly 1:1/ })).getByText("13:51 · 12 min")).toBeInTheDocument();
 });
 
+it("tells meetings apart: who a 1:1 was with, and one with no note", () => {
+  const meetings = [
+    { ...MEETING, id: "a", with_name: "Priya" },
+    { ...MEETING, id: "b", with_name: "Sam", has_note: false },
+    { ...MEETING, id: "c", has_note: false, state: "processing" }, // its note is on its way
+  ];
+  render(<MeetingList meetings={meetings} selectedId={null} liveId={null} onSelect={vi.fn()} now={() => MEETING.started_at} />);
+  const rows = screen.getAllByRole("button", { name: /Weekly 1:1/ });
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "Weekly 1:113:51 · 12 min · with Priya",
+    "Weekly 1:113:51 · 12 min · with Sam · No note",
+    "Weekly 1:113:51 · 12 min",
+  ]);
+});
+
 it("never puts two days under one heading: another year's day carries its year", () => {
   const now = new Date(2026, 10, 10, 15, 0).getTime();
   const meetings = [

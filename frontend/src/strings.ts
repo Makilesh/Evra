@@ -94,6 +94,9 @@ export const strings = {
   lineCount: (n: number) => `${n} ${n === 1 ? "line" : "lines"}`,
   oneOnOne: "1:1",
   withPerson: (name: string) => `1:1 with ${name}`,
+  /** A rail row's meta: who the 1:1 was with, and a meeting that has no note. */
+  rowWith: (name: string) => `with ${name}`,
+  rowNoNote: "No note",
   addWith: "Add who it was with",
   withLabel: "Who the 1:1 was with",
   nameTaken: "Someone else already has that name.",
