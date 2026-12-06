@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   setApiForTests,
   type ChatMessage,
@@ -12,13 +12,18 @@ import {
   type RecordRow,
 } from "@/bridge";
 import { dayLabel } from "@/format";
-import { CHAT, MEETING, chatMessage } from "@/test/fakeApi";
+import { CHAT, MEETING, TODAY, chatMessage } from "@/test/fakeApi";
 import { QUESTION, exchange, openChat, updated } from "@/test/assistantPage";
 
-afterEach(() => setApiForTests(null));
+// the page reads each date's year against the clock: pinned, it reads the same in any year
+beforeEach(() => vi.setSystemTime(TODAY));
+afterEach(() => {
+  vi.useRealTimers();
+  setApiForTests(null);
+});
 
 const PRIYA = { id: "p1", name: "Priya" };
-const DAY = dayLabel(MEETING.started_at, Date.now());
+const DAY = dayLabel(MEETING.started_at, TODAY.getTime());
 
 /** A My meetings question, as Python's view gives it. */
 const asked = (id: string, text: string) => chatMessage({ id, role: "user", mode: "meetings", state: "sent", text });

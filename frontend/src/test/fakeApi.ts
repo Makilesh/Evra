@@ -10,6 +10,10 @@ import type {
   Starters,
 } from "@/bridge";
 
+/** The tests' today, after every fixture's day. A date shows its year only outside the year of
+ *  now, so a page rendered on the real clock would read differently from 2027. */
+export const TODAY = new Date(2026, 11, 6, 12, 0);
+
 export const MEETING: MeetingSummary = {
   id: "m1",
   title: "Weekly 1:1",

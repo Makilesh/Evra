@@ -269,6 +269,9 @@ The decision is DECISIONS 2026-12-06, "The welcome moves inside the main window"
   - Untested: a saved name arriving after Windows' name replaces a draft that is still Windows' name; and the leave that ends on the scrim's own `animationend`.
   - `AssistantBox.test.tsx` timed out at 5 s in two of the reviewer's three full vitest runs ("starters show only with data"), then knocked over the next test. It passes alone, and in every `check.py` run here.
 
+## Fix-now follow-ups (2026-12-06)
+- **Coarser date groups in the rail:** day headings for the last week, then "Previous 30 days", then one heading per month ("October 2026"), as Apple Notes does. Every date outside the current year shows its year since 2026-12-06, so no two days share a heading, but a long list still has one heading per day.
+
 ## From the competitor review (2026-11-10)
 The full list (100 features, with links) is in `private/research/reports/`.
 - **Switch the microphone during a recording.** The picker is locked while recording, so a headset that drops can't be swapped mid-call.

@@ -13,6 +13,8 @@ interface DateLineProps {
   onSetPerson: (name: string) => Promise<WithRefusal | null>;
   onRenamePerson: (personId: string, name: string) => Promise<RenameRefusal | null>;
   onRemovePerson: (personId: string) => Promise<boolean>;
+  /** The clock the date reads its year against. */
+  now: () => number;
 }
 
 const QUIET_BUTTON =
@@ -24,7 +26,7 @@ const QUIET_BUTTON =
 // With a person linked, two quiet buttons sit under the open input: one renames them everywhere
 // (the input then changes their name, Escape going back to the "with" input) and one removes them
 // from all meetings, asking first. The focus moving between the input and these keeps it open.
-export function DateLine({ meeting, person, people, onSetPerson, onRenamePerson, onRemovePerson }: DateLineProps) {
+export function DateLine({ meeting, person, people, onSetPerson, onRenamePerson, onRemovePerson, now }: DateLineProps) {
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [removeFailed, setRemoveFailed] = useState(false);
@@ -46,7 +48,7 @@ export function DateLine({ meeting, person, people, onSetPerson, onRenamePerson,
     keepsOpen: (next) => next !== null && block.current?.contains(next) === true,
   });
   const listId = useId();
-  const day = meetingLine(meeting);
+  const day = meetingLine(meeting, now());
   const lead = strings.withPerson(""); // the words before the name
 
   useEffect(() => {

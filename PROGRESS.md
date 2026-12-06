@@ -7,6 +7,14 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
 - **Asked for:** the ten bugs and silent failures the whole-product research marked "fix now", each with a test that failed first. The branch is cut from `first-run-setup`, since some of them exist only there. Built without a review gate, as the owner asked; they review the finished branch.
 - **Fixed** (one commit each):
   - The greeting listed Ctrl K and Ctrl , but not Ctrl J, the Assistant's chord, which came later. It now lists the rail's three chords in the rail's order.
+  - Dates had no year. A meeting from last November read as this November's, and the rail groups by heading, so two days with the same weekday and date, years apart, shared one heading. A date outside the current year now shows its year in five places:
+    - the rail's headings;
+    - the meeting's date line and its copied note;
+    - the chat list;
+    - the Assistant's rows;
+    - the Assistant's ranges ("1–30 Nov 2025").
+
+    The tests read dates against a pinned today: the whole suite passes with the clock set to mid-2027.
 - **Found and fixed on the way:**
   - Two focus tests failed under load: 5 runs in 72, 24 at a time. One was the greeting's; the other was the name editor's return to its button. Both moved the focus in a passive effect. When the update comes from a timer or a reply rather than a click, React runs that effect a task after the commit, so for a moment the focus was on the page. Both now move it in the commit, as the cover's Get started does: 0 runs in 72 failed.
 

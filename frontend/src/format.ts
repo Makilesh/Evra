@@ -22,8 +22,12 @@ export function formatTime(epochMs: number): string {
   return new Date(epochMs).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 
-function formatDay(epochMs: number): string {
-  return new Date(epochMs).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+/** "Tue 3 Nov"; a day of another year than now's adds it ("Mon 3 Nov 2025"): a date without its
+ *  year reads as this year's. */
+function formatDay(epochMs: number, now: number): string {
+  const day = new Date(epochMs);
+  const date = day.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+  return day.getFullYear() === new Date(now).getFullYear() ? date : `${date} ${day.getFullYear()}`;
 }
 
 function startOfDay(epochMs: number): number {
@@ -32,17 +36,18 @@ function startOfDay(epochMs: number): number {
   return day.getTime();
 }
 
-/** The heading a meeting is listed under: Today, Yesterday, or its date ("Tue 3 Nov"). */
+/** The heading a meeting is listed under: Today, Yesterday, or its date ("Tue 3 Nov", "Mon 3 Nov
+ *  2025" in another year). Every day reads differently, so no two days share a heading. */
 export function dayLabel(epochMs: number, now: number): string {
   const days = Math.round((startOfDay(now) - startOfDay(epochMs)) / DAY_MS);
   if (days === 0) return strings.today;
   if (days === 1) return strings.yesterday;
-  return formatDay(epochMs);
+  return formatDay(epochMs, now);
 }
 
-/** "Mon 28 Sept · 13:51 · 12 min" */
-export function meetingLine(meeting: Pick<MeetingSummary, "started_at" | "duration_ms">): string {
-  return [formatDay(meeting.started_at), formatTime(meeting.started_at), formatDuration(meeting.duration_ms)]
+/** "Mon 28 Sept · 13:51 · 12 min"; "Sun 28 Sept 2025 · 13:51 · 12 min" in another year. */
+export function meetingLine(meeting: Pick<MeetingSummary, "started_at" | "duration_ms">, now: number): string {
+  return [formatDay(meeting.started_at, now), formatTime(meeting.started_at), formatDuration(meeting.duration_ms)]
     .filter(Boolean)
     .join(" · ");
 }
@@ -60,18 +65,20 @@ function isoDay(iso: string): Date {
 
 const dayMonth = (day: Date) => day.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
-/** An Assistant answer's dates, as briefly as they read: "16–22 Nov", "28 Nov–4 Dec", "16 Nov",
- *  the years only when they differ; "all dates" for none (Python sends both or neither). */
-export function dateRange(from: string | null, to: string | null): string {
+/** An Assistant answer's dates, as briefly as they read: "16–22 Nov", "28 Nov–4 Dec", "16 Nov";
+ *  the year after them when it isn't now's ("1–30 Nov 2025"), and on both ends when they span
+ *  two; "all dates" for none (Python sends both or neither). */
+export function dateRange(from: string | null, to: string | null, now: number): string {
   if (from === null || to === null) return strings.allDates;
   const [first, last] = [isoDay(from), isoDay(to)];
   if (first.getFullYear() !== last.getFullYear()) {
     const withYear = (day: Date) => day.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
     return `${withYear(first)}–${withYear(last)}`;
   }
-  if (first.getMonth() !== last.getMonth()) return `${dayMonth(first)}–${dayMonth(last)}`;
-  if (first.getDate() === last.getDate()) return dayMonth(first);
-  return `${first.getDate()}–${dayMonth(last)}`;
+  const year = first.getFullYear() === new Date(now).getFullYear() ? "" : ` ${first.getFullYear()}`;
+  if (first.getMonth() !== last.getMonth()) return `${dayMonth(first)}–${dayMonth(last)}${year}`;
+  if (first.getDate() === last.getDate()) return `${dayMonth(first)}${year}`;
+  return `${first.getDate()}–${dayMonth(last)}${year}`;
 }
 
 /** A promise's due date once: a task that says it already needs no second (as the note shows it). */

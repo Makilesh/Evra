@@ -55,6 +55,8 @@ interface MeetingViewProps {
   focusTab?: boolean;
   /** Some meeting's note is being written (the Ask tab's refusals wait for it). */
   noteWriting?: boolean;
+  /** The clock the date line reads its year against. */
+  now?: () => number;
 }
 
 type Tab = "note" | "transcript" | "ask" | "notes";
@@ -83,6 +85,7 @@ export function MeetingView({
   openAt = null,
   focusTab = false,
   noteWriting = false,
+  now = Date.now,
 }: MeetingViewProps) {
   const tabs = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -112,7 +115,7 @@ export function MeetingView({
   }
   const { meeting, note, utterances } = detail;
   const person = detail.with ?? null;
-  const line = [meetingLine(meeting), person ? strings.withPerson(person.name) : strings.oneOnOne].join(" · ");
+  const line = [meetingLine(meeting, now()), person ? strings.withPerson(person.name) : strings.oneOnOne].join(" · ");
   const settled = note !== null && !stage;
 
   // Arrow keys cycle the tabs, as Windows tab strips do; Tab leaves the strip.
@@ -159,6 +162,7 @@ export function MeetingView({
               onSetPerson={onSetPerson}
               onRenamePerson={onRenamePerson}
               onRemovePerson={onRemovePerson}
+              now={now}
             />
             {hints && hints.length > 0 && (
               <ul aria-label={strings.captureNotes} className="mt-2 space-y-0.5 text-[13px] leading-5 text-muted">

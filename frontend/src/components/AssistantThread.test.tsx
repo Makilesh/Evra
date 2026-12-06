@@ -1,11 +1,16 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setApiForTests, type AssistantOk } from "@/bridge";
-import { CHAT, chatMessage } from "@/test/fakeApi";
+import { CHAT, TODAY, chatMessage } from "@/test/fakeApi";
 import { QUESTION, WRITING, delta, exchange, field, openAssistant, openChat, updated } from "@/test/assistantPage";
 
-afterEach(() => setApiForTests(null));
+// the page reads each date's year against the clock: pinned, it reads the same in any year
+beforeEach(() => vi.setSystemTime(TODAY));
+afterEach(() => {
+  vi.useRealTimers();
+  setApiForTests(null);
+});
 
 /** The thread's scroller with a layout: `height` tall in a 100px view, scrolled to the top. */
 function scrollBox(height: number) {

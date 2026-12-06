@@ -56,7 +56,7 @@ export function ListRows({ list, actions }: { list: AnswerList; actions: AnswerA
     return (
       <ul>
         {(list.rows as MeetingSummary[]).map((meeting) => (
-          <MeetingRow key={meeting.id} title={meeting.title} line={meetingLine(meeting)} onOpen={() => onOpenMeeting(meeting.id)} />
+          <MeetingRow key={meeting.id} title={meeting.title} line={meetingLine(meeting, now())} onOpen={() => onOpenMeeting(meeting.id)} />
         ))}
       </ul>
     );
