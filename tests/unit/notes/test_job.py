@@ -499,3 +499,13 @@ def test_note_lines_never_reach_the_log(conn: sqlite3.Connection) -> None:
 )
 def test_every_failure_has_a_fixed_reason_code(error: BaseException, reason: str) -> None:
     assert failure_reason(error) == reason
+
+
+def test_a_repeat_merged_into_its_task_is_not_counted_as_removed(conn: sqlite3.Connection) -> None:
+    """The stamp says how many points the check removed: a task said twice is kept once, with
+    both lines, and nothing of it was removed. One the check drops still counts."""
+    twice = json.dumps({"items": [PROPOSAL, PROPOSAL]})
+    saved = _write(conn, FakeProvider([UNSUPPORTED, twice, NO_ITEMS, NO_ITEMS]))
+    assert saved.extraction.drop_reasons.get("duplicate") == 1
+    stored = NoteStore(conn).current_note(_meeting(conn))
+    assert stored is not None and stored.dropped_claims == 1  # the note's unsupported point

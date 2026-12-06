@@ -316,7 +316,8 @@ def write_and_save(
         tokens_in=result.tokens_in + extraction.tokens_in,
         tokens_out=result.tokens_out + extraction.tokens_out,
         items=extraction.items,
-        items_dropped=extraction.dropped,
+        # a repeat merged into the task it repeats keeps its lines there: nothing was removed
+        items_dropped=extraction.dropped - extraction.drop_reasons.get("duplicate", 0),
         missing=Missing(kinds=extraction.failed_kinds, parts=extraction.failed_parts),
     )
     return SavedNote(result, extraction, generation_id)

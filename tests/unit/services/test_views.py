@@ -544,3 +544,28 @@ def test_a_note_says_what_it_removed_and_left_out(conn: sqlite3.Connection) -> N
     again = meeting_detail(conn, mid)
     assert again is not None and again["note"] is not None
     assert again["note"]["dropped"] == 0 and "missing" not in again["note"]
+
+
+def test_a_list_left_out_is_named_under_any_template(conn: sqlite3.Connection) -> None:
+    """A note whose template is gone still names its missing list, as its sections are named."""
+    store = MeetingStore(conn)
+    mid = store.create_meeting(
+        title="t", mode="one_on_one", situation="call_headphones", template="one_on_one"
+    )
+    vid = store.create_transcript_version(mid, kind="live", model="fake")
+    note = CheckedNote(summary=(), sections=(), kept=0, dropped=0, drop_reasons={})
+    NoteStore(conn).save_generation(
+        meeting_id=mid,
+        transcript_version_id=vid,
+        note=note,
+        provider="ollama",
+        model="gemma4:12b",
+        prompt_version="a0-v1",
+        template="a_template_since_removed",
+        tokens_in=1,
+        tokens_out=1,
+        missing=Missing(kinds=("decision",)),
+    )
+    detail = meeting_detail(conn, mid)
+    assert detail is not None and detail["note"] is not None
+    assert detail["note"]["missing"] == {"lists": ["Decisions"], "parts": []}

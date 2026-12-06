@@ -164,10 +164,15 @@ def note_view(
         "sections": sections,
         "dropped": note.dropped_claims,
     }
-    if note.missing:  # what couldn't be made: the window says so, with a way to try again
-        by_kind = {str(k): s for k, s in ITEM_SECTIONS.items()}  # a list's section, by its kind
+    by_kind = {str(k): s for k, s in ITEM_SECTIONS.items()}  # a list's section, by its kind
+    lists = [
+        titles.get(by_kind[k]) or by_kind[k].replace("_", " ").capitalize()  # as sections are named
+        for k in note.missing.kinds
+        if k in by_kind
+    ]
+    if lists or note.missing.parts:  # what couldn't be made: said, with a way to try again
         view["missing"] = {
-            "lists": [titles[by_kind[k]] for k in note.missing.kinds if by_kind.get(k) in titles],
+            "lists": lists,
             "parts": [{"start_ms": start, "end_ms": end} for start, end in note.missing.parts],
         }
     return view

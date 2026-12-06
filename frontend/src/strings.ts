@@ -109,6 +109,8 @@ export const strings = {
   whereFrom: "Where it came from",
   noteNotWritten: "Note not written",
   noteGaps: "Part of this note is missing",
+  /** The stamp's count of the points the check took out of a note (unsupported, or too unsure). */
+  noteRemoved: (n: number) => `${n} ${n === 1 ? "point" : "points"} removed by the check`,
   /** A recording the app closing cut short (a crash, a forced close): kept as far as it got. */
   cutShort: (at: string) => `This recording stopped at ${at}, when ${APP} closed. Its transcript up to then is kept.`,
   listMissing: (title: string) => `${APP} couldn't list the ${title.toLowerCase()}.`,

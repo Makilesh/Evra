@@ -97,7 +97,8 @@ class NoteStore:
         missing: Missing = NOTHING_MISSING,
     ) -> str:
         """`dropped_claims` counts every point the check dropped: the note's own and, given
-        `items_dropped`, its items'. `missing` is what couldn't be made at all."""
+        `items_dropped`, its items' (a repeat merged into the item it repeats is not one).
+        `missing` is what couldn't be made at all."""
         generation_id = new_id()
         groups: list[tuple[str, tuple[CheckedBullet, ...]]] = [(SUMMARY, note.summary)]
         groups += [(s.section_id, s.bullets) for s in note.sections]

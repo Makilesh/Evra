@@ -15,7 +15,7 @@ export function Stamp({ model, points, removed = 0 }: StampProps) {
       <p className="caps text-[15px] leading-4">{strings.writtenHere}</p>
       <p className="text-[13px] leading-4 font-medium">{model}</p>
       <p className="text-[13px] leading-4 font-medium">{strings.pointsChecked(points)}</p>
-      {removed > 0 && <p className="text-[13px] leading-4 font-medium">{strings.pointsRemoved(removed, "lines")}</p>}
+      {removed > 0 && <p className="text-[13px] leading-4 font-medium">{strings.noteRemoved(removed)}</p>}
     </div>
   );
 }

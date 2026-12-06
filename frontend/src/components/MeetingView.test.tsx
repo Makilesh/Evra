@@ -192,7 +192,7 @@ it("stamps how many points the check removed, when it removed any", () => {
   expect(screen.queryByText(/removed/)).toBeNull();
   unmount();
   view({ detail: { ...DETAIL, note: { ...DETAIL.note!, dropped: 3 } } });
-  expect(screen.getByText("3 points removed: not in what was said")).toBeInTheDocument();
+  expect(screen.getByText("3 points removed by the check")).toBeInTheDocument();
 });
 
 it("gives a meeting of another year its year, on the page and in the copied note", async () => {
