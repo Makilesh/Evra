@@ -113,6 +113,7 @@ export function WelcomeCard({
               {stage === "name" ? (
                 <NameStage
                   saved={shownName}
+                  answered={named !== null}
                   theme={theme}
                   onTheme={onTheme}
                   welcome={welcome}
@@ -194,12 +195,14 @@ function WelcomeCover({ lifting, onBegin, onLifted }: { lifting: boolean; onBegi
 
 function NameStage({
   saved,
+  answered,
   theme,
   onTheme,
   welcome,
   onDone,
 }: {
   saved: string;
+  answered: boolean; // a name was saved on this card already, even an empty one
   theme: Theme;
   onTheme: (theme: Theme) => void;
   welcome: WelcomeFrame;
@@ -221,9 +224,10 @@ function NameStage({
   useEffect(() => field.current?.focus(), []); // after the frame's heading: typing goes to the name
 
   // No name saved: the field starts from the one Windows has, if it is still empty when that
-  // comes. A saved name is the owner's own, so Windows isn't asked.
+  // comes. A saved name is the owner's own, so Windows isn't asked; nor is it once a name was
+  // answered here, even an empty one: Windows' name, cleared, stays cleared.
   useEffect(() => {
-    if (saved) return;
+    if (saved || answered) return;
     let live = true;
     getApi()
       .then((api) => api.guess_owner_name())
@@ -236,7 +240,7 @@ function NameStage({
     return () => {
       live = false;
     };
-  }, [saved]);
+  }, [saved, answered]);
   // All of it selected, once, so typing another name replaces it. Not select(): in WebView2 that
   // also takes the focus, which may have moved on to the theme by now.
   useLayoutEffect(() => {

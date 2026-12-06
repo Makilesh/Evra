@@ -216,6 +216,19 @@ describe("your name", () => {
     expect(screen.getByText("It stays on this PC. You can change it in Settings.")).toBeInTheDocument();
   });
 
+  it("never brings Windows' name back once it was cleared", async () => {
+    const api = await begin({ guess_owner_name: vi.fn(async () => ({ name: "Sam Rivera" })) });
+    await waitFor(() => expect(nameField()).toHaveValue("Sam Rivera"));
+    await userEvent.clear(nameField()); // on a shared PC, Windows' name may be someone else's
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("heading", { level: 1, name: "Can Evra hear you?" });
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    await screen.findByRole("heading", { level: 1, name: "What should Evra call you?" });
+    await act(async () => undefined); // a second answer from Windows would have come by now
+    expect(nameField()).toHaveValue("");
+    expect(api.guess_owner_name).toHaveBeenCalledTimes(1);
+  });
+
   it("offers the theme beside it", async () => {
     const onTheme = vi.fn();
     await begin({}, { onTheme });
