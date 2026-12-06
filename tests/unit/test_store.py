@@ -39,8 +39,8 @@ def _tables(conn: sqlite3.Connection) -> set[str]:
 
 def test_fresh_database_gets_phase1_schema(tmp_path: Path) -> None:
     conn = connect(tmp_path / "evra.db")
-    assert migrate(conn) == 5
-    assert current_version(conn) == 5
+    assert migrate(conn) == 6
+    assert current_version(conn) == 6
     assert _tables(conn) == EXPECTED_TABLES
     indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
     assert {
@@ -56,7 +56,7 @@ def test_fresh_database_gets_phase1_schema(tmp_path: Path) -> None:
 
 def test_migrations_through_0005(tmp_path: Path) -> None:
     conn = connect(tmp_path / "evra.db")
-    assert migrate(conn) == 5
+    assert migrate(conn) == 6
     columns = {r["name"] for r in conn.execute("PRAGMA table_info(action_item)")}
     assert "due_on" in columns
     conn.execute(
@@ -79,10 +79,30 @@ def test_migrations_through_0005(tmp_path: Path) -> None:
     assert conn.execute("SELECT COUNT(*) FROM message_meeting").fetchone()[0] == 0
 
 
+def test_a_note_saved_before_0006_reads_as_complete(tmp_path: Path) -> None:
+    """0006 keeps what a note left out; a note written before it has no gaps on record."""
+    from evra.store.notes import Missing, NoteStore
+
+    conn = connect(tmp_path / "evra.db")
+    migrate(conn, bundled_migrations()[:5])
+    conn.execute(
+        "INSERT INTO meeting (id, title, started_at, mode, situation, template, state,"
+        " created_at, updated_at) VALUES ('m1', 't', 1, 'one_on_one', 'x', 'x', 'ready', 1, 1)"
+    )
+    conn.execute(
+        "INSERT INTO generation (id, meeting_id, created_at, llm_provider, llm_model,"
+        " prompt_version, template, transcript_version_id, dropped_claims, is_current)"
+        " VALUES ('g1', 'm1', 1, 'ollama', 'gemma4:12b', 'a0-v1', 'one_on_one', 'v1', 2, 1)"
+    )
+    assert migrate(conn) == 6
+    note = NoteStore(conn).current_note("m1")
+    assert note is not None and (note.dropped_claims, note.missing) == (2, Missing())
+
+
 def test_migrate_is_idempotent(tmp_path: Path) -> None:
     conn = connect(tmp_path / "evra.db")
     migrate(conn)
-    assert migrate(conn) == 5
+    assert migrate(conn) == 6
 
 
 def test_connection_pragmas(tmp_path: Path) -> None:

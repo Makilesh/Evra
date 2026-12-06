@@ -212,3 +212,24 @@ it("with no AI model set up, says why there's no note and offers setup instead o
   await userEvent.click(screen.getByRole("button", { name: "Set up AI models" }));
   expect(onSetUp).toHaveBeenCalled();
 });
+
+it("says which list or part of the call the note couldn't make, and offers to try again", async () => {
+  const missing = { lists: ["Decisions"], parts: [{ start_ms: 600_000, end_ms: 1_200_000 }] };
+  const props = sheet({ note: { ...DETAIL.note!, missing } });
+  const gaps = screen.getByRole("region", { name: "Part of this note is missing" });
+  expect(gaps).toHaveTextContent("Evra couldn't list the decisions.");
+  expect(gaps).toHaveTextContent("Evra couldn't read 10:00–20:00 of the call, so the note leaves it out.");
+  await userEvent.click(within(gaps).getByRole("button", { name: "Try again" }));
+  expect(props.onWrite).toHaveBeenCalledOnce();
+  // the note itself still shows under it
+  expect(screen.getByText("Launch moves to October 14.")).toBeInTheDocument();
+});
+
+it("says nothing is missing when nothing is, and offers no Try again it can't do", () => {
+  sheet();
+  expect(screen.queryByRole("region", { name: "Part of this note is missing" })).toBeNull();
+  const missing = { lists: ["Decisions"], parts: [] };
+  render(<NoteView note={{ ...DETAIL.note!, missing }} utterances={[]} status={undefined} canWrite={false} onWrite={vi.fn()} onCite={vi.fn()} onItemStatus={vi.fn()} />);
+  const gaps = screen.getByRole("region", { name: "Part of this note is missing" });
+  expect(within(gaps).queryByRole("button")).toBeNull();
+});

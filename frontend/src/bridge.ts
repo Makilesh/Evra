@@ -136,6 +136,10 @@ export interface NoteSection {
 export interface Note {
   model: string;
   sections: NoteSection[];
+  /** How many points the check removed: the note's own and its records'. */
+  dropped?: number;
+  /** What couldn't be made at all: lists by their section's title, and long-call parts. */
+  missing?: { lists: string[]; parts: { start_ms: number; end_ms: number }[] };
 }
 
 /** A line the owner typed in My notes (BUILD.md §7.1). */

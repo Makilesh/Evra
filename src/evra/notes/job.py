@@ -54,7 +54,7 @@ from evra.notes.writer import (
 )
 from evra.store.meetings import Utterance
 from evra.store.notepad import NotepadStore
-from evra.store.notes import NoteStore
+from evra.store.notes import Missing, NoteStore
 
 log = structlog.get_logger(__name__)
 
@@ -317,5 +317,6 @@ def write_and_save(
         tokens_out=result.tokens_out + extraction.tokens_out,
         items=extraction.items,
         items_dropped=extraction.dropped,
+        missing=Missing(kinds=extraction.failed_kinds, parts=extraction.failed_parts),
     )
     return SavedNote(result, extraction, generation_id)

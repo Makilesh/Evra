@@ -178,7 +178,7 @@ export function MeetingView({
               </div>
             )}
           </div>
-          {settled && <Stamp model={note.model} points={pointCount(note)} />}
+          {settled && <Stamp model={note.model} points={pointCount(note)} removed={note.dropped} />}
         </header>
         <div ref={tabs} role="tablist" aria-label={strings.meetingTabs} onKeyDown={onTabKey} className="tabs mt-6">
           <TabButton selected={tab === "note"} onSelect={() => choose("note")}>

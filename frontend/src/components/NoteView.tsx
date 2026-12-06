@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { ItemStatus, Note, NoteFailureReason, Utterance } from "@/bridge";
 import { PointRow } from "@/components/PointRow";
+import { formatClock } from "@/format";
 import { noteQuotes } from "@/note";
 import { canRetry, noteFailureText, strings } from "@/strings";
 import type { NoteStatus } from "@/useEvra";
@@ -37,6 +38,7 @@ export function NoteView({ note, utterances, status, canWrite, onWrite, onSetUp,
                 onRetry={canWrite && canRetry(failed.reason) ? onWrite : undefined}
               />
             )}
+            {note?.missing && <GapRow missing={note.missing} onRetry={canWrite ? onWrite : undefined} />}
             {note ? (
               <Sheet note={note} byId={byId} onCite={onCite} onItemStatus={onItemStatus} />
             ) : (
@@ -106,6 +108,40 @@ function FailureRow({ reason, model, onRetry }: { reason: NoteFailureReason; mod
         )}
       </div>
     </div>
+  );
+}
+
+// What the note couldn't make, under the band the failure row uses: the note is still there, so it
+// isn't an alert. Try again writes the whole note again.
+function GapRow({ missing, onRetry }: { missing: NonNullable<Note["missing"]>; onRetry?: () => void }) {
+  return (
+    <section aria-label={strings.noteGaps} className="sheet-row bg-band">
+      <div className="sheet-point py-3.5">
+        <h2 className="caps text-[15px] leading-[18px] text-rule-ink">{strings.noteGaps}</h2>
+        {missing.lists.map((title) => (
+          <p key={title} className="mt-1.5">
+            {strings.listMissing(title)}
+          </p>
+        ))}
+        {missing.parts.map((part) => (
+          <p key={part.start_ms} className="mt-1.5">
+            {strings.partMissing(formatClock(part.start_ms), formatClock(part.end_ms))}
+          </p>
+        ))}
+      </div>
+      <span className="sheet-mid on-rule" />
+      <div className="sheet-quotes py-3.5">
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="rounded-lg bg-ink px-3 py-1 font-semibold text-pad transition-colors hover:bg-ink/88"
+          >
+            {strings.tryAgain}
+          </button>
+        )}
+      </div>
+    </section>
   );
 }
 

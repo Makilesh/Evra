@@ -503,7 +503,8 @@ CREATE TABLE generation (
   id TEXT PRIMARY KEY, meeting_id TEXT NOT NULL REFERENCES meeting(id) ON DELETE CASCADE,
   created_at INTEGER NOT NULL, llm_provider TEXT NOT NULL, llm_model TEXT NOT NULL,
   prompt_version TEXT NOT NULL, template TEXT NOT NULL, transcript_version_id TEXT NOT NULL,
-  tokens_in INTEGER, tokens_out INTEGER, dropped_claims INTEGER, is_current INTEGER NOT NULL DEFAULT 0
+  tokens_in INTEGER, tokens_out INTEGER, dropped_claims INTEGER, is_current INTEGER NOT NULL DEFAULT 0,
+  missing_json TEXT                                           -- {kinds, parts: [[start_ms, end_ms]]} left out (0006)
 );
 CREATE TABLE output_block (
   id TEXT PRIMARY KEY, generation_id TEXT NOT NULL REFERENCES generation(id) ON DELETE CASCADE,

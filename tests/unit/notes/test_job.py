@@ -31,7 +31,7 @@ from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate
 from evra.store.notepad import LineIn, NotepadStore
-from evra.store.notes import NoteStore
+from evra.store.notes import Missing, NoteStore
 from tests.unit.notes.fakes import FakeProvider
 from tests.unit.notes.test_mapreduce import PART1, PART2, SAID, combined
 
@@ -261,6 +261,8 @@ def test_a_failed_list_leaves_its_section_empty(conn: sqlite3.Connection) -> Non
     assert failed == [{"event": "note_items_failed", "kinds": ["decision"], "log_level": "info"}]
     stored = NoteStore(conn).current_note(_meeting(conn))
     assert stored is not None and stored.prompt_version == "a0-v1+a1-v4+a4-v2+a6-v2"
+    # and the note says so, so the window can offer to try again
+    assert stored.missing == Missing(kinds=("decision",))
 
 
 def _long_meeting(conn: sqlite3.Connection) -> str:
@@ -322,6 +324,7 @@ def test_a_call_longer_than_one_pass_is_written_in_parts(conn: sqlite3.Connectio
     ]
     items = ItemStore(conn).for_generation(saved.generation_id)
     assert [i.kind for i in items].count("action_item") == 4 and len(items) == 7
+    assert stored.missing == Missing()  # every part was read
 
 
 def test_a_call_too_long_for_one_prompt_is_read_in_parts(conn: sqlite3.Connection) -> None:

@@ -19,6 +19,22 @@ SUMMARY = "summary"
 
 
 @dataclass(frozen=True)
+class Missing:
+    """What a note left out because it couldn't be made: the record kinds whose list failed
+    (A4-A6) and the long call's parts that couldn't be read, as (start_ms, end_ms). The window
+    says so on the note and offers to write it again."""
+
+    kinds: tuple[str, ...] = ()
+    parts: tuple[tuple[int, int], ...] = ()
+
+    def __bool__(self) -> bool:
+        return bool(self.kinds or self.parts)
+
+
+NOTHING_MISSING = Missing()
+
+
+@dataclass(frozen=True)
 class OutputBlock:
     id: str
     section: str
@@ -37,6 +53,27 @@ class StoredNote:
     created_at: int
     dropped_claims: int
     blocks: tuple[OutputBlock, ...]
+    missing: Missing = NOTHING_MISSING
+
+
+def _missing_json(missing: Missing) -> str | None:
+    if not missing:
+        return None
+    return json.dumps({"kinds": list(missing.kinds), "parts": [list(p) for p in missing.parts]})
+
+
+def _read_missing(raw: str | None) -> Missing:
+    """The stored gaps; none for a note saved before they were kept, or one they can't be read
+    from (it shows as complete, as it did before)."""
+    if not raw:
+        return Missing()
+    try:
+        value = json.loads(raw)
+        kinds = tuple(str(k) for k in value["kinds"])
+        parts = tuple((int(start), int(end)) for start, end in value["parts"])
+    except (ValueError, TypeError, KeyError):
+        return Missing()
+    return Missing(kinds, parts)
 
 
 class NoteStore:
@@ -57,9 +94,10 @@ class NoteStore:
         tokens_out: int,
         items: Sequence[CheckedItem] = (),
         items_dropped: int = 0,
+        missing: Missing = NOTHING_MISSING,
     ) -> str:
         """`dropped_claims` counts every point the check dropped: the note's own and, given
-        `items_dropped`, its items'."""
+        `items_dropped`, its items'. `missing` is what couldn't be made at all."""
         generation_id = new_id()
         groups: list[tuple[str, tuple[CheckedBullet, ...]]] = [(SUMMARY, note.summary)]
         groups += [(s.section_id, s.bullets) for s in note.sections]
@@ -71,7 +109,8 @@ class NoteStore:
             self._conn.execute(
                 "INSERT INTO generation (id, meeting_id, created_at, llm_provider, llm_model,"
                 " prompt_version, template, transcript_version_id, tokens_in, tokens_out,"
-                " dropped_claims, is_current) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                " dropped_claims, missing_json, is_current)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
                 (
                     generation_id,
                     meeting_id,
@@ -84,6 +123,7 @@ class NoteStore:
                     tokens_in,
                     tokens_out,
                     note.dropped + items_dropped,
+                    _missing_json(missing),
                 ),
             )
             position = 0
@@ -129,6 +169,7 @@ class NoteStore:
             prompt_version=row["prompt_version"],
             created_at=row["created_at"],
             dropped_claims=row["dropped_claims"] or 0,
+            missing=_read_missing(row["missing_json"]),
             blocks=tuple(
                 OutputBlock(
                     b["id"],

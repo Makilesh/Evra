@@ -159,7 +159,18 @@ def note_view(
         for sid in order
         if blocks.get(sid)
     ]
-    return {"model": note.model, "sections": sections}
+    view: dict[str, Any] = {
+        "model": note.model,
+        "sections": sections,
+        "dropped": note.dropped_claims,
+    }
+    if note.missing:  # what couldn't be made: the window says so, with a way to try again
+        by_kind = {str(k): s for k, s in ITEM_SECTIONS.items()}  # a list's section, by its kind
+        view["missing"] = {
+            "lists": [titles[by_kind[k]] for k in note.missing.kinds if by_kind.get(k) in titles],
+            "parts": [{"start_ms": start, "end_ms": end} for start, end in note.missing.parts],
+        }
+    return view
 
 
 def question_view(

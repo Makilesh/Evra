@@ -179,6 +179,14 @@ it("shows the title, then the day, time, length and kind of meeting", () => {
   expect(screen.getByText(/^Mon 28 Sept? · 13:51 · 12 min · 1:1$/)).toBeInTheDocument();
 });
 
+it("stamps how many points the check removed, when it removed any", () => {
+  const { unmount } = view();
+  expect(screen.queryByText(/removed/)).toBeNull();
+  unmount();
+  view({ detail: { ...DETAIL, note: { ...DETAIL.note!, dropped: 3 } } });
+  expect(screen.getByText("3 points removed: not in what was said")).toBeInTheDocument();
+});
+
 it("gives a meeting of another year its year, on the page and in the copied note", async () => {
   const lastYear = { ...MEETING, started_at: new Date(2025, 8, 28, 13, 51).getTime() };
   view({ detail: { ...DETAIL, meeting: lastYear } });

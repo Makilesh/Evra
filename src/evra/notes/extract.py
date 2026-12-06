@@ -81,6 +81,8 @@ class Extraction:
     # questions the meeting answers later
     repeats_removed: int = 0
     answered_removed: int = 0
+    # a long call's parts that couldn't be read, as (start_ms, end_ms): the note leaves them out
+    failed_parts: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -304,9 +304,12 @@ def test_a_failed_part_is_left_out() -> None:
         "Write the postmortem for the outage",
     }
     assert result.prompt_version == "a0-v1+a2-v1+a3-v2"
+    first, second = split_windows(LINES)
+    assert extraction.failed_parts == ((first.start_ms, first.end_ms),)  # said on the note
     cut = Scripted([PART1, CUT, combined()])
     with structlog.testing.capture_logs() as logs:
-        run(cut)
+        _, cut_extraction = run(cut)
+    assert cut_extraction.failed_parts == ((second.start_ms, second.end_ms),)
     assert [(e["index"], e["reason"]) for e in logs if e["event"] == "note_part_failed"] == [
         (2, "cut_off")
     ]

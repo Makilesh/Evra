@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate
 from evra.store.notepad import LineIn, NotepadStore
-from evra.store.notes import NoteStore
+from evra.store.notes import Missing, NoteStore
 from evra.store.people import PersonStore
 from evra.store.speakers import SpeakerStore
 
@@ -87,6 +88,7 @@ def test_detail_has_labelled_lines_and_note_sections_with_citation_times(
     ]
     assert detail["note"] == {
         "model": "gemma4:12b",
+        "dropped": 0,  # the stamp says how many points the check removed
         "sections": [
             {
                 "id": "summary",
@@ -486,3 +488,59 @@ def test_a_not_discussed_view_has_no_model(conn: sqlite3.Connection) -> None:
     view = question_view(stored, {})
     assert view["state"] == "not_found"
     assert "model" not in view and "reason" not in view
+
+
+def test_a_note_says_what_it_removed_and_left_out(conn: sqlite3.Connection) -> None:
+    """The stamp counts the points the check removed; a list or a long call's part that couldn't
+    be made is named, so the window can say so and offer to try again."""
+    store = MeetingStore(conn)
+    mid = store.create_meeting(
+        title="Weekly 1:1", mode="one_on_one", situation="call_headphones", template="one_on_one"
+    )
+    vid = store.create_transcript_version(mid, kind="live", model="fake")
+    line = store.add_utterance(
+        version_id=vid, meeting_id=mid, channel=1, start_ms=1_000, end_ms=4_000, text="Ship it."
+    )
+    note = CheckedNote(
+        summary=(CheckedBullet("They will ship it.", (line.id,)),),
+        sections=(),
+        kept=1,
+        dropped=2,
+        drop_reasons={"unsupported": 2},
+    )
+    notes = NoteStore(conn)
+    notes.save_generation(
+        meeting_id=mid,
+        transcript_version_id=vid,
+        note=note,
+        provider="ollama",
+        model="gemma4:12b",
+        prompt_version="a0-v1+a2-v1+a3-v2",
+        template="one_on_one",
+        tokens_in=1,
+        tokens_out=1,
+        items_dropped=1,
+        missing=Missing(kinds=("decision",), parts=((600_000, 1_200_000),)),
+    )
+    detail = meeting_detail(conn, mid)
+    assert detail is not None and detail["note"] is not None
+    assert detail["note"]["dropped"] == 3
+    assert detail["note"]["missing"] == {
+        "lists": ["Decisions"],
+        "parts": [{"start_ms": 600_000, "end_ms": 1_200_000}],
+    }
+    # a note that left nothing out says nothing
+    notes.save_generation(
+        meeting_id=mid,
+        transcript_version_id=vid,
+        note=replace(note, dropped=0),
+        provider="ollama",
+        model="gemma4:12b",
+        prompt_version="a0-v1+a1-v4",
+        template="one_on_one",
+        tokens_in=1,
+        tokens_out=1,
+    )
+    again = meeting_detail(conn, mid)
+    assert again is not None and again["note"] is not None
+    assert again["note"]["dropped"] == 0 and "missing" not in again["note"]
