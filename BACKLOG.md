@@ -257,6 +257,16 @@ The decision is DECISIONS 2026-12-06, "The welcome moves inside the main window"
 - **Remember where the main window was** and its size, and open it there.
 - **Voice enrolment and the retention choice** belong on the welcome card when they come (BUILD.md §8.4, M4).
 - **The smallest window:** shrunk to 720×480 during the welcome (a 706×443 page), the card is 658×395. Setup's bar then takes two rows and the choices scroll from their first line. Letting the bar drop the download size there (each choice shows its own) would keep it to one row.
+  - The rail's fine print (where the files come from) is out of reach there. Measured in the real window: the card ends at 419px, the steps at 400, and the fine print runs from 400 to 502 in a rail that doesn't scroll. Letting the rail scroll would fix it without making the card bigger.
+- **A screen shorter than the window.** The main window opens 1100×720, which is taller than the work area of a 1920×1080 screen at 150% (672 logical pixels above the taskbar). Its bottom, and the card's last few pixels, would sit under the taskbar. This predates the card, but the first run now depends on it. Shrink an oversized window to its work area when placing it, and run the welcome on such a screen. Untested: this PC's work area is 1707×1019.
+- **A work account's "Last, First" name** is offered as Windows gives it, so the greeting would read "Rivera, Sam, press Record…". Skip names with a comma or brackets, or turn a lone "Last, First" around.
+- **Where Windows finds the name.** On a PC joined to a work domain, Windows may ask its domain controller for the display name, and off that network the answer may take seconds. Evra sends nothing either way, but the bridge's "a local call" wording needs a spike on such a PC.
+- **The review's smaller items (2026-12-06):**
+  - Under `--debug`, Ctrl+J opens WebView2's downloads panel over the card: the card's guard returns before the shortcut's `preventDefault()`.
+  - The greeting takes the focus in a passive effect, the pattern that made the cover's focus test flaky. A layout effect would match the cover. With no greeting (a first run on a folder that has meetings), the focus falls to the page.
+  - DESIGN.md's type scale ("Cover name") still gives it as 120px; it is `clamp(5.5rem, 11vw, 7.5rem)`, as the "Welcome card" section says.
+  - Untested: a saved name arriving after Windows' name replaces a draft that is still Windows' name; and the leave that ends on the scrim's own `animationend`.
+  - `AssistantBox.test.tsx` timed out at 5 s in two of the reviewer's three full vitest runs ("starters show only with data"), then knocked over the next test. It passes alone, and in every `check.py` run here.
 
 ## From the competitor review (2026-11-10)
 The full list (100 features, with links) is in `private/research/reports/`.
