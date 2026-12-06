@@ -139,6 +139,7 @@ Each one arrives with its feature, never before it (DECISIONS: Settings, first s
 - Templates (M5), hotkeys and start with Windows (M6), People (M4).
 - Live transcript off for slow PCs: record now, transcribe after. `live_transcript` is already in the settings file.
 - After a theme switch, WebView2's background behind a resizing window keeps the startup colour until the next start.
+- The note model list leaves out only Evra's own search model (2026-12-06). Leave out every model that cannot write text, going by what Ollama says each one can do. Spike Ollama's reply before relying on it.
 
 ## Asking, later (2026-11-26)
 

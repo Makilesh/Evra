@@ -642,6 +642,28 @@ def test_a_quiet_ollama_gives_no_note_models(tmp_path: Path) -> None:
     assert service.note_models() == {"ok": False, "models": []}
 
 
+@pytest.mark.parametrize(
+    ("search_model", "listed_as"),
+    [
+        ("qwen3-embedding:0.6b", "qwen3-embedding:0.6b"),
+        ("nomic-embed-text", "nomic-embed-text:latest"),  # an untagged name is listed as :latest
+    ],
+)
+def test_the_search_model_is_never_offered_as_a_note_model(
+    tmp_path: Path, search_model: str, listed_as: str
+) -> None:
+    """Setup puts the search model in the same Ollama, but it only embeds: chosen as the note
+    model, every note after it would fail."""
+
+    class Installed(FakeProvider):
+        def installed_models(self) -> list[str]:
+            return sorted(["gemma4:12b", listed_as])
+
+    settings = Settings(llm=LlmSettings(embedding_model=search_model))
+    service, *_ = make(tmp_path, provider=lambda s: Installed([]), settings=settings)
+    assert service.note_models() == {"ok": True, "models": ["gemma4:12b"]}
+
+
 def test_speech_recognition_is_unloaded_only_while_idle(tmp_path: Path) -> None:
     service, events, kit, _ = make(tmp_path, idle_check_s=0.03)
     time.sleep(0.2)

@@ -67,6 +67,11 @@ def is_remote_entry(entry: Mapping[str, Any]) -> bool:
     return bool(entry.get("remote_host") or entry.get("remote_model"))
 
 
+def listed_names(model: str) -> set[str]:
+    """The names /api/tags may list a model under: one named without a tag is `:latest`."""
+    return {model} if ":" in model else {model, model + ":latest"}
+
+
 # The embedding model's context, sent with every /api/embed so Ollama loads it once at this
 # size (a different size reloads it). 2.21 GiB of VRAM at Ollama's default 4096, 1.63 GiB here,
 # with the same vectors; at least 4x Evra's longest input (a 600-character point as a query,
@@ -324,7 +329,7 @@ class OllamaProvider:
         listed is left to the call, which answers 404."""
         if is_cloud_model_name(model):
             raise LlmNotLocal(model)
-        wanted = {model} if ":" in model else {model, model + ":latest"}
+        wanted = listed_names(model)
         for entry in self._listing():
             if (str(entry.get("model")) in wanted or str(entry.get("name")) in wanted) and (
                 is_remote_entry(entry)

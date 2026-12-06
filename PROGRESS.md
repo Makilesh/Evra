@@ -2,6 +2,12 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-06 — The note model list no longer offers the search model (branch `first-run-setup`)
+
+- **Found** by the whole-product research. Settings → Note model listed every model in Ollama, and setup puts the search model (`qwen3-embedding:0.6b`) into that same Ollama. The search model only embeds: chosen as the note model, every note after it would fail.
+- **Fixed** (this entry's commit): `note_models()` leaves the search model out, under either name Ollama may list it by. That rule is `listed_names`, now shared with the cloud-model check: a name without a tag is listed as `:latest`.
+- **Still to do:** embedding models the owner pulled themselves still show. Telling those apart needs Ollama's own word on what each model can do (BACKLOG, Settings).
+
 ## 2026-12-06 — The welcome moves inside the main window (branch `first-run-setup`)
 
 - **Asked for:** the welcome inside the app "like the other apps do", researched first. Of the placements shown, the owner chose a card over the app, and the name box starting from the name Windows has. Built without a review gate, as the owner asked; they review the finished branch.

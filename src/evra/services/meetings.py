@@ -22,7 +22,7 @@ from evra.capture.devices import MicList, list_mics, refresh_devices
 from evra.capture.mic_check import LevelListener, MicCheck
 from evra.capture.sources import CaptureError
 from evra.config import LlmSettings, Settings, Theme, load_settings, save_settings
-from evra.llm.ollama import OllamaProvider
+from evra.llm.ollama import OllamaProvider, listed_names
 from evra.llm.provider import LlmError, LlmModelMissing, LlmProvider
 from evra.modelstore import ModelError
 from evra.notes.job import failure_reason, write_and_save
@@ -167,7 +167,10 @@ class MeetingService:
         except LlmError as exc:
             log.info("note_models_not_listed", reason=type(exc).__name__)
             return {"ok": False, "models": []}
-        return {"ok": True, "models": models}
+        # setup puts the search model in this same Ollama, but it only embeds: chosen as the
+        # note model, every note after it would fail
+        search = listed_names(self._settings.llm.embedding_model)
+        return {"ok": True, "models": [model for model in models if model not in search]}
 
     def state(self) -> dict[str, Any]:
         with self._lock:
