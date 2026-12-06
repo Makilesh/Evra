@@ -103,11 +103,17 @@ def _speaker(pair: OneOnOne | None, owner: str | None) -> str | None:
     return {"You": pair.you, "Them": pair.them}.get(owner)
 
 
-def _carried(earlier: Sequence[_Earlier], item: CheckedItem) -> tuple[str, int | None]:
+def _carried(
+    earlier: Sequence[_Earlier], item: CheckedItem, *, promise: bool
+) -> tuple[str, int | None]:
     """The status of the earlier action item this one repeats, the newest note's first (the same
-    words, or similar words about a common line: one line can hold two tasks)."""
+    words, or similar words about a common line: one line can hold two tasks). Not a promise
+    ("dismissed") goes only to a `promise`: a task with no owner set aside would be lost, since
+    its note leaves set-aside tasks out and Set aside lists only promises."""
     for old in earlier:
         if is_repeat(old.text, old.citations, item.text, item.citations):
+            if old.status == "dismissed" and not promise:
+                return "open", None
             return old.status, old.changed_at
     return "open", None
 
@@ -131,7 +137,8 @@ class ItemStore:
             owner = _speaker(pair, item.owner)
             citations = json.dumps(list(item.citations))
             if item.kind == "action_item":
-                status, changed_at = _carried(earlier, item)
+                # a promise is a 1:1's task that You or Them took on (`_speaker`)
+                status, changed_at = _carried(earlier, item, promise=owner is not None)
                 self._conn.execute(
                     "INSERT INTO action_item (id, meeting_id, generation_id, text,"
                     " owner_speaker_id, due, due_on, status, confidence, citations_json,"

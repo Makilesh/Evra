@@ -402,6 +402,24 @@ def test_set_aside_promises_are_listed_apart(
     assert [p.id for p in items.open_promises()] == [quote2.id]
 
 
+def test_not_a_promise_carries_only_to_a_promise(conn: sqlite3.Connection) -> None:
+    """A rewrite that repeats a task set aside as not a promise, but names no owner, doesn't set
+    it aside again: with no owner it is no promise, so Set aside would never list it, and its note
+    leaves set-aside tasks out. It stays open, in its note. A Done tick still carries."""
+    mid, vid, (u1,) = _call(conn, "Weekly 1:1", 1_000_000, [5_000])
+    items = ItemStore(conn)
+    quote, deck = items.for_generation(
+        _save(conn, mid, vid, [action("Send the quote", [u1]), action("Update the deck", [u1])])
+    )
+    assert items.set_status(quote.id, "dismissed")
+    assert items.set_status(deck.id, "done")
+    rewrite = [action("Send the quote", [u1], owner=None), action("Update the deck", [u1], None)]
+    assert [(i.text, i.status) for i in items.for_generation(_save(conn, mid, vid, rewrite))] == [
+        ("Send the quote", "open"),
+        ("Update the deck", "done"),
+    ]
+
+
 def test_current_records(conn: sqlite3.Connection) -> None:
     first, vid1 = _meeting(conn)
     second, vid2 = _meeting(conn)

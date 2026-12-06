@@ -788,7 +788,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A row set aside has no Done box: put it back to tick it.
   - A click on the next row's Put back that lands within a double-click's interval of the first is ignored as its second click: the owner clicks it again.
   - The section grows with every promise set aside; folded, it costs one line.
-  - A task with no owner that repeats one set aside, when a note is written again, takes its status (`_carried`), so it stays hidden and the section doesn't list it (BACKLOG).
+  - A task with no owner that repeats one set aside, when a note is written again, takes its status (`_carried`), so it stays hidden and the section doesn't list it (BACKLOG). Settled 2026-12-06: `_carried` gives Not a promise only to a task that is still a promise, one You or Them took on in a 1:1. A repeat with no owner stays open, in its note, and a Done tick still carries. If a later rewrite gives it an owner again, it comes back as an open promise, to be set aside again.
 
 ## Who owes a task: every form of the name, and the brief's lead checked (2026-11-30)
 - **Context:** two gaps in who owes a task (BACKLOG).

@@ -16,6 +16,7 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
 
     The tests read dates against a pinned today: the whole suite passes with the clock set to mid-2027.
   - A point citing two lines said in the same second, one each side, showed two identical time tabs. It now shows one tab per time, which jumps to the earlier line; the lines beside the point still show both. Notes and Ask answers share the row, so both are fixed.
+  - A note written again could hide a task for good. If it repeated a task set aside as not a promise but named no owner, it took the earlier task's Not a promise. Its note then left it out, and Set aside, which lists only promises, didn't list it either. Not a promise now carries only to a task that is still a promise; the ownerless repeat stays open in its note (DECISIONS, "A promise set aside can be put back").
 - **Found and fixed on the way:**
   - Two focus tests failed under load: 5 runs in 72, 24 at a time. One was the greeting's; the other was the name editor's return to its button. Both moved the focus in a passive effect. When the update comes from a timer or a reply rather than a click, React runs that effect a task after the commit, so for a moment the focus was on the page. Both now move it in the commit, as the cover's Get started does: 0 runs in 72 failed.
 
