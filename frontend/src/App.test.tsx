@@ -1,11 +1,13 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "@/App";
 import { emit, setApiForTests, type MeetingSummary } from "@/bridge";
-import { DETAIL, MEETING, makeFakeApi } from "@/test/fakeApi";
+import { DETAIL, MEETING, SETTINGS, makeFakeApi } from "@/test/fakeApi";
 
 afterEach(() => setApiForTests(null));
+
+const NOT_SET_UP = { done: false, profile: "", run: null, check: null };
 
 const LIVE: MeetingSummary = {
   ...MEETING,
@@ -213,6 +215,42 @@ it("welcomes a first run with what Record does and the two shortcuts", async () 
   expect(shortcuts).toHaveTextContent("Search your meetings");
   expect(shortcuts).toHaveTextContent("Ctrl ,");
   expect(shortcuts).toHaveTextContent("Settings");
+});
+
+it("greets the owner by the name the welcome asked", async () => {
+  setApiForTests(
+    makeFakeApi({ list_meetings: async () => [], get_settings: async () => ({ ...SETTINGS, owner_name: "Sam" }) }),
+  );
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Sam, press Record when the call starts." })).toBeInTheDocument();
+});
+
+it("keeps the app behind the welcome until it leaves, then puts the focus on the greeting", async () => {
+  const api = makeFakeApi({ setup_state: vi.fn(async () => NOT_SET_UP), list_meetings: async () => [] });
+  setApiForTests(api);
+  render(<App />);
+  const welcome = await screen.findByRole("dialog", { name: "Welcome to Evra" });
+  expect(screen.getByRole("button", { name: "Record" }).closest("[inert]")).not.toBeNull();
+  await userEvent.click(within(welcome).getByRole("button", { name: "Get started" }));
+  await userEvent.click(within(welcome).getByRole("button", { name: "Continue" })); // no name
+  await within(welcome).findByRole("heading", { level: 1, name: "Can Evra hear you?" });
+  await userEvent.click(within(welcome).getByRole("button", { name: "Continue" }));
+  await userEvent.click(await within(welcome).findByRole("button", { name: "Set up later" }));
+  expect(api.skip_setup).toHaveBeenCalled();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.querySelector("[inert]")).toBeNull();
+  expect(screen.getByRole("heading", { level: 1, name: "Press Record when the call starts." })).toHaveFocus();
+});
+
+it("keeps the app's shortcuts off while the welcome shows", async () => {
+  setApiForTests(makeFakeApi({ setup_state: vi.fn(async () => NOT_SET_UP) }));
+  render(<App />);
+  await screen.findByRole("dialog", { name: "Welcome to Evra" });
+  await userEvent.keyboard("{Control>},{/Control}");
+  await userEvent.keyboard("{Control>}j{/Control}");
+  expect(screen.getByRole("dialog", { name: "Welcome to Evra" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { level: 1, name: "Settings" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Assistant" })).not.toHaveAttribute("aria-current");
 });
 
 it("asks about the open meeting and shows the answer when it arrives", async () => {

@@ -173,6 +173,11 @@ def npm_components(lock: Mapping[str, Any]) -> list[Component]:
 
 
 def model_components(catalogue: Mapping[str, Any]) -> list[Component]:
+    """Everything Evra downloads: the speech models, the AI engine (Ollama's official build,
+    for a PC without Ollama) and the Ollama models first-run setup may pull."""
+    entries = [*(catalogue.get("models") or []), *(catalogue.get("llm_models") or [])]
+    if catalogue.get("engine"):
+        entries.append(catalogue["engine"])
     return [
         Component(
             "model",
@@ -182,7 +187,7 @@ def model_components(catalogue: Mapping[str, Any]) -> list[Component]:
             True,
             str(m.get("attribution", "")),
         )
-        for m in catalogue.get("models") or []
+        for m in entries
     ]
 
 
@@ -248,7 +253,9 @@ def collect(root: Path = ROOT) -> list[Component]:
     lock_file = root / "frontend" / "package-lock.json"
     if lock_file.exists():
         comps += npm_components(json.loads(lock_file.read_text(encoding="utf-8")))
-    catalogue = yaml.safe_load((root / "models.yaml").read_text(encoding="utf-8")) or {}
+    catalogue = (
+        yaml.safe_load((root / "src" / "evra" / "models.yaml").read_text(encoding="utf-8")) or {}
+    )
     comps += model_components(catalogue)
     return comps
 

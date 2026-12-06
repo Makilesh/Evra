@@ -3,6 +3,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 /* A short window (the 720×480 minimum) tightens the rail so the meetings keep room. */
 @custom-variant short (@media (max-height: 600px));
+/* Inside the welcome card's setup sheet. The card is at most 620px tall, so its pages close up as
+   a short window's do (they use both variants). */
+@custom-variant welcome (&:where([data-welcome] *));
 
 /* Faces (D19 replaced, 2026-11-10): bundled, Latin only, never fetched. */
 @font-face {
@@ -45,6 +48,8 @@
   --rec: #e0352b;
   --rec-fill: #b42a21;
   --on-rec: #fff7f2;
+  /* Over the app while the welcome card is on it: the ink, at 45%. */
+  --scrim: color-mix(in oklab, var(--ink) 45%, transparent);
   --rail-w: 264px;
   --gutter: 44px;
   /* The longest a meeting's content runs on a wide window: rows stay readable across. */
@@ -71,6 +76,8 @@
   --rec: #ff5a4e;
   --rec-fill: #b83026;
   --on-rec: #fff7f2;
+  /* Black, not the ink: the night's ink is pale, and would lighten the app it dims. */
+  --scrim: rgb(0 0 0 / 0.55);
 }
 
 @media (max-width: 860px) {
@@ -770,6 +777,13 @@
   }
 }
 
+/* A skeleton breathes, slower and shallower than the recording dot: it waits, it isn't live. */
+@keyframes breathe {
+  50% {
+    opacity: 0.55;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   /* A meeting, Settings, the Assistant or the welcome comes in once, from just below. */
   .enter {
@@ -784,6 +798,10 @@
   .rec-pulse,
   .listening-dot {
     animation: pulse 1600ms ease-in-out infinite;
+  }
+
+  .skeleton {
+    animation: breathe 1800ms ease-in-out infinite;
   }
 
   .line-row[data-fresh] .line-text {
@@ -809,5 +827,659 @@
     transition:
       background-color 140ms var(--ease-out),
       border-radius 140ms var(--ease-out);
+  }
+}
+
+/* --- First-run setup (DESIGN.md, First-run setup) ---------------------------------------- */
+@layer components {
+  /* The sheet scrolls under its actions, fading out over its last 28px above them. */
+  .setup-sheet {
+    mask-image: linear-gradient(to bottom, black calc(100% - 28px), transparent);
+  }
+
+  .setup-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    max-width: calc(46rem + 2 * var(--gutter));
+  }
+
+  /* Where setup has got to, in the rail: a short rule of its own, drawn as each step is done.
+     --last is the last step's place: 6 for the welcome card's seven. */
+  .setup-journey {
+    position: relative;
+    display: grid;
+    gap: 2px;
+  }
+
+  .setup-journey::before,
+  .setup-journey::after {
+    content: "";
+    position: absolute;
+    top: 20px;
+    left: 17px;
+    width: 2px;
+    height: calc(var(--last, 4) * 42px);
+  }
+
+  .setup-journey::before {
+    background: var(--chip-edge);
+  }
+
+  .setup-journey::after {
+    background: var(--rule);
+    transform-origin: top;
+    transform: scaleY(calc(var(--reached, 0) / var(--last, 4)));
+  }
+
+  .setup-journey > li {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 40px;
+    padding: 0 10px;
+    border-radius: 10px;
+    font-weight: 600;
+    color: var(--chip-ink);
+  }
+
+  .setup-journey > li[data-state="done"] {
+    color: var(--ink);
+  }
+
+  .setup-journey > li[data-state="current"],
+  .setup-journey > li[data-state="stalled"] {
+    background: var(--chip-well);
+    color: var(--ink);
+  }
+
+  .journey-mark {
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    flex: none;
+    background: var(--chip);
+    color: var(--rule);
+  }
+
+  .journey-mark::before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    border: 1.5px solid color-mix(in oklab, var(--chip-ink) 55%, transparent);
+  }
+
+  [data-state="current"] > .journey-mark,
+  [data-state="stalled"] > .journey-mark {
+    background: var(--chip-well);
+  }
+
+  [data-state="current"] > .journey-mark::before {
+    border: 0;
+    background: var(--rule);
+  }
+
+  [data-state="stalled"] > .journey-mark::before {
+    border: 0;
+    background: var(--chip-ink);
+  }
+
+  [data-state="done"] > .journey-mark::before {
+    display: none;
+  }
+
+  /* The setups: a row each on the form; from 40rem of sheet each has its fit beside it. */
+  .setup-options {
+    container: setup-options / inline-size;
+    display: grid;
+    gap: 6px;
+    margin-inline: -12px;
+  }
+
+  .setup-option {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr);
+    gap: 12px 14px;
+    padding: 14px 12px 15px;
+    border-radius: 11px;
+    cursor: pointer;
+    transition: background-color 140ms var(--ease-out);
+  }
+
+  .setup-option:hover {
+    background: var(--band);
+  }
+
+  .setup-option[data-chosen] {
+    background: var(--band-deep);
+  }
+
+  .setup-option[data-off] {
+    cursor: not-allowed;
+  }
+
+  .setup-option[data-off]:hover {
+    background: transparent;
+  }
+
+  .setup-option:has(:focus-visible) {
+    outline: 2px solid var(--rule);
+    outline-offset: 2px;
+  }
+
+  .setup-fit {
+    display: block;
+    grid-column: 2;
+  }
+
+  @container setup-options (width >= 40rem) {
+    .setup-option {
+      grid-template-columns: 20px minmax(0, 1fr) minmax(0, 15.5rem);
+    }
+
+    .setup-fit {
+      grid-column: 3;
+      grid-row: 1;
+      padding-top: 7px;
+      padding-left: 10px;
+    }
+  }
+
+  .setup-quiet {
+    color: var(--muted);
+  }
+
+  /* On band-deep muted is too faint: the chosen setup's quiet lines are ink at 80%, and its
+     stamp is deep rule green. */
+  .setup-option[data-chosen] .setup-quiet {
+    color: color-mix(in oklab, var(--ink) 80%, transparent);
+  }
+
+  .setup-option[data-chosen] .stamp {
+    border-color: var(--rule-ink);
+    color: var(--rule-ink);
+  }
+
+  /* The pick is ticked as a Done box is: a rule-green line, filled rule green once chosen. */
+  .setup-box {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    margin-top: 5px;
+    border: 1.5px solid color-mix(in oklab, var(--rule) 60%, transparent);
+    border-radius: 4px;
+    color: var(--pad);
+    transition:
+      background-color 140ms var(--ease-out),
+      border-color 140ms var(--ease-out);
+  }
+
+  .setup-option:hover .setup-box,
+  .setup-option[data-chosen] .setup-box {
+    border-color: var(--rule);
+  }
+
+  .setup-option[data-chosen] .setup-box {
+    background: var(--rule);
+  }
+
+  .setup-option[data-off] .setup-box {
+    border-color: color-mix(in oklab, var(--muted) 40%, transparent);
+  }
+
+  /* The fit: a meter of this PC's graphics memory (or memory), filled to what the setup needs. */
+  .setup-gauge {
+    display: block;
+    height: 6px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--band-deep);
+  }
+
+  .setup-option[data-chosen] .setup-gauge {
+    background: var(--pad);
+  }
+
+  .setup-gauge > span {
+    display: block;
+    height: 100%;
+    background: var(--rule);
+    transform-origin: left center;
+    transform: scaleX(var(--share, 0));
+  }
+
+  .setup-gauge[data-over] > span {
+    background: color-mix(in oklab, var(--muted) 55%, transparent);
+  }
+
+  /* The suggestion is stamped on its row, one line long. */
+  .stamp-line {
+    display: inline-flex;
+    padding: 4px 9px 3px;
+  }
+
+  /* All the downloads, then each part on the rule. */
+  .setup-total {
+    display: block;
+    height: 6px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--band-deep);
+  }
+
+  .setup-total > span {
+    display: block;
+    height: 100%;
+    background: var(--rule);
+    transform-origin: left center;
+  }
+
+  .setup-step-rule {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    padding-top: 13px;
+  }
+
+  .setup-step-rule::before,
+  .setup-step-rule::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(50% - 1px);
+    width: 2px;
+  }
+
+  .setup-step-rule::before {
+    background: color-mix(in oklab, var(--rule) 30%, transparent);
+  }
+
+  .setup-step-rule::after {
+    background: var(--rule);
+    transform-origin: top;
+    transform: scaleY(0);
+  }
+
+  [data-state="done"] > .setup-step-rule::after {
+    transform: scaleY(1);
+  }
+
+  /* The part coming in: the rule is drawn down to its mark, then a stretch runs on the faint one. */
+  [data-state="active"] > .setup-step-rule {
+    overflow: hidden;
+  }
+
+  [data-state="active"] > .setup-step-rule::after {
+    bottom: auto;
+    height: 21px;
+    transform: scaleY(1);
+  }
+
+  .setup-step-rule[data-first]::before,
+  .setup-step-rule[data-first]::after {
+    top: 21px;
+  }
+
+  .setup-step-rule[data-last]::before,
+  .setup-step-rule[data-last]::after {
+    bottom: auto;
+    height: 21px;
+  }
+
+  [data-state="active"] > .setup-step-rule[data-first]::after,
+  .setup-step-rule[data-first][data-last]::before,
+  .setup-step-rule[data-first][data-last]::after {
+    display: none;
+  }
+
+  .setup-step-mark {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    background: var(--pad);
+    color: var(--rule);
+  }
+
+  .setup-step-mark::before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    background: var(--rule);
+  }
+
+  [data-state="waiting"] .setup-step-mark::before {
+    background: color-mix(in oklab, var(--rule) 40%, transparent);
+  }
+
+  [data-state="failed"] .setup-step-mark::before {
+    background: var(--muted);
+  }
+
+  [data-state="done"] .setup-step-mark::before {
+    display: none;
+  }
+
+  .setup-step-rule[data-last] > .setup-step-run {
+    display: none;
+  }
+
+  .setup-step-run {
+    position: absolute;
+    top: 21px;
+    left: calc(50% - 1px);
+    width: 2px;
+    height: 28px;
+    background: var(--rule);
+  }
+}
+
+/* A rubber stamp comes down crooked and settles at its angle; flat on a narrow window. */
+@keyframes stamp-press {
+  0% {
+    opacity: 0;
+    transform: scale(1.4) rotate(-7deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.97) rotate(-0.6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-1.2deg);
+  }
+}
+
+@keyframes stamp-flat {
+  from {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* A semibold fact lands heavier and settles, as a new transcript line does. */
+@keyframes settle-strong {
+  from {
+    font-weight: 800;
+  }
+  to {
+    font-weight: 600;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* The suggestion, and the finished setup, are stamped. */
+  .stamp-press {
+    animation: stamp-press 460ms cubic-bezier(0.2, 0.9, 0.3, 1) backwards;
+    animation-delay: var(--delay, 0ms);
+  }
+
+  /* Each setup's fit fills as its row arrives. */
+  .setup-gauge > span {
+    animation: grow-x 800ms var(--ease-out) backwards;
+    animation-delay: calc(320ms + var(--i, 0) * 90ms);
+  }
+
+  /* A tick draws itself in. */
+  .draw-in path {
+    stroke-dasharray: 1;
+    animation: draw 320ms var(--ease-out) backwards;
+    animation-delay: var(--delay, 0ms);
+  }
+
+  .setup-fact {
+    animation: settle-strong 900ms var(--ease-out) both;
+    animation-delay: calc(160ms + var(--i, 0) * 90ms);
+  }
+
+  .setup-total > span {
+    transition: transform 400ms var(--ease-out);
+  }
+
+  .setup-step-rule::after,
+  .setup-journey::after {
+    transition: transform 600ms var(--ease-out);
+  }
+
+  .setup-step-run {
+    animation: run-down 1600ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  }
+
+  [data-state="active"] .setup-step-mark::before {
+    animation: pulse 1600ms ease-in-out infinite;
+  }
+
+  .setup-journey > li[data-live] > .journey-mark::before {
+    animation: pulse 1600ms ease-in-out infinite;
+  }
+
+  .setup-go svg {
+    transition: transform 140ms var(--ease-out);
+  }
+
+  .setup-go:not(:disabled):hover svg {
+    transform: translateX(3px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (max-width: 860px) {
+  .stamp-press {
+    animation-name: stamp-flat;
+  }
+}
+
+/* --- The welcome card (DESIGN.md, Welcome card) ------------------------------------------- */
+@layer components {
+  /* Over the whole window from the first frame: the app dimmed and softened under it, so the card
+     is the one thing to read. No shadow: the dimmed app is what sets it apart (Flat Pad Rule). */
+  .welcome-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    place-items: center;
+    padding: 24px;
+    background: var(--scrim);
+    backdrop-filter: blur(6px);
+  }
+
+  /* 920 by 620, or the window less 24px a side; its edge a 1px line in the rail's edge green,
+     drawn as a ring because a border would take the pixel from the sheets inside. */
+  .welcome-card {
+    position: relative;
+    width: min(920px, 100%);
+    height: min(620px, 100%);
+    overflow: hidden;
+    border-radius: 12px;
+    background: var(--pad);
+    box-shadow: 0 0 0 1px var(--chip-edge);
+  }
+
+  /* The pad's cover: the rail's green with the rule down it, the name on one side of the rule
+     and the way in on the other, as a point and its quote sit across it. */
+  .welcome-cover {
+    --cover-gap: 40px;
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) 2px minmax(0, 7fr);
+    grid-template-rows: minmax(0, 1fr);
+    column-gap: var(--cover-gap);
+    align-items: center;
+    padding: 0 64px;
+    background: var(--chip);
+    color: var(--ink);
+  }
+
+  .cover-name {
+    grid-area: 1 / 1;
+    justify-self: end;
+    text-align: right;
+  }
+
+  .cover-rule {
+    grid-area: 1 / 2;
+    align-self: stretch;
+    background: var(--rule);
+    transform-origin: top;
+  }
+
+  .cover-plan {
+    grid-area: 1 / 3;
+  }
+
+  /* A narrow card keeps the rule in the middle: less pad at the sides and either side of it. */
+  @media (max-width: 860px) {
+    .welcome-cover {
+      --cover-gap: 28px;
+      padding: 0 32px;
+    }
+  }
+
+  /* Each step's detent sits on the rule, level with its first line. */
+  .cover-plan li > .detent {
+    position: absolute;
+    top: calc((1lh - 10px) / 2);
+    left: calc(-1 * var(--cover-gap) - 6px);
+  }
+
+  /* The name, written as the wordmark is, on a band fill: a title edit's well. */
+  .name-field {
+    height: 56px;
+    padding: 0 14px;
+    border-radius: 10px;
+    background: var(--band);
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-size: 30px;
+    font-weight: 800;
+    line-height: 1;
+  }
+
+  .name-field::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+
+  /* The microphone's level: 10px detents along a faint rule, filling from the left as the voice
+     rises. Hollow, they wait as the rail's marks do, outlined in rule green strong enough to read
+     (3:1 or more on the pad in both themes); lit, they fill as its current one. 6px apart where
+     the sheet has room (28 detents: 442px); on a narrower card only the gaps close up. */
+  .mic-meter {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    max-width: calc(28 * 10px + 27 * 6px);
+  }
+
+  .mic-meter::before {
+    content: "";
+    position: absolute;
+    inset: calc(50% - 1px) 0 auto;
+    height: 2px;
+    background: color-mix(in oklab, var(--rule) 30%, transparent);
+  }
+
+  .mic-meter > span {
+    position: relative;
+    flex: none;
+    width: 10px;
+    height: 10px;
+    background: var(--pad);
+    border: 1.5px solid color-mix(in oklab, var(--rule) 80%, transparent);
+  }
+
+  .mic-meter > span[data-lit] {
+    background: var(--rule);
+    border-color: var(--rule);
+  }
+
+  /* A welcome sheet fades in over its first 8px, as it fades out above its bar: what scrolls up
+     dissolves rather than being cut at the card's edge. */
+  .setup-sheet[data-welcome] {
+    mask-image: linear-gradient(to bottom, transparent, black 8px, black calc(100% - 28px), transparent);
+  }
+}
+
+/* The rule is drawn down the cover as the window opens. */
+@keyframes rule-down {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+/* Get started lifts the cover: its foot rises over the top, as a top-bound pad's cover goes, and
+   the first sheet is under it. */
+/* From an inset of nothing, not the cover's own `none`: clip-path tweens only between two shapes of
+   one kind, and `none` to `inset()` would flip at half way (on this curve, within 80ms). */
+@keyframes cover-lift {
+  from {
+    clip-path: inset(0 0 0 0);
+  }
+  to {
+    clip-path: inset(0 0 100% 0);
+  }
+}
+
+/* The card leaves for the app: the scrim fades, and the card rises 6px as it goes. */
+@keyframes welcome-leave {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes welcome-rise {
+  to {
+    transform: translateY(-6px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .welcome-scrim[data-leaving] {
+    animation: welcome-leave 260ms var(--ease-out) forwards;
+  }
+
+  .welcome-scrim[data-leaving] > .welcome-card {
+    animation: welcome-rise 260ms var(--ease-out) forwards;
+  }
+
+  .cover-rule {
+    animation: rule-down 900ms var(--ease-out) both;
+  }
+
+  .welcome-cover[data-lifting] {
+    animation: cover-lift 720ms var(--ease-out) forwards;
+  }
+
+  .mic-meter > span {
+    transition:
+      background-color 90ms linear,
+      border-color 90ms linear;
   }
 }

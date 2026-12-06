@@ -21,12 +21,12 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 ## LLM
 
 - Paid LLMs (Gemini 3.8 Flash, others) — compare quality, latency, cost; paid tier only for real meeting content.
-- Bundled llama.cpp as an alternative to requiring an Ollama install.
+- Bundled llama.cpp as an alternative to requiring an Ollama install. Superseded for now: setup installs Evra's own copy of Ollama (DECISIONS 2026-12-05). Worth another look only if Ollama's size, updates or runner become a problem.
 
 ## Platforms and distribution
 
 - macOS (catap / Core Audio taps, macOS 14.2+) and Linux (PipeWire/PulseAudio monitor).
-- Installer, auto-update (Velopack), code signing, opt-in crash reporting.
+- Installer, auto-update (Velopack), code signing, opt-in crash reporting. The recommended approach is in `docs/superpowers/specs/2026-12-05-first-run-setup-design.md` §6: PyInstaller one-folder, Velopack per user, Trusted Signing or OV. Phase 2 of `docs/superpowers/plans/2026-12-05-first-run-setup.md`.
 
 ## Performance and quality
 
@@ -139,6 +139,7 @@ Each one arrives with its feature, never before it (DECISIONS: Settings, first s
 - Templates (M5), hotkeys and start with Windows (M6), People (M4).
 - Live transcript off for slow PCs: record now, transcribe after. `live_transcript` is already in the settings file.
 - After a theme switch, WebView2's background behind a resizing window keeps the startup colour until the next start.
+- The note model list leaves out only Evra's own search model (2026-12-06). Leave out every model that cannot write text, going by what Ollama says each one can do. Spike Ollama's reply before relying on it.
 
 ## Asking, later (2026-11-26)
 
@@ -230,6 +231,42 @@ The spec is `docs/superpowers/specs/2026-12-01-assistant-page-design.md`; the de
 - **Topics by words alone:** without the embedder the bar is 0.5, and some present questions score under it (q33 0.46, q23 0.16 on its own meeting), so they answer "nothing on this". Dropping the scope's label names lifts standalones (q33 0.30 → 0.46) but not enough; a second look at the words-only score is needed if the embedder is ever off for long.
 - **Seen in the window (step 1):** due words show as said ("today", "Thursday") on old meetings' rows, here and on the Promises page, and could show their date once `due_on` has one; the model's titles can repeat a word ("Outage duration duration") or lower-case a name ("Payments api"); at 1100 px "More detail" wraps onto its own row; Ask in General stays after it is used.
 - **Not planned (spec §10):** anything on the network (web search, page fetch, cloud models, mail, calendar sync; C11a), memory the model writes (C12a), personas, a prompt library, artifacts or code execution, and a second model.
+
+## First-run setup, later (2026-12-05)
+
+The spec is `docs/superpowers/specs/2026-12-05-first-run-setup-design.md`; the decisions are DECISIONS 2026-12-05.
+- **Pin the Ollama models.** Setup pulls a model by its tag, and the Ollama library republishes tags. gemma4:12b pulled on 28 September and on 5 December are different builds: new weights and projector blobs, plus a draft model (`draft_num_predict` 3). Pin each model's manifest digest in `models.yaml`, as the engine's files are pinned, and check it after the pull.
+- **Measure on real cards.** The thresholds rest on the memory each model used on the dev PC's 12 GB card. Emulating a smaller card with `OLLAMA_GPU_OVERHEAD` had no effect on Ollama 0.34.4. Needed: real 8 GB and 6 GB NVIDIA cards, an AMD card and an Intel Arc card (both through Vulkan), and a 16 GB PC without a graphics card.
+- **Best partly on the card for 8–10 GB cards,** offered (not suggested) once its speed there is measured. Today those cards get Light, and can't choose Best.
+- **A middle profile** for 8 GB cards, once a 7–9B model writes an hour-long note within the reply limit. qwen3.5:9b didn't (cut off past about 40 minutes in one pass, and in the combine step for an hour in parts). Tuning A1 and A3 for it is the other way.
+- **ROCm for AMD cards** if it measures faster than Vulkan there (Ollama's ROCm build is a separate, larger download).
+- **Arm64 PCs** get transcripts only: Ollama's Windows GPU build is x64.
+- **The check's place with draft models:** `/api/ps` reports a gemma4 model with a draft as mostly off the card. Read the card's own counter where there is one.
+- **Model housekeeping:** remove the models of a setup the owner left (asked first), choose the models folder, clean up partial downloads Ollama keeps (`OLLAMA_NOPRUNE`).
+- **Light's Assistant and topics never discussed:** qwen3.5:4b's plan call took all six such questions as General ones or asked back (gemma4:12b: six of six searched, then "not found"). Fix it with a code rule (a My meetings question naming nothing in any list is searched before it is called General) or a plan-call prompt measured on it; also its dates (4/6) and exact lists (12/20).
+- **Switch engines in Settings** (the owner's Ollama or Evra's own), and resume a stopped run after Evra restarts.
+- **Asking with no AI model:** after "Set up later" or "Transcripts only" a recording writes no note, but the Ask tab and the Assistant still take a question. It then fails with "Set up AI models in Settings". They could say so before a question is typed.
+- **A setup run while recording:** a run started from Settings goes on while the owner records, so the check's model load can compete with a note for graphics memory. Hold the check until the note is written.
+- **Ollama version bumps:** re-pin with `tools/pin_engine.py`, re-measure the profiles, and move the minimum for the owner's Ollama with it.
+
+## The welcome, later (2026-12-05; a card in the main window since 2026-12-06)
+
+The decision is DECISIONS 2026-12-06, "The welcome moves inside the main window".
+- **Give the note model the owner's name.** The transcript and the note still say You. Measure first whether naming the owner in the prompts changes the notes, and how a misheard name in the transcript is handled (PROGRESS, 2026-10).
+- **Tell a blocked microphone from a quiet room.** A quiet room here measured −96.5 dBFS, with no block of exact zeros. Measure what Windows sends when it keeps desktop apps from the microphone (exact zeros, or an error); if the two differ, the check can say which it is.
+- **Remember where the main window was** and its size, and open it there.
+- **Voice enrolment and the retention choice** belong on the welcome card when they come (BUILD.md §8.4, M4).
+- **The smallest window:** shrunk to 720×480 during the welcome (a 706×443 page), the card is 658×395. Setup's bar then takes two rows and the choices scroll from their first line. Letting the bar drop the download size there (each choice shows its own) would keep it to one row.
+  - The rail's fine print (where the files come from) is out of reach there. Measured in the real window: the card ends at 419px, the steps at 400, and the fine print runs from 400 to 502 in a rail that doesn't scroll. Letting the rail scroll would fix it without making the card bigger.
+- **A screen shorter than the window.** The main window opens 1100×720, which is taller than the work area of a 1920×1080 screen at 150% (672 logical pixels above the taskbar). Its bottom, and the card's last few pixels, would sit under the taskbar. This predates the card, but the first run now depends on it. Shrink an oversized window to its work area when placing it, and run the welcome on such a screen. Untested: this PC's work area is 1707×1019.
+- **A work account's "Last, First" name** is offered as Windows gives it, so the greeting would read "Rivera, Sam, press Record…". Skip names with a comma or brackets, or turn a lone "Last, First" around.
+- **Where Windows finds the name.** On a PC joined to a work domain, Windows may ask its domain controller for the display name, and off that network the answer may take seconds. Evra sends nothing either way, but the bridge's "a local call" wording needs a spike on such a PC.
+- **The review's smaller items (2026-12-06):**
+  - Under `--debug`, Ctrl+J opens WebView2's downloads panel over the card: the card's guard returns before the shortcut's `preventDefault()`.
+  - The greeting takes the focus in a passive effect, the pattern that made the cover's focus test flaky. A layout effect would match the cover. With no greeting (a first run on a folder that has meetings), the focus falls to the page.
+  - DESIGN.md's type scale ("Cover name") still gives it as 120px; it is `clamp(5.5rem, 11vw, 7.5rem)`, as the "Welcome card" section says.
+  - Untested: a saved name arriving after Windows' name replaces a draft that is still Windows' name; and the leave that ends on the scrim's own `animationend`.
+  - `AssistantBox.test.tsx` timed out at 5 s in two of the reviewer's three full vitest runs ("starters show only with data"), then knocked over the next test. It passes alone, and in every `check.py` run here.
 
 ## From the competitor review (2026-11-10)
 The full list (100 features, with links) is in `private/research/reports/`.

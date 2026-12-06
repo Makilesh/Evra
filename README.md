@@ -9,8 +9,9 @@ on your own machine, without joining the call. It transcribes on the device and 
 note with a local LLM. Every point in the note cites the transcript lines, or your own typed
 notes, that it came from.
 
-Nothing leaves your computer. Speech recognition runs on the CPU, the note model runs in
-[Ollama](https://ollama.com), and Evra opens no network listener of its own.
+Nothing leaves your computer. Speech recognition runs on the CPU and the note model in
+[Ollama](https://ollama.com): your own, or a copy Evra sets up for itself on first run. Evra opens
+no network listener of its own, and its copy of Ollama listens on this PC only.
 
 - **Checked, cited notes.** Points that can't be checked against the transcript are dropped, not shown.
 - **Ask your meetings.** A local chat answers "What did I promise this week?" or "Catch me up on
@@ -20,7 +21,8 @@ Nothing leaves your computer. Speech recognition runs on the CPU, the note model
 
 > **Status:** early development (Phase 1, Windows only, run from source). The 1:1 flow works end
 > to end: record a call, watch the live transcript, type your own notes, get a cited note, then
-> ask the Assistant about any of your meetings. Speaker separation, echo cancellation for laptop
+> ask the Assistant about any of your meetings. On first run Evra looks at the PC and sets up the
+> AI models it runs well. Speaker separation, echo cancellation for laptop
 > speakers and installers are still to come. [`PROGRESS.md`](PROGRESS.md) is the development log;
 > [`BUILD.md`](BUILD.md) is the design spec.
 
@@ -65,30 +67,43 @@ the other person, until echo cancellation lands.
 - Recordings are transcribed as they happen. Today the audio itself is not saved, only the
   transcript. Keeping the audio for replay, encrypted and deleted after a set time, is planned.
 - Evra opens no network listener. It talks only to Ollama on this PC (loopback addresses only)
-  and refuses models that run in Ollama's cloud. The only downloads are the speech models
-  (`evra models --download`) and the models you pull into Ollama.
+  and refuses models that run in Ollama's cloud. When setup installs Evra's own copy of Ollama,
+  it listens on 127.0.0.1 only, on a port Windows picks, with cloud models off and none of your
+  own `OLLAMA_*` settings, and it closes with Evra.
+- Nothing is downloaded until you press **Set up**, and the setup page lists what will be: the
+  speech models; the AI engine, only when this PC has no Ollama 0.34.4 or later (Ollama's own
+  Windows build, every file checked against a pinned SHA-256); and the setup's two models from
+  the Ollama library.
 - Logs hold counts, timings and error codes. Transcript, note and audio content and exception
   messages are redacted; `--debug` turns that off for local debugging.
 - Tell the other person the call is being recorded.
 
 ## Requirements
 
-- Windows 11
+- Windows 11 (x64)
 - [uv](https://docs.astral.sh/uv/) (installs Python 3.12 for you)
 - Node.js 24 and npm (to build the UI)
-- [Ollama](https://ollama.com), running, with the default note model and the embedding model
-  (it checks points by meaning and links your typed notes to the transcript). Without the
-  embedding model, notes are still written, and checked by their words alone.
+- Optional: [Ollama](https://ollama.com) 0.34.4 or later. If it is running when setup looks at the
+  PC, Evra uses it and pulls the setup's models into it; otherwise setup installs Evra's own copy.
 
-To make Ollama itself refuse cloud models too, set `OLLAMA_NO_CLOUD=1` before it starts (or
-`"disable_ollama_cloud": true` in `~/.ollama/server.json`).
+To make your own Ollama refuse cloud models too, set `OLLAMA_NO_CLOUD=1` before it starts (or
+`"disable_ollama_cloud": true` in `~/.ollama/server.json`). Evra's own copy runs that way already.
 
 ### Hardware and speed
 
 Speech recognition runs on the CPU, about 30 times faster than real time on the dev machine.
-The LLM is the heavy part: `gemma4:12b` at Evra's 32k context takes about 8 GB of GPU memory and
-the embedding model about 2 GB more, so a 12 GB GPU holds both. Without a GPU, Ollama runs them
-on the CPU: it works, but notes and answers are much slower.
+The LLM is the heavy part, so setup suggests one of these for the PC (the downloads include the
+speech models and, when needed, Evra's copy of Ollama):
+
+| Setup | Note model | Download | Suggested when the PC has |
+| --- | --- | --- | --- |
+| Best | `gemma4:12b` | 9.9 GB | a graphics card with 11 GB or more |
+| Light | `qwen3.5:4b` | 5.2 GB | a card with 6 GB or more; or no such card, 16 GB of memory and an AVX2 processor |
+| Transcripts only | none | 0.7 GB | anything else |
+
+Both AI setups add `qwen3-embedding:0.6b`, which checks points by meaning and links your typed
+notes to the transcript. On the processor alone, Light wrote a 60-minute call's note in about
+17 minutes on the dev machine.
 
 Measured on a laptop with 32 GB RAM and a 12 GB RTX laptop GPU: a note ready 37 s after Stop on a
 3-minute call; Assistant lists in about 3 s and topic answers in about 9 s.
@@ -100,19 +115,23 @@ Measured on a laptop with 32 GB RAM and a 12 GB RTX laptop GPU: a note ready 37 
     uv sync
     npm ci --prefix frontend
     npm --prefix frontend run build
-    uv run evra models --download     # speech models, ~670 MB, first time only
-    ollama pull gemma4:12b            # with Ollama running
-    ollama pull qwen3-embedding:0.6b
     uv run evra run                   # opens the Evra window
 
-Press **Record**, have your call, press **Stop**. The note appears once it is written.
+On first run Evra looks at the PC and suggests a setup. Press **Set up** and it downloads what
+that setup needs, checks that it runs, and opens. Then press **Record**, have your call, press
+**Stop**. The note appears once it is written. Settings (Ctrl+,) → AI models changes the setup
+later. From a terminal, `uv run evra setup` lists the setups and `uv run evra setup light` runs one.
 
 ## Troubleshooting
 
 | You see | Do this |
 | --- | --- |
-| "Ollama isn't running." | Start Ollama from the system tray, then press Retry on the note. |
-| "The note model isn't installed." | `ollama pull gemma4:12b`, or choose another model in Settings (Ctrl+,). |
+| "Evra's AI engine isn't set up, or didn't start." | Settings (Ctrl+,) → AI models → Set up AI models. If the engine won't start on this PC, choose Transcripts only for now. |
+| "The download stopped because the connection dropped." | Try again on the setup page: finished files are kept and a model carries on where it stopped. |
+| A setup says "Needs … free on the disk." | Free up space on the drive that holds Evra's data folder, or choose a lighter setup. |
+| "Ollama isn't running." (your own Ollama) | Start Ollama from the system tray, then press Retry on the note. |
+| "The note model isn't installed." (your own Ollama) | `ollama pull gemma4:12b`, or choose another model in Settings (Ctrl+,). |
+| "The note model isn't downloaded." (Evra's engine) | Settings (Ctrl+,) → AI models → Change setup. |
 | "That model runs in Ollama's cloud." | Choose a model on this PC in Settings. |
 | No microphone, or the wrong one | `uv run evra capture-test 1 --list-devices`, then pick it in the window. |
 | Windows blocks `uv run evra …` | Smart App Control can block uv's `.exe` launchers: `uv run python -m evra …` is the same command. If it also blocks the project's own Python (`.venv\Scripts\python.exe`), running from source needs Smart App Control off (Windows Security → App & browser control); on some Windows versions it can't be turned back on without a reset. |
@@ -128,12 +147,13 @@ window only for now.
 | `uv run evra run` | Open the window (`--dev` uses the Vite dev server, `--debug` adds verbose logs and the WebView devtools) |
 | `uv run evra capture-test 60` | Record mic + system audio for 60 s; writes two WAVs and a health report |
 | `uv run evra capture-test 1 --list-devices` | List microphones |
+| `uv run evra setup [PROFILE]` | Look at the PC and list the setups; with `best`, `light` or `transcripts`, download and check it (Ctrl+C stops, keeping what was fetched) |
 | `uv run evra models [--download]` | Show or download the speech models |
 | `uv run evra transcribe FILE.wav` | Transcribe a WAV file |
 | `uv run evra record 60` | Record a 1:1 for 60 s with a live transcript in the terminal |
-| `uv run evra note [MEETING_ID] [--model NAME]` | Write the note for the latest recording (or `MEETING_ID`); needs Ollama running |
-| `uv run evra titles` | Name meetings that have a note but still a "Recording …" title; needs Ollama running |
-| `uv run evra ask "QUESTION" [--meeting-id ID]` | Ask the latest meeting (or `--meeting-id`) a question; needs Ollama running |
+| `uv run evra note [MEETING_ID] [--model NAME]` | Write the note for the latest recording (or `MEETING_ID`); needs the AI engine (your Ollama running, or Evra's own, which it starts) |
+| `uv run evra titles` | Name meetings that have a note but still a "Recording …" title; needs the AI engine |
+| `uv run evra ask "QUESTION" [--meeting-id ID]` | Ask the latest meeting (or `--meeting-id`) a question; needs the AI engine |
 
 ## How it works
 
@@ -178,8 +198,8 @@ Project records: [`BUILD.md`](BUILD.md) (design spec) · [`PROGRESS.md`](PROGRES
 ## Roadmap
 
 1. **Core notes (in progress):** echo cancellation for laptop speakers, crash recovery of
-   recordings, speaker separation and voice recognition, edit and regenerate, onboarding, tray
-   and hotkeys.
+   recordings, speaker separation and voice recognition, edit and regenerate, the rest of
+   onboarding (AI model setup is done), tray and hotkeys.
 2. **Knowledge:** a deeper Assistant (look deeper, edit and resend, search and export chats);
    import documents and PDFs.
 3. **Evra Live:** ask "Hey Evra, …" during a meeting and get answers from past meetings,

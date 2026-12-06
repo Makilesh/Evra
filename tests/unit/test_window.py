@@ -1,15 +1,23 @@
 import re
+import sys
+from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from webview.util import is_local_url
 
+from evra.bridge.events import EventBus
+from evra.config import Theme
 from evra.paths import REPO_ROOT
 from evra.ui.window import (
     DEV_SERVER_URL,
     PAD_DARK,
     PAD_LIGHT,
     UiNotBuiltError,
+    centred,
+    open_main_window,
+    place_window,
     resolve_ui_url,
     themed_url,
     window_background,
@@ -49,43 +57,60 @@ def test_our_urls_never_start_pywebviews_http_server(tmp_path: Path) -> None:
     assert not is_local_url(resolve_ui_url(dev=True))
 
 
+class _FakeEvent:
+    """A pywebview window event: handlers are added with +=."""
+
+    def __init__(self) -> None:
+        self.handlers: list[object] = []
+
+    def __iadd__(self, handler: object) -> "_FakeEvent":
+        self.handlers.append(handler)
+        return self
+
+    def fire(self) -> None:
+        for handler in self.handlers:
+            handler()  # type: ignore[operator]
+
+
+class _FakeWindow:
+    def __init__(self, kwargs: dict[str, object]) -> None:
+        self.kwargs = kwargs
+        self.events = SimpleNamespace(before_show=_FakeEvent())
+
+
 class _FakeWebview:
     """Stands in for the pywebview module so no real window opens."""
 
     def __init__(self) -> None:
-        self.created: dict[str, object] | None = None
+        self.windows: list[_FakeWindow] = []
         self.started: dict[str, object] | None = None
+        self.log: list[str] = []
 
-    def create_window(self, title: str, **kwargs: object) -> object:
-        self.created = {"title": title, **kwargs}
-        return object()
+    def create_window(self, title: str, **kwargs: object) -> _FakeWindow:
+        window = _FakeWindow({"title": title, **kwargs})
+        self.windows.append(window)
+        self.log.append("create")
+        return window
 
     def start(self, **kwargs: object) -> None:
         self.started = kwargs
 
 
-def _patch_webview(monkeypatch: pytest.MonkeyPatch) -> _FakeWebview:
-    import webview
-
-    fake = _FakeWebview()
-    monkeypatch.setattr(webview, "create_window", fake.create_window)
-    monkeypatch.setattr(webview, "start", fake.start)
-    return fake
-
-
-def test_webview_profile_lives_in_given_dir_not_temp(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _open(
+    tmp_path: Path,
+    fake: _FakeWebview,
+    *,
+    theme: Theme = "light",
+    url: str = "file:///x/index.html",
+    place: Callable[[_FakeWindow], None] | None = None,
+) -> dict[str, object]:
+    """Open Evra's window on the stand-in; what it was created with."""
     from evra.bridge.api import BridgeApi
-    from evra.bridge.events import EventBus
-    from evra.ui.window import open_main_window
     from tests.unit.test_bridge import StubControl
 
-    fake = _patch_webview(monkeypatch)
     bus = EventBus()
-    storage = tmp_path / "data" / "webview"
     open_main_window(
-        url="file:///x/index.html",
+        url=url,
         api=BridgeApi(
             app_name="Evra",
             version="0",
@@ -95,13 +120,63 @@ def test_webview_profile_lives_in_given_dir_not_temp(
         ),
         bus=bus,
         debug=False,
-        storage_dir=storage,
+        storage_dir=tmp_path / "data" / "webview",
+        theme=theme,
+        webview=fake,
+        place=place or (lambda window: fake.log.append("place")),
     )
+    return fake.windows[0].kwargs
+
+
+def test_webview_profile_lives_in_given_dir_not_temp(tmp_path: Path) -> None:
+    fake = _FakeWebview()
+    _open(tmp_path, fake)
     assert fake.started is not None
+    storage = tmp_path / "data" / "webview"
     assert fake.started["storage_path"] == str(storage)
     assert fake.started["private_mode"] is True
     assert not fake.started.get("http_server")
     assert storage.is_dir()
+
+
+def test_evra_opens_its_main_window(tmp_path: Path) -> None:
+    """One window, first run or not: the welcome is a card inside it."""
+    fake = _FakeWebview()
+    created = _open(tmp_path, fake)
+    assert (created["width"], created["height"], created["min_size"]) == (1100, 720, (720, 480))
+    assert not created.get("frameless") and not created.get("hidden")
+    assert fake.log == ["create"]
+
+
+def test_the_window_is_placed_as_it_is_shown(tmp_path: Path) -> None:
+    # Windows would cascade it: pywebview asks WinForms to centre it too late
+    fake = _FakeWebview()
+    _open(tmp_path, fake)
+    fake.windows[0].events.before_show.fire()
+    assert fake.log == ["create", "place"]
+
+
+def test_a_window_that_cannot_be_placed_still_opens(tmp_path: Path) -> None:
+    def broken(_: _FakeWindow) -> None:
+        raise OSError("no screen")
+
+    fake = _FakeWebview()
+    _open(tmp_path, fake, place=broken)
+    fake.windows[0].events.before_show.fire()  # logged, never raised into pywebview
+    assert fake.started is not None
+
+
+def test_a_window_is_centred_inside_the_work_area_of_its_screen() -> None:
+    screen = (0, 0, 1920, 1040)  # a 1080p screen above its taskbar
+    assert centred(screen, (960, 520), (1380, 930)) == (270, 55)
+    assert centred(screen, (1800, 900), (1380, 930)) == (540, 110)  # kept on the screen
+    assert centred(screen, (960, 520), (2000, 1200)) == (0, 0)  # too big: its top left in reach
+    assert centred((-1920, 0, 0, 1040), (-960, 520), (1380, 930)) == (-1650, 55)  # screen 2
+
+
+def test_placing_a_window_off_windows_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    place_window(object())  # no form, no Win32: nothing is touched
 
 
 def test_window_background_follows_the_chosen_theme() -> None:
@@ -142,36 +217,8 @@ def test_dotnet_still_opens_the_page_when_the_theme_is_dark() -> None:
     assert uri.Fragment == "#theme=dark"
 
 
-def _open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: str) -> dict[str, object]:
-    from evra.bridge.api import BridgeApi
-    from evra.bridge.events import EventBus
-    from evra.ui.window import open_main_window
-    from tests.unit.test_bridge import StubControl
-
-    fake = _patch_webview(monkeypatch)
-    bus = EventBus()
-    open_main_window(
-        url="file:///x/index.html",
-        api=BridgeApi(
-            app_name="Evra",
-            version="0",
-            bus=bus,
-            control=StubControl(),
-            db_path=tmp_path / "evra.db",
-        ),
-        bus=bus,
-        debug=False,
-        storage_dir=tmp_path / "webview",
-        theme=theme,  # type: ignore[arg-type]
-    )
-    assert fake.created is not None
-    return fake.created
-
-
-def test_a_dark_window_opens_dark_with_no_light_flash(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    created = _open(tmp_path, monkeypatch, "dark")
+def test_a_dark_window_opens_dark_with_no_light_flash(tmp_path: Path) -> None:
+    created = _open(tmp_path, _FakeWebview(), theme="dark")
     assert created["background_color"] == PAD_DARK
     assert created["url"] == "file:///x/index.html#theme=dark"
 
@@ -182,41 +229,19 @@ def test_a_window_that_matches_windows_opens_on_its_pad(
     import evra.ui.window as window
 
     monkeypatch.setattr(window, "windows_prefers_dark", lambda: True)
-    created = _open(tmp_path, monkeypatch, "system")
+    created = _open(tmp_path, _FakeWebview(), theme="system")
     assert created["background_color"] == PAD_DARK
     assert created["url"] == "file:///x/index.html#theme=system"
 
 
-def test_a_light_window_opens_on_the_light_pad(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    created = _open(tmp_path, monkeypatch, "light")
+def test_a_light_window_opens_on_the_light_pad(tmp_path: Path) -> None:
+    created = _open(tmp_path, _FakeWebview(), theme="light")
     assert created["background_color"] == PAD_LIGHT
     assert created["url"] == "file:///x/index.html"
 
 
-def test_open_main_window_refuses_local_path_urls(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from evra.bridge.api import BridgeApi
-    from evra.bridge.events import EventBus
-    from evra.ui.window import open_main_window
-    from tests.unit.test_bridge import StubControl
-
-    fake = _patch_webview(monkeypatch)
-    bus = EventBus()
+def test_windows_refuse_local_path_urls(tmp_path: Path) -> None:
+    fake = _FakeWebview()
     with pytest.raises(RuntimeError, match="HTTP server"):
-        open_main_window(
-            url="web/index.html",
-            api=BridgeApi(
-                app_name="Evra",
-                version="0",
-                bus=bus,
-                control=StubControl(),
-                db_path=tmp_path / "evra.db",
-            ),
-            bus=bus,
-            debug=False,
-            storage_dir=tmp_path / "webview",
-        )
-    assert fake.created is None and fake.started is None
+        _open(tmp_path, fake, url="web/index.html")
+    assert fake.windows == [] and fake.started is None

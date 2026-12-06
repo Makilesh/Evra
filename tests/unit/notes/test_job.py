@@ -349,10 +349,33 @@ def test_a_call_too_long_for_one_prompt_is_read_in_parts(conn: sqlite3.Connectio
 
 
 def test_a_cut_off_note_stops_before_the_lists(conn: sqlite3.Connection) -> None:
+    """A short call is one part: reading it in parts would only be cut off again."""
     provider = FakeProvider([GOOD[:40]], truncated=True)
     with pytest.raises(NoteCutOff):
         _write(conn, provider)
     assert len(provider.calls) == 1
+
+
+class CutFirst(FakeProvider):
+    """A1's reply runs past the output limit; every later reply ends."""
+
+    def chat_json(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        result = super().chat_json(*args, **kwargs)
+        self.truncated = False
+        return result
+
+
+def test_a_cut_off_note_of_a_long_call_is_read_in_parts(conn: sqlite3.Connection) -> None:
+    """A wordy model runs past the output limit on a long call (qwen3.5:9b on 45 minutes):
+    a part's reply is shorter, so the call is read in parts instead of failing."""
+    mid = _long_meeting(conn)
+    provider = CutFirst([GOOD[:40], PART1, PART2, combined()], truncated=True)
+    stages: list[str] = []
+    with structlog.testing.capture_logs() as logs:
+        saved = _write_long(conn, mid, provider, LlmSettings(), stages)
+    assert stages == ["writing", "part:1:2", "part:2:2", "combining"]
+    assert saved.result.prompt_version == "a0-v1+a2-v1+a3-v2"
+    assert {"event": "note_reply_cut", "limit": 4096, "log_level": "info"} in logs
 
 
 def test_nothing_is_logged_with_content(conn: sqlite3.Connection) -> None:

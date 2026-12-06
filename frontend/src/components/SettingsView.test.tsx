@@ -1,16 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
-import type { NoteModels, SettingsInfo } from "@/bridge";
+import { describe, expect, it, vi } from "vitest";
+import type { NoteModels, SetupRun } from "@/bridge";
 import { SettingsView } from "@/components/SettingsView";
-
-const SETTINGS: SettingsInfo = {
-  theme: "light",
-  note_model: "gemma4:12b",
-  default_note_model: "gemma4:12b",
-  data_dir: "D:\\Evra\\.data\\data",
-  version: "0.1.0",
-};
+import { SETTINGS } from "@/test/fakeApi";
 
 function view(extra: Partial<Parameters<typeof SettingsView>[0]> = {}) {
   const props = {
@@ -19,9 +12,12 @@ function view(extra: Partial<Parameters<typeof SettingsView>[0]> = {}) {
     noteModels: { ok: true, models: ["gemma4:12b", "qwen3.5:9b"] } as NoteModels | null,
     error: "",
     onTheme: vi.fn(),
+    onOwnerName: vi.fn(),
     onNoteModel: vi.fn(),
     onLoadModels: vi.fn(),
     onOpenFolder: vi.fn(async () => true),
+    setupRun: null as SetupRun | null,
+    onOpenSetup: vi.fn(),
     onClose: vi.fn(),
     ...extra,
   };
@@ -95,4 +91,81 @@ it("shows the version and closes", async () => {
 it("reports a change that couldn't be saved", () => {
   view({ error: "Couldn't save that change. It applies until Evra closes." });
   expect(screen.getByRole("alert")).toHaveTextContent("Couldn't save that change.");
+});
+
+describe("AI models", () => {
+  it("names the setup and its engine, and opens setup to change it", async () => {
+    const { props } = view({ settings: { ...SETTINGS, setup_profile: "light", note_model: "qwen3.5:4b", engine: "managed" } });
+    expect(screen.getByText("Light · qwen3.5:4b")).toBeInTheDocument();
+    expect(screen.getByText("Evra's own AI engine")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Change setup" }));
+    expect(props.onOpenSetup).toHaveBeenCalled();
+  });
+
+  it("offers setup when it was put off or no model was chosen, with no note model to pick", () => {
+    const { unmount } = view({ settings: { ...SETTINGS, setup_profile: "later" } });
+    expect(screen.getByText(/Not set up yet/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Set up AI models" })).toBeInTheDocument();
+    expect(screen.queryByText("Note model")).toBeNull();
+    unmount();
+    view({ settings: { ...SETTINGS, setup_profile: "transcripts" } });
+    expect(screen.getByText("Transcripts only: no AI model is set up.")).toBeInTheDocument();
+    expect(screen.queryByText("Note model")).toBeNull();
+  });
+
+  it("shows a run going on, with its bytes, and the way back to it", () => {
+    const run: SetupRun = {
+      state: "running",
+      profile: "best",
+      steps: [
+        { id: "engine", kind: "engine", model: "", state: "done", done: 554_000_000, total: 554_000_000, stage: "" },
+        { id: "model:gemma4:12b", kind: "note_model", model: "gemma4:12b", state: "active", done: 2_000_000_000, total: 8_022_000_000, stage: "" },
+        { id: "check", kind: "check", model: "", state: "waiting", done: 0, total: 0, stage: "" },
+      ],
+      failure: null,
+      result: {},
+    };
+    view({ setupRun: run });
+    expect(screen.getByText("Setting up Best… 2.6 GB of 8.6 GB")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show setup" })).toBeInTheDocument();
+  });
+
+  it("words the model list for Evra's own engine", () => {
+    view({ settings: { ...SETTINGS, engine: "managed" }, noteModels: { ok: false, models: [] } });
+    expect(screen.getByText(/Evra's AI engine isn't answering/)).toBeInTheDocument();
+    expect(screen.queryByText(/Start Ollama/)).toBeNull();
+  });
+
+  it("says a missing model of Evra's engine is set up here, not pulled", () => {
+    view({ settings: { ...SETTINGS, engine: "managed" }, noteModels: { ok: true, models: ["qwen3.5:9b"] } });
+    expect(screen.getByText("gemma4:12b isn't downloaded. Set up AI models to get it.")).toBeInTheDocument();
+    expect(screen.queryByText(/ollama pull/)).toBeNull();
+  });
+});
+
+describe("your name", () => {
+  it("is saved tidied when the owner leaves the field, and not when nothing changed", async () => {
+    const { props } = view({ settings: { ...SETTINGS, owner_name: "Sam" } });
+    const field = screen.getByRole("textbox", { name: "Your name" });
+    expect(field).toHaveValue("Sam");
+    await userEvent.click(field);
+    await userEvent.tab();
+    expect(props.onOwnerName).not.toHaveBeenCalled();
+    await userEvent.clear(field);
+    await userEvent.type(field, "  Sam   Rivera ");
+    await userEvent.tab();
+    expect(props.onOwnerName).toHaveBeenCalledWith("Sam Rivera");
+    expect(field).toHaveValue("Sam Rivera");
+  });
+
+  it("is saved on Enter, keeping the focus; Escape puts the saved name back", async () => {
+    const { props } = view();
+    const field = screen.getByRole("textbox", { name: "Your name" });
+    await userEvent.type(field, "Priya{Enter}");
+    expect(props.onOwnerName).toHaveBeenCalledWith("Priya");
+    expect(field).toHaveFocus();
+    await userEvent.type(field, " K{Escape}");
+    expect(field).toHaveValue("");
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
 });

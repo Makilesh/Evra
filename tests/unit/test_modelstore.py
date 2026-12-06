@@ -1,6 +1,9 @@
+import errno
 import hashlib
 import io
 import tarfile
+import threading
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -8,6 +11,8 @@ import pytest
 from evra import modelstore
 from evra.modelstore import (
     CATALOG,
+    DiskFull,
+    DownloadStopped,
     ModelError,
     ModelFile,
     ModelSpec,
@@ -15,6 +20,7 @@ from evra.modelstore import (
     http_fetch,
     is_ready,
     load_catalog,
+    missing_mb,
 )
 
 
@@ -103,6 +109,7 @@ def test_http_fetch_resumes_a_partial_download(
 
     class FakeResponse(io.BytesIO):
         status = 206
+        headers: dict[str, str] = {}  # noqa: RUF012
 
         def __enter__(self) -> "FakeResponse":
             return self
@@ -117,3 +124,110 @@ def test_http_fetch_resumes_a_partial_download(
     http_fetch("https://example/file", dest)
     assert seen["range"] == "bytes=6-"
     assert dest.read_bytes() == b"hello world"
+
+
+class _Response(io.BytesIO):
+    """A urlopen reply: `status`, a Content-Length header, and its body."""
+
+    def __init__(self, body: bytes, status: int = 200) -> None:
+        super().__init__(body)
+        self.status = status
+        self.headers = {"Content-Length": str(len(body))}
+
+    def __enter__(self) -> "_Response":
+        return self
+
+    def __exit__(self, *args: object) -> None: ...
+
+
+def test_http_fetch_reports_progress_from_what_was_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "f.bin.part").write_bytes(b"x" * 10)
+    body = b"y" * (3 * modelstore.CHUNK + 5)
+    monkeypatch.setattr(
+        modelstore.urllib.request, "urlopen", lambda request, timeout: _Response(body, 206)
+    )
+    seen: list[tuple[int, int]] = []
+    http_fetch("https://example/f", tmp_path / "f.bin", progress=lambda d, t: seen.append((d, t)))
+    total = 10 + len(body)
+    assert seen[0] == (10, total)
+    assert seen[-1] == (total, total)
+    assert (tmp_path / "f.bin").stat().st_size == total
+
+
+def test_http_fetch_stops_when_asked_and_keeps_what_it_has(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = b"z" * (4 * modelstore.CHUNK)
+    monkeypatch.setattr(
+        modelstore.urllib.request, "urlopen", lambda request, timeout: _Response(body)
+    )
+    stop = threading.Event()
+
+    def progress(done: int, total: int) -> None:
+        if done >= modelstore.CHUNK:
+            stop.set()
+
+    with pytest.raises(DownloadStopped):
+        http_fetch("https://example/f", tmp_path / "f.bin", progress=progress, stop=stop)
+    assert not (tmp_path / "f.bin").exists()
+    assert 0 < (tmp_path / "f.bin.part").stat().st_size < len(body)
+
+
+def test_http_fetch_takes_a_whole_part_file_the_server_has_nothing_more_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "f.bin.part").write_bytes(b"all of it")
+
+    def range_not_satisfiable(request: object, timeout: float) -> _Response:
+        raise urllib.error.HTTPError("https://example/f", 416, "x", {}, io.BytesIO())  # type: ignore[arg-type]
+
+    monkeypatch.setattr(modelstore.urllib.request, "urlopen", range_not_satisfiable)
+    http_fetch("https://example/f", tmp_path / "f.bin")
+    assert (tmp_path / "f.bin").read_bytes() == b"all of it"
+
+
+def test_http_fetch_says_when_the_disk_is_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        modelstore.urllib.request, "urlopen", lambda request, timeout: _Response(b"data")
+    )
+
+    def full(*args: object) -> None:
+        raise OSError(errno.ENOSPC, "There is not enough space on the disk")
+
+    monkeypatch.setattr(modelstore.shutil, "copyfileobj", full)
+    monkeypatch.setattr(modelstore, "_copy", full)
+    with pytest.raises(DiskFull):
+        http_fetch("https://example/f", tmp_path / "f.bin")
+
+
+def test_ensure_model_passes_progress_and_says_its_stages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {"a.onnx": b"AAA", "tokens.txt": b"t"}
+    archive = _archive(files)
+    monkeypatch.setattr(
+        modelstore.urllib.request, "urlopen", lambda request, timeout: _Response(archive)
+    )
+    stages: list[str] = []
+    seen: list[tuple[int, int]] = []
+    ensure_model(
+        _spec(files, "tar.bz2"),
+        tmp_path,
+        progress=lambda d, t: seen.append((d, t)),
+        on_stage=stages.append,
+    )
+    assert stages == ["downloading", "unpacking", "checking"]
+    assert seen[-1] == (len(archive), len(archive))
+
+
+def test_a_model_already_there_needs_no_download(tmp_path: Path) -> None:
+    spec = _spec({"vad.onnx": b"VAD"}, None)
+    ensure_model(spec, tmp_path, lambda url, dest: dest.write_bytes(b"VAD"))
+    assert missing_mb([spec], tmp_path) == 0
+    other = _spec({"other.onnx": b"O"}, None)
+    other = ModelSpec(**{**other.__dict__, "id": "o", "size_mb": 7})
+    assert missing_mb([spec, other], tmp_path) == 7

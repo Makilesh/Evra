@@ -9,7 +9,6 @@ import sys
 
 from evra.config import load_settings
 from evra.constants import APP_NAME
-from evra.llm.ollama import OllamaProvider
 from evra.llm.provider import LlmError, LlmModelMissing, LlmProvider
 from evra.logging_setup import configure_logging
 from evra.notes.ask import NOT_DISCUSSED, ask_meeting, ask_settings, clean_question
@@ -19,6 +18,7 @@ from evra.notes.job import failure_reason
 from evra.notes.semantic import Embedder
 from evra.notes.user_notes import meeting_context
 from evra.paths import AppPaths
+from evra.setup.engine import app_engine
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate
@@ -34,6 +34,7 @@ EXCERPT_NOTHING = (
 )
 
 FAILURES = {
+    "engine_down": f"{APP_NAME}'s AI engine is not set up, or did not start. Run: evra setup",
     "ollama_down": "Ollama is not running. Start it (it lives in the system tray) and try again.",
     "model_missing": "The model {model} is not installed. Run: ollama pull {model}",
     "cloud_model": f"That is a cloud model. {APP_NAME} only uses models that run on this computer.",
@@ -94,7 +95,7 @@ def _run(
     questions = QuestionStore(conn)
     stored: StoredQuestion | None = None
     try:
-        llm_provider = provider or OllamaProvider(settings)
+        llm_provider = provider or app_engine(paths).provider(settings)
         if not model:
             installed = llm_provider.installed_models()
             example = installed[0] if installed else FALLBACK_MODEL

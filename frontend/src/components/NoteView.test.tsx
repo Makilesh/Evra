@@ -177,3 +177,12 @@ it("offers to write a note for a meeting that has none", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Write note" }));
   expect(props.onWrite).toHaveBeenCalled();
 });
+
+it("with no AI model set up, says why there's no note and offers setup instead of Write note", async () => {
+  const onSetUp = vi.fn();
+  sheet({ note: null, canWrite: false, onSetUp });
+  expect(screen.getByText("No note: no AI model is set up, so meetings keep only their transcript.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Write note" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Set up AI models" }));
+  expect(onSetUp).toHaveBeenCalled();
+});

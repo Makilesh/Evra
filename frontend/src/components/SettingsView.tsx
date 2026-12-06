@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { NoteModels, SettingsInfo, Theme } from "@/bridge";
+import { type EngineKind, type NoteModels, notesOff, type SettingsInfo, type SetupRun, type Theme } from "@/bridge";
 import { Banner } from "@/components/Banner";
 import { CheckIcon, ChevronIcon, CloseIcon } from "@/components/icons";
-import { strings } from "@/strings";
+import { OWNER_NAME_MAX, tidyName } from "@/ownerName";
+import { sizeOfBytes, strings } from "@/strings";
 
 interface SettingsViewProps {
   appName: string;
@@ -11,10 +12,16 @@ interface SettingsViewProps {
   noteModels: NoteModels | null;
   error: string;
   onTheme: (theme: Theme) => void;
+  /** What Evra calls the owner, already tidied; "" for no name. */
+  onOwnerName: (name: string) => void;
   onNoteModel: (model: string) => void;
   /** Must be stable: it runs once each time the page opens. */
   onLoadModels: () => void;
   onOpenFolder: () => Promise<boolean>;
+  /** The setup run going on or ended unfinished; null when there is none to show. */
+  setupRun: SetupRun | null;
+  /** Opens the setup page: at the run when there is one, else at the choices. */
+  onOpenSetup: () => void;
   onClose: () => void;
 }
 
@@ -28,9 +35,12 @@ export function SettingsView({
   noteModels,
   error,
   onTheme,
+  onOwnerName,
   onNoteModel,
   onLoadModels,
   onOpenFolder,
+  setupRun,
+  onOpenSetup,
   onClose,
 }: SettingsViewProps) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -69,19 +79,28 @@ export function SettingsView({
         )}
 
         <ol className="mt-8 max-w-[42rem]">
+          <Row id={`${ids}-name`} title={strings.yourName} help={strings.yourNameHelp}>
+            <NameField labelledBy={`${ids}-name`} name={settings.owner_name} onSave={onOwnerName} />
+          </Row>
           <Row id={`${ids}-theme`} title={strings.theme} help={strings.themeHelp}>
             <ThemePicker labelledBy={`${ids}-theme`} theme={settings.theme} onTheme={onTheme} />
           </Row>
-          <Row id={`${ids}-model`} title={strings.noteModel} help={strings.noteModelHelp}>
-            <ModelPicker
-              labelledBy={`${ids}-model`}
-              current={settings.note_model}
-              recommended={settings.default_note_model}
-              noteModels={noteModels}
-              onNoteModel={onNoteModel}
-              onCheckAgain={onLoadModels}
-            />
+          <Row id={`${ids}-ai`} title={strings.aiModels} help={strings.aiModelsHelp}>
+            <AiModels settings={settings} run={setupRun} onOpenSetup={onOpenSetup} />
           </Row>
+          {!notesOff(settings) && ( // with no AI model set up, there's no model to choose
+            <Row id={`${ids}-model`} title={strings.noteModel} help={strings.noteModelHelp}>
+              <ModelPicker
+                labelledBy={`${ids}-model`}
+                engine={settings.engine}
+                current={settings.note_model}
+                recommended={settings.default_note_model}
+                noteModels={noteModels}
+                onNoteModel={onNoteModel}
+                onCheckAgain={onLoadModels}
+              />
+            </Row>
+          )}
           <Row id={`${ids}-folder`} title={strings.meetingsFolder} help={strings.meetingsFolderHelp}>
             <Folder path={settings.data_dir} onOpenFolder={onOpenFolder} />
           </Row>
@@ -123,7 +142,46 @@ function Row({
   );
 }
 
-function ThemePicker({ labelledBy, theme, onTheme }: { labelledBy: string; theme: Theme; onTheme: (t: Theme) => void }) {
+// The name in a band well, saved as the owner leaves it (or presses Enter); Escape puts the
+// saved name back, and a second Escape closes Settings.
+function NameField({ labelledBy, name, onSave }: { labelledBy: string; name: string; onSave: (name: string) => void }) {
+  const [draft, setDraft] = useState(name);
+  const [saved, setSaved] = useState(name);
+  if (name !== saved) {
+    // saved, here or on the welcome card: the field shows it
+    setSaved(name);
+    setDraft(name);
+  }
+  const save = () => {
+    const tidy = tidyName(draft);
+    setDraft(tidy);
+    if (tidy !== name) onSave(tidy);
+  };
+  return (
+    <input
+      aria-labelledby={labelledBy}
+      value={draft}
+      maxLength={OWNER_NAME_MAX}
+      placeholder={strings.namePlaceholder}
+      autoComplete="off"
+      spellCheck={false}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={save}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          save();
+        } else if (event.key === "Escape" && draft !== name) {
+          event.stopPropagation(); // this Escape puts the name back; the next one closes Settings
+          setDraft(name);
+        }
+      }}
+      className="h-10 w-full max-w-[22rem] rounded-[10px] bg-band px-3 text-ink placeholder:text-muted"
+    />
+  );
+}
+
+export function ThemePicker({ labelledBy, theme, onTheme }: { labelledBy: string; theme: Theme; onTheme: (t: Theme) => void }) {
   const name = useId();
   return (
     <div role="radiogroup" aria-labelledby={labelledBy} className="-m-2 flex flex-wrap gap-2">
@@ -201,8 +259,51 @@ function MiniWindow({ scope }: { scope: "light" | "dark" }) {
   );
 }
 
+// What is set up, or the run setting it up, and the way to the setup page.
+function AiModels({ settings, run, onOpenSetup }: { settings: SettingsInfo; run: SetupRun | null; onOpenSetup: () => void }) {
+  const profile = settings.setup_profile;
+  const name = strings.setupNames[run?.profile ?? profile];
+  let line: string;
+  let action: string;
+  if (run && (run.state === "running" || run.state === "stopping")) {
+    const downloads = run.steps.filter((step) => step.kind !== "check");
+    const done = downloads.reduce((sum, step) => sum + Math.min(step.done, step.total || step.done), 0);
+    const total = downloads.reduce((sum, step) => sum + step.total, 0);
+    line = strings.aiSetupRunning(name ?? run.profile);
+    if (total > 0) line += ` ${strings.bytesOf(sizeOfBytes(done), sizeOfBytes(total))}`;
+    action = strings.showSetup;
+  } else if (run) {
+    line = run.state === "stopped" ? strings.setupStopped : strings.setupFailures[run.failure ?? "error"];
+    action = strings.showSetup;
+  } else if (profile === "later") {
+    line = strings.aiNotSetUp;
+    action = strings.setUpAi;
+  } else if (profile === "transcripts") {
+    line = strings.aiTranscriptsOnly;
+    action = strings.setUpAi;
+  } else {
+    line = name ? strings.aiSetupNamed(name, settings.note_model) : settings.note_model;
+    action = strings.changeSetup;
+  }
+  const setUp = !notesOff(settings);
+  return (
+    <>
+      <p>{line}</p>
+      {setUp && !run && <p className="mt-1 text-[13px] leading-5 text-muted">{strings.aiEngine(settings.engine)}</p>}
+      <button
+        type="button"
+        onClick={onOpenSetup}
+        className="mt-3 rounded-lg bg-band px-3 py-1.5 font-semibold text-ink hover:bg-band-deep"
+      >
+        {action}
+      </button>
+    </>
+  );
+}
+
 function ModelPicker({
   labelledBy,
+  engine,
   current,
   recommended,
   noteModels,
@@ -210,6 +311,7 @@ function ModelPicker({
   onCheckAgain,
 }: {
   labelledBy: string;
+  engine: EngineKind;
   current: string;
   recommended: string;
   noteModels: NoteModels | null;
@@ -240,7 +342,7 @@ function ModelPicker({
         <p className="mt-2 text-[13px] leading-5 text-muted">{strings.findingModels}</p>
       ) : !noteModels.ok ? (
         <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5 text-muted">
-          {strings.ollamaQuiet}
+          {engine === "managed" ? strings.engineQuiet : strings.ollamaQuiet}
           <button
             type="button"
             onClick={onCheckAgain}
@@ -252,7 +354,13 @@ function ModelPicker({
       ) : (
         !listed.includes(current) && (
           <p className="mt-2 text-[13px] leading-5 text-muted">
-            {strings.modelMissing(current)} <span className="whitespace-nowrap">{strings.pullCommand(current)}</span>
+            {engine === "managed" ? (
+              strings.modelNotDownloaded(current)
+            ) : (
+              <>
+                {strings.modelMissing(current)} <span className="whitespace-nowrap">{strings.pullCommand(current)}</span>
+              </>
+            )}
           </p>
         )
       )}

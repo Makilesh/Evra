@@ -34,6 +34,8 @@ interface MeetingViewProps {
   /** The last save of them failed; they stay in the window until one works. */
   notesFailed: boolean;
   onWrite: () => void;
+  /** Set when no AI model is set up: the note tab offers to set one up instead. */
+  onSetUp?: () => void;
   onRename: (title: string) => Promise<boolean>;
   onAsk: (text: string) => Promise<AskRefusal | null>;
   onPrepareAsk: () => void;
@@ -68,6 +70,7 @@ export function MeetingView({
   notes,
   notesFailed,
   onWrite,
+  onSetUp,
   onRename,
   onAsk,
   onPrepareAsk,
@@ -200,6 +203,7 @@ export function MeetingView({
             status={noteStatus}
             canWrite={canWrite}
             onWrite={onWrite}
+            onSetUp={onSetUp}
             onCite={cite}
             onItemStatus={onItemStatus}
           />

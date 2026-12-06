@@ -8,7 +8,6 @@ transcriber exists are held and handed over in order.
 
 from __future__ import annotations
 
-import math
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -18,6 +17,7 @@ import numpy as np
 
 from evra.asr.parakeet import PARAKEET_ID
 from evra.audio.frames import Frames, Int16Array
+from evra.audio.level import meter_level
 from evra.audio.vad import SpeechSegment, SpeechSegmenter, silero_vad
 from evra.capture.devices import refresh_devices, resolve_mic
 from evra.capture.session import CaptureHealth, CaptureSession
@@ -28,7 +28,6 @@ from evra.transcribe.cli import ensure_speech_models
 from evra.transcribe.live import LiveTranscriber, TranscriberStats
 from evra.workers.asr import AsrClient, Transcriber
 
-SILENCE_DB = -60.0
 UtteranceListener = Callable[[Utterance], None]
 LevelListener = Callable[[int, float], None]
 
@@ -47,11 +46,7 @@ def frame_level(pcm: Int16Array) -> float:
     Only this number leaves the capture thread, never the audio."""
     if len(pcm) == 0:
         return 0.0
-    rms = float(np.sqrt(np.mean(np.square(pcm.astype(np.float32) / 32768.0))))
-    if rms <= 1e-6:
-        return 0.0
-    db = 20 * math.log10(rms)
-    return min(1.0, max(0.0, (db - SILENCE_DB) / -SILENCE_DB))
+    return meter_level(float(np.sqrt(np.mean(np.square(pcm.astype(np.float32) / 32768.0)))))
 
 
 class LiveRecording:

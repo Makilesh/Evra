@@ -5,7 +5,8 @@ writes the note's own sections, then A4-A6 list its action items, decisions and 
 the checks' embedding batches come after every chat call, so Ollama never swaps models mid-way;
 the note and its items are saved in one transaction. A call longer than
 `llm.single_pass_minutes`, too long for one prompt, or whose one-pass prompt Ollama cuts, is read
-in parts and combined instead (A2/A3, `evra.notes.mapreduce`). When A1's JSON fails even after
+in parts and combined instead (A2/A3, `evra.notes.mapreduce`); so is one long enough for parts
+whose one-pass note runs past the output limit. When A1's JSON fails even after
 its repair, the items make the note on their own (§9.1). An empty note is never saved, so it can
 never hide an earlier one."""
 
@@ -20,6 +21,7 @@ import structlog
 
 from evra.config import LlmSettings
 from evra.llm.provider import (
+    EngineFailed,
     LlmCancelled,
     LlmModelMissing,
     LlmNotLocal,
@@ -36,7 +38,7 @@ from evra.notes.semantic import Embedder, SemanticCheck
 from evra.notes.templates import Template
 from evra.notes.user_notes import NO_NOTES, NotesInput, meeting_context, notes_context
 from evra.notes.validate import Grounder
-from evra.notes.windows import choose_path
+from evra.notes.windows import choose_path, split_windows
 from evra.notes.writer import (
     DraftedNote,
     NoteCutOff,
@@ -71,6 +73,7 @@ class SavedNote:
 
 
 _REASONS: tuple[tuple[type[BaseException], str], ...] = (
+    (EngineFailed, "engine_down"),  # Evra's own engine: before its parent, LlmUnavailable
     (LlmUnavailable, "ollama_down"),
     (LlmModelMissing, "model_missing"),
     (LlmNotLocal, "cloud_model"),
@@ -131,7 +134,8 @@ def write_note_and_items(
     too long for one pass is read in parts (stages "part:i:n", then "combining"); otherwise A1
     writes the note ("writing"), then A4-A6 list the records ("items"). When Ollama cuts A1's
     prompt (its count reaches the room although the estimate fit), the call is read in parts
-    after all. A1's NoteCutOff stops here; its NoteInvalid only when nothing was listed either."""
+    after all; so is a call of two parts or more whose A1 reply runs past the output limit.
+    Otherwise A1's NoteCutOff stops here; its NoteInvalid only when nothing was listed either."""
     if not utterances:
         raise NoTranscript("no transcript")
     if names is None and context is not None:
@@ -174,6 +178,25 @@ def write_note_and_items(
         # call in parts instead of failing. A4-A6's prompts are smaller than A1's, so once A1
         # fits, every one-pass call fits.
         log.info("note_prompt_cut", tokens=exc.estimated, room=exc.limit)
+        return write_long_note(
+            provider,
+            model=model,
+            meeting=meeting,
+            utterances=utterances,
+            template=template,
+            settings=settings,
+            grounder=grounder,
+            notes=notes,
+            on_stage=on_stage,
+            names=names,
+        )
+    except NoteCutOff as exc:
+        # A wordy model ran past the output limit on a long call (qwen3.5:9b past about 40
+        # minutes, DECISIONS.md). A part's reply is shorter, so read the call in parts; a call of
+        # one part would only be cut off again.
+        if len(split_windows(utterances)) < 2:
+            raise
+        log.info("note_reply_cut", limit=exc.limit)
         return write_long_note(
             provider,
             model=model,

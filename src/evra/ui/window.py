@@ -1,16 +1,23 @@
-"""The pywebview main window (BUILD.md §4.3). Never start pywebview's HTTP server (D6)."""
+"""Evra's pywebview window (BUILD.md §4.3). One window, first run or not: on first run the page
+shows the welcome inside it, as a card over the app (DECISIONS 2026-12-06). Never start
+pywebview's HTTP server (D6)."""
 
 from __future__ import annotations
 
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
+
+import structlog
 
 from evra.bridge.api import BridgeApi
 from evra.bridge.events import EventBus
 from evra.config import Theme
 from evra.constants import APP_NAME
+
+log = structlog.get_logger(__name__)
 
 DEV_SERVER_URL = "http://127.0.0.1:5173"
 WEB_DIR = Path(__file__).parent / "web"
@@ -18,6 +25,10 @@ WEB_DIR = Path(__file__).parent / "web"
 # and while the window resizes, so it is the pad of the theme the page opens in.
 PAD_LIGHT = "#E7EFDB"
 PAD_DARK = "#131A15"
+MAIN_SIZE = (1100, 720)
+MAIN_MIN_SIZE = (720, 480)
+_SWP_NOZORDER, _SWP_NOACTIVATE, _SWP_NOSIZE = 0x0004, 0x0010, 0x0001
+_MONITOR_DEFAULTTONEAREST = 2
 _PERSONALIZE_KEY = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 
 
@@ -34,6 +45,59 @@ def windows_prefers_dark() -> bool:
     except OSError:
         return False
     return bool(value == 0)
+
+
+def centred(
+    work: tuple[int, int, int, int], middle: tuple[int, int], size: tuple[int, int]
+) -> tuple[int, int]:
+    """Where a window of `size` goes to sit centred on `middle`, kept inside `work` (left, top,
+    right, bottom: a screen's work area, the taskbar left clear). Too big for it, it keeps the
+    work area's top left corner, so its own top and left stay in reach."""
+    left, top, right, bottom = work
+    width, height = size
+    x = max(left, min(middle[0] - width // 2, right - width))
+    y = max(top, min(middle[1] - height // 2, bottom - height))
+    return x, y
+
+
+def place_window(window: Any) -> None:
+    """Centre the window on its screen before it shows. pywebview asks WinForms to centre its
+    windows but makes the form's handle first, so Windows has already put it where it cascades
+    new windows, and the ask comes too late. Never shown from here."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = (
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT),
+            ("dwFlags", wintypes.DWORD),
+        )
+
+    user32 = ctypes.windll.user32
+    user32.MonitorFromWindow.restype = wintypes.HMONITOR
+    user32.MonitorFromWindow.argtypes = (wintypes.HWND, wintypes.DWORD)
+    user32.GetMonitorInfoW.argtypes = (wintypes.HMONITOR, ctypes.POINTER(MonitorInfo))
+    user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    hwnd = int(window.native.Handle.ToInt32())
+    box = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(box))
+    info = MonitorInfo()
+    info.cbSize = ctypes.sizeof(MonitorInfo)
+    screen = user32.MonitorFromWindow(hwnd, _MONITOR_DEFAULTTONEAREST)
+    if not user32.GetMonitorInfoW(screen, info):
+        log.warning("window_not_placed")
+        return
+    work = info.rcWork
+    middle = ((work.left + work.right) // 2, (work.top + work.bottom) // 2)
+    size = (box.right - box.left, box.bottom - box.top)
+    x, y = centred((work.left, work.top, work.right, work.bottom), middle, size)
+    flags = _SWP_NOZORDER | _SWP_NOACTIVATE | _SWP_NOSIZE
+    if not user32.SetWindowPos(hwnd, None, x, y, 0, 0, flags):
+        log.warning("window_not_placed")
 
 
 def window_background(
@@ -75,27 +139,42 @@ def open_main_window(
     bus: EventBus,
     debug: bool,
     storage_dir: Path,
-    theme: Theme = "light",
+    theme: Theme,
+    webview: Any = None,
+    place: Callable[[Any], None] = place_window,
 ) -> None:
-    """Open the window. `storage_dir` holds the WebView2 profile (D23: never %TEMP%);
-    private mode still wipes it on close."""
-    import webview  # imported here: loads pythonnet/WebView2 only when a window is needed
+    """Open Evra's window and run until it closes. `storage_dir` holds the WebView2 profile
+    (D23: never %TEMP%); private mode still wipes it on close. `webview` and `place` are
+    stand-ins in tests."""
+    if webview is None:
+        import webview  # here: loads pythonnet/WebView2 only when a window is needed
     from webview.util import is_local_url
 
     url = themed_url(url, theme)
     if is_local_url(url):
         raise RuntimeError(f"refusing {url!r}: it would start pywebview's HTTP server")
+    width, height = MAIN_SIZE
     window = webview.create_window(
         APP_NAME,
         url=url,
         js_api=api,
-        width=1100,
-        height=720,
-        min_size=(720, 480),
+        width=width,
+        height=height,
+        min_size=MAIN_MIN_SIZE,
         background_color=window_background(theme, windows_dark=windows_prefers_dark),
     )
     if window is None:
         raise RuntimeError("pywebview did not create a window")
+
+    def put() -> None:
+        """Placed as it is shown (on the GUI thread); one that can't be placed still opens,
+        where Windows put it."""
+        try:
+            place(window)
+        except Exception as exc:
+            log.warning("window_not_placed", error=type(exc).__name__)
+
+    window.events.before_show += put
     bus.attach(window)
     storage_dir.mkdir(parents=True, exist_ok=True)
     webview.start(debug=debug, private_mode=True, storage_path=str(storage_dir))

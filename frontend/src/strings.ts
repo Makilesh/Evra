@@ -5,7 +5,11 @@ import type {
   AskFailureReason,
   AskRefusal,
   AssistantRefusal,
+  EngineKind,
   NoteFailureReason,
+  SetupFailure,
+  SetupRefusal,
+  SetupStepKind,
   Stage,
   Theme,
 } from "@/bridge";
@@ -76,6 +80,7 @@ export const strings = {
   liveNow: "Recording",
   selectMeeting: "Select a meeting, or press Record to start one.",
   welcomeTitle: "Press Record when the call starts.",
+  welcomeTitleNamed: (name: string) => `${name}, press Record when the call starts.`,
   welcomeSteps: [
     "You and Them are transcribed live, on this PC.",
     "When you stop, the note is written here once, complete.",
@@ -110,6 +115,7 @@ export const strings = {
   noTranscript: "Nothing has been transcribed yet.",
   listening: "Listening…",
   noNote: "No note yet.",
+  noNoteNoModel: "No note: no AI model is set up, so meetings keep only their transcript.",
   writeNote: "Write note",
   writingNoteDetail: "The note is being written on this PC. It appears here once, complete.",
   retry: "Retry",
@@ -175,11 +181,16 @@ export const strings = {
   theme: "Theme",
   themeNames: { light: "Light", dark: "Dark", system: "Match Windows" } as Record<Theme, string>,
   themeHelp: "Match Windows follows your Windows light or dark mode.",
+  yourName: "Your name",
+  yourNameHelp: `What ${APP} calls you. It stays on this PC.`,
+  ownNameNotSaved: `${APP} couldn't save your name. Try again.`,
   noteModel: "Note model",
   noteModelHelp: "The model in Ollama that writes each note, on this PC.",
   recommended: (model: string) => `${model} (recommended)`,
   findingModels: "Looking for models in Ollama…",
   ollamaQuiet: "Ollama isn't answering, so its models can't be listed. Start Ollama, then check again.",
+  engineQuiet: `${APP}'s AI engine isn't answering, so its models can't be listed. Check again in a moment.`,
+  modelNotDownloaded: (model: string) => `${model} isn't downloaded. Set up AI models to get it.`,
   checkAgain: "Check again",
   modelMissing: (model: string) => `${model} isn't installed in Ollama. Run:`,
   pullCommand: (model: string) => `ollama pull ${model}`,
@@ -298,14 +309,205 @@ export const strings = {
     ["/catchup", "Catch me up on someone"],
     ["/general", "Ask once in General"],
   ] as const,
+  // --- Settings: the AI models row ---
+  aiModels: "AI models",
+  aiModelsHelp: `What writes your notes and answers. It runs on this PC, so nothing leaves it.`,
+  aiEngine: (kind: EngineKind) => (kind === "managed" ? `${APP}'s own AI engine` : "Ollama on this PC"),
+  aiNotSetUp: "Not set up yet: recordings are transcribed, but no notes are written.",
+  aiTranscriptsOnly: "Transcripts only: no AI model is set up.",
+  aiSetupRunning: (name: string) => `Setting up ${name}…`,
+  aiSetupNamed: (name: string, model: string) => `${name} · ${model}`,
+  changeSetup: "Change setup",
+  setUpAi: "Set up AI models",
+  showSetup: "Show setup",
+  // --- First-run setup (DESIGN.md, Setup) ---
+  setupTitle: `Set up ${APP}`,
+  setupLead: `${APP} writes notes with an AI model that runs on this PC, so your meetings never leave it. Choose how much to download.`,
+  setupThisPc: "This PC",
+  setupChoose: "Choose a setup",
+  setupEngineHead: "AI engine",
+  checkingPc: "Looking at this PC…",
+  checkFailed: `${APP} couldn't look at this PC.`,
+  checkFailedHint: "Try again. Nothing was downloaded.",
+  tryAgain: "Try again",
+  setupNames: {
+    best: "Best",
+    light: "Light",
+    transcripts: "Transcripts only",
+  } as Record<string, string>,
+  /** What each setup gives, before where it runs: the trade-off in the owner's words. */
+  setupBlurbs: {
+    best: "The larger model, with the most reliable answers about your meetings.",
+    light: "A smaller model: notes close to Best's, but less reliable answers.",
+  } as Record<string, string>,
+  transcriptsWhere: "Record and read transcripts on this PC. No AI notes or answers until you add a model.",
+  noEngineHere: `${APP} can't run AI models on this kind of PC yet.`,
+  needsDisk: (size: string) => `Needs ${size} free on the disk.`,
+  suggested: "Suggested",
+  downloads: (size: string) => `Downloads ${size}`,
+  nothingToDownload: "Already on this PC",
+  engineManaged: (size: string) =>
+    size ? `${APP} installs its own copy of the Ollama AI engine (${size}), used only by ${APP}.` : `${APP} uses its own copy of the Ollama AI engine, already installed.`,
+  engineExternal: (version: string) => `${APP} uses the Ollama already on this PC (version ${version}).`,
+  engineStopped: "Ollama is installed here but isn't running. Start it and check again to use it instead.",
+  engineOld: (version: string) => `The Ollama on this PC (${version}) is older than ${APP} needs, so ${APP} installs its own copy.`,
+  setUpChoice: (name: string) => `Set up ${name}`,
+  setUpLater: "Set up later",
+  setupClose: "Close setup",
+  setupFinePrint: "The models come from the Ollama library and the engine from Ollama's own release. Every file is checked before use.",
+  /** First run's rail: the app's name, then where setup has got to. */
+  appName: APP,
+  setupJourneyLabel: "Setup",
+  /** No break inside "GPU · 12 GB" (no-break spaces): a long card name wraps before its last word. */
+  pcCard: (name: string, size: string) =>
+    `${name.replace(/ (?=\S+$)/, "\u00a0")}\u00a0·\u00a0${size.replace(" ", "\u00a0")}`,
+  pcNoCard: "No graphics card for AI",
+  pcMemory: (size: string) => `${size} memory`,
+  pcFree: (size: string) => `${size} free on disk`,
+  /** The fit: how much of this PC's graphics memory (or memory) a setup needs. */
+  gaugeCard: "Graphics memory",
+  gaugeMemory: "Memory",
+  /** Under the fit: how long a note takes where the setup runs, or why it can't run here. */
+  setupSpeed: {
+    gpu: "A note in a minute or two.",
+    cpu: "On the processor, a long call's note can take 15 minutes or more.",
+  },
+  tooMuch: (have: string) => `This PC has ${have} GB.`,
+  noCardHere: "This PC has no graphics card for AI.",
+  oldProcessor: "This PC's processor is too old to run it.",
+  gaugeOf: (need: string, have: string) => `${need} of ${have} GB`,
+  gaugeOver: (need: string) => `Needs ${need} GB`,
+  noAiModel: "No AI model",
+  suggestedHere: "Suggested for this PC",
+  setUpHere: "Set up on this PC",
+  stampWhere: {
+    gpu: "On the graphics card",
+    partial: "Partly on the graphics card",
+    cpu: "On the processor",
+  } as Record<string, string>,
+  stepPurposes: {
+    speech: "Turns what's said into text, on this PC.",
+    engine: `Runs the AI models on this PC, only for ${APP}.`,
+    note_model: "Writes each meeting's note and answers your questions.",
+    embedding_model: "Finds the meetings that answer a question.",
+    check: "Makes sure each model runs on this PC.",
+  } as Record<SetupStepKind, string>,
+  setupProgress: "All downloads",
+  setupParts: "What setup downloads and checks",
+  /** A step's state, read out after its name: its mark shows it. */
+  stepStates: { waiting: "not started", active: "in progress", done: "done", failed: "failed" } as Record<string, string>,
+  percent: (n: number) => `${n}%`,
+  stopKeeps: "Stopping keeps what's downloaded.",
+  settingUp: (name: string) => `Setting up ${name}`,
+  stepNames: {
+    speech: "Speech models",
+    engine: "AI engine",
+    note_model: "Note model",
+    embedding_model: "Search model",
+    check: "Check it works",
+  } as Record<SetupStepKind, string>,
+  stepStages: { unpacking: "Unpacking…", checking: "Checking the files…" } as Record<string, string>,
+  checkStepHint: "Loading the models. The first time can take a minute.",
+  bytesOf: (done: string, total: string) => `${done} of ${total}`,
+  perSecond: (size: string) => `${size}/s`,
+  timeLeft: (seconds: number) => (seconds < 60 ? "under a minute left" : `about ${Math.round(seconds / 60)} min left`),
+  stopSetup: "Stop",
+  stoppingSetup: "Stopping…",
+  setupDone: `${APP} is ready`,
+  setupDoneNamed: (name: string) => `${APP} is ready, ${name}`,
+  /** Under the done stamp (which says where the model runs): what that means for each note. */
+  setupDoneWhere: {
+    gpu: "Each meeting's note is ready a minute or two after it ends.",
+    partial: "Part of the model runs on the processor, so each note takes a little longer.",
+    cpu: "The model runs on the processor, so each note takes several minutes.",
+  } as Record<string, string>,
+  setupDoneTranscripts: `Recordings are transcribed on this PC. You can add AI notes later in Settings.`,
+  lighterOffer: (name: string) => `${name} would write notes faster on this PC.`,
+  switchTo: (name: string) => `Switch to ${name}`,
+  startUsing: `Start using ${APP}`,
+  setupFinished: "Done",
+  setupStopped: "Setup paused.",
+  setupStoppedHint: "What's downloaded is kept, so it carries on from there.",
+  resume: "Resume",
+  chooseAnother: "Choose another setup",
+  setupFailures: {
+    network: "The download stopped because the connection dropped. Check the internet connection and try again; finished parts are kept.",
+    disk: "The disk is full, so setup stopped. Free up some space and try again.",
+    not_found: "A model couldn't be found in the Ollama library. Try again later, or choose another setup.",
+    engine: `The AI engine didn't start on this PC. Try again; if it keeps failing, choose Transcripts only for now.`,
+    damaged: "A downloaded file didn't match its checksum, so it wasn't kept. Try again to download it afresh.",
+    check: "The models downloaded but didn't pass the check. Try again, or choose a lighter setup.",
+    busy: `${APP} is recording or writing a note. Set up once it's finished.`,
+    error: "Setup stopped unexpectedly. Try again.",
+  } as Record<SetupFailure, string>,
+  setupRefusals: {
+    busy: `${APP} is recording or writing a note. Set up once it's finished.`,
+    running: "Setup is already running.",
+    unknown: "That setup isn't offered on this PC. Check again.",
+    disk: "There isn't enough free disk space for that setup. Free up space, or choose a lighter setup.",
+    invalid: "That setup isn't offered on this PC. Choose another setup.",
+  } as Record<SetupRefusal, string>,
+  // --- The welcome card (DESIGN.md, Welcome card): first run, over the app ---
+  welcomeLabel: `Welcome to ${APP}`,
+  coverLead: `${APP} writes the notes for your calls. Before the first one:`,
+  coverSteps: [`Tell ${APP} your name`, "Check your microphone", "Set up the AI that writes your notes"],
+  getStarted: "Get started",
+  welcomeJourney: [
+    "Your name",
+    "Your microphone",
+    "Look at this PC",
+    "Choose a setup",
+    "Download",
+    "Check it works",
+    "Ready to record",
+  ],
+  nameTitle: `What should ${APP} call you?`,
+  namePlaceholder: "Your name",
+  nameHelp: "It stays on this PC. You can change it in Settings.",
+  nameFromWindows: "This is your name in Windows. Keep it or change it: it stays on this PC.",
+  continueOn: "Continue",
+  back: "Back",
+  micTitle: `Can ${APP} hear you?`,
+  micLead: "Say a few words, as you would on a call. Nothing is recorded.",
+  micLevel: "Microphone level",
+  micHeard: `${APP} hears you.`,
+  micQuiet: `${APP} hasn't heard anything yet.`,
+  micQuietHint: "If you're speaking, check the microphone isn't muted, or choose another one. Windows may also be keeping desktop apps from it.",
+  micCantOpen: `${APP} couldn't open this microphone.`,
+  micCantOpenHint: "Choose another one, or check that Windows lets desktop apps use the microphone.",
+  openMicSettings: "Open microphone settings",
 };
+
+/** A download size in plain units: "740 MB", "9.9 GB", "120 GB" (decimal, as models are published). */
+export function size(mb: number): string {
+  if (mb >= 100_000) return `${Math.round(mb / 1000)} GB`;
+  return mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`;
+}
+
+/** Bytes in the same units. */
+export function sizeOfBytes(bytes: number): string {
+  return size(bytes / 1_000_000);
+}
+
+let engineKind: EngineKind = "external";
+
+/** Which engine the failure texts speak of: the owner's Ollama, or the app's own (get_settings). */
+export function setEngineKind(kind: EngineKind): void {
+  engineKind = kind;
+}
 
 export function noteFailureText(reason: NoteFailureReason, model?: string): string {
   switch (reason) {
+    case "engine_down":
+      return `${APP}'s AI engine isn't set up, or didn't start. Set up AI models in Settings, then try again.`;
     case "ollama_down":
-      return "Ollama isn't running. Start it from the system tray (or install it from ollama.com).";
+      return engineKind === "managed"
+        ? `${APP}'s AI engine stopped. Try again to start it.`
+        : "Ollama isn't running. Start it from the system tray (or install it from ollama.com).";
     case "model_missing":
-      return `The note model isn't installed. Run: ollama pull ${model ?? ""}`.trim();
+      return engineKind === "managed"
+        ? "The note model isn't downloaded. Set up AI models in Settings."
+        : `The note model isn't installed. Run: ollama pull ${model ?? ""}`.trim();
     case "cloud_model":
       return `That model runs in Ollama's cloud. ${APP} only uses models on this PC: choose another note model in Settings.`;
     case "too_long":
@@ -353,7 +555,10 @@ export function askFailureText(reason: AskFailureReason | undefined): string {
     case "no_transcript":
       return "Nothing was transcribed, so there's nothing to ask about.";
     case "model_missing":
-      return "The note model isn't installed in Ollama. Choose another in Settings, or install it with ollama pull.";
+      return engineKind === "managed"
+        ? "The note model isn't downloaded. Set up AI models in Settings."
+        : "The note model isn't installed in Ollama. Choose another in Settings, or install it with ollama pull.";
+    case "engine_down":
     case "ollama_down":
     case "cloud_model":
       return noteFailureText(reason);

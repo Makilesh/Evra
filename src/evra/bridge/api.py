@@ -21,7 +21,7 @@ import structlog
 
 from evra.bridge.events import EventBus
 from evra.capture.devices import MicList, list_mics
-from evra.config import LlmSettings, Settings, Theme
+from evra.config import LlmSettings, Settings, Theme, clean_owner_name
 from evra.llm.ollama import is_cloud_model_name
 from evra.services.people import people_list
 from evra.services.views import clean_title, meeting_detail, meeting_list
@@ -36,6 +36,8 @@ log = structlog.get_logger(__name__)
 
 # An Ollama model name ("gemma4:12b", "hf.co/user/model:Q4_K_M"): no spaces, no control characters.
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}")
+SETUP_CHOICE = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # a profile in models.yaml, or "transcripts"
+MIC_NAME_MAX = 200  # a device name from list_mics, with room to spare
 THEMES: dict[str, Theme] = {"light": "light", "dark": "dark", "system": "system"}
 
 
@@ -44,6 +46,45 @@ def open_folder(path: Path) -> None:
     if sys.platform != "win32":
         raise OSError("folders open only on Windows")
     os.startfile(path)
+
+
+# Windows Settings' microphone page: where desktop apps are allowed the microphone.
+MIC_SETTINGS = "ms-settings:privacy-microphone"
+
+
+def open_windows_settings(page: str) -> None:
+    """Open a page of Windows Settings (an ms-settings: link): a local program, nothing sent."""
+    if sys.platform != "win32":
+        raise OSError("Windows Settings opens only on Windows")
+    os.startfile(page)
+
+
+_NAME_DISPLAY = 3  # GetUserNameExW's NameDisplay: "a friendly display name", such as Sam Rivera
+_ERROR_MORE_DATA = 234
+
+
+def windows_display_name() -> str:
+    """The name Windows shows for the signed-in person (GetUserNameExW, NameDisplay): the full
+    name of a Microsoft or work account. "" off Windows, or when Windows has none. A local
+    call: nothing is sent."""
+    if sys.platform != "win32":
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        get = ctypes.WinDLL("secur32", use_last_error=True).GetUserNameExW
+    except OSError:
+        return ""
+    get.argtypes = (ctypes.c_int, wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG))
+    get.restype = wintypes.BOOLEAN
+    size = wintypes.ULONG(0)  # first asked for the size, in characters with the closing null
+    if get(_NAME_DISPLAY, None, ctypes.byref(size)) or ctypes.get_last_error() != _ERROR_MORE_DATA:
+        return ""
+    buffer = ctypes.create_unicode_buffer(size.value)
+    if not get(_NAME_DISPLAY, buffer, ctypes.byref(size)):
+        return ""
+    return buffer.value
 
 
 def _person(person: Person) -> dict[str, str]:
@@ -101,6 +142,14 @@ class Control(Protocol):
 
     def note_models(self) -> dict[str, Any]: ...
 
+    def set_owner_name(self, name: str) -> bool: ...
+
+    def choose_mic(self, mic_name: str) -> bool: ...
+
+    def check_mic(self, mic_name: str) -> dict[str, Any]: ...
+
+    def stop_mic_check(self) -> dict[str, Any]: ...
+
 
 class Asker(Protocol):
     def ask(self, meeting_id: object, question: object) -> dict[str, Any]: ...
@@ -142,6 +191,20 @@ class Assistant(Protocol):
     def prepare(self, mode: object) -> dict[str, Any]: ...
 
 
+class Setup(Protocol):
+    """First-run setup (`evra.setup.service.SetupService`)."""
+
+    def state(self) -> dict[str, Any]: ...
+
+    def check(self) -> dict[str, Any]: ...
+
+    def start(self, profile_id: str) -> dict[str, Any]: ...
+
+    def stop(self) -> dict[str, Any]: ...
+
+    def skip(self) -> dict[str, Any]: ...
+
+
 class BridgeApi:
     def __init__(
         self,
@@ -153,8 +216,11 @@ class BridgeApi:
         db_path: Path,
         asker: Asker | None = None,
         assistant: Assistant | None = None,
+        setup: Setup | None = None,
         mic_lister: Callable[[], MicList] = list_mics,
         folder_opener: Callable[[Path], None] = open_folder,
+        settings_opener: Callable[[str], None] = open_windows_settings,
+        name_guesser: Callable[[], str] = windows_display_name,
     ) -> None:
         self._app_name = app_name
         self._version = version
@@ -162,9 +228,12 @@ class BridgeApi:
         self._control = control
         self._asker = asker
         self._assistant = assistant
+        self._setup = setup
         self._db_path = db_path
         self._mic_lister = mic_lister
         self._open_folder = folder_opener
+        self._open_settings = settings_opener
+        self._guess_name = name_guesser
 
     def ping(self, message: str) -> PingReply:
         return {"reply": f"pong: {message}"}
@@ -193,6 +262,31 @@ class BridgeApi:
             log.warning("mics_not_listed", error=type(exc).__name__)
             mics = MicList("", ())
         return {"default": mics.default, "mics": list(mics.mics), "chosen": self._control.mic_name}
+
+    def choose_mic(self, mic_name: str) -> dict[str, Any]:
+        """The microphone to record from, by name ("" = Windows default), kept for the rail."""
+        if not isinstance(mic_name, str) or len(mic_name) > MIC_NAME_MAX:
+            return {"ok": False}
+        return {"ok": self._control.choose_mic(mic_name)}
+
+    def check_mic(self, mic_name: str) -> dict[str, Any]:
+        """The welcome card's mic check: the mic's loudness comes as `mic.level` events
+        ({"level": 0..1}) until stop_mic_check. Nothing is recorded."""
+        if not isinstance(mic_name, str) or len(mic_name) > MIC_NAME_MAX:
+            return {"ok": False, "reason": "invalid"}
+        return self._control.check_mic(mic_name)
+
+    def stop_mic_check(self) -> dict[str, Any]:
+        return self._control.stop_mic_check()
+
+    def open_mic_settings(self) -> dict[str, Any]:
+        """Windows' microphone privacy page, where a blocked microphone is allowed again."""
+        try:
+            self._open_settings(MIC_SETTINGS)
+        except OSError as exc:
+            log.warning("mic_settings_not_opened", error=type(exc).__name__)
+            return {"ok": False}
+        return {"ok": True}
 
     def start_recording(self, mic_name: str) -> dict[str, Any]:
         if not isinstance(mic_name, str):
@@ -418,6 +512,10 @@ class BridgeApi:
             "theme": settings.theme,
             "note_model": settings.llm.model,
             "default_note_model": LlmSettings().model,
+            "embedding_model": settings.llm.embedding_model,
+            "engine": settings.llm.engine,
+            "setup_profile": settings.setup.profile,
+            "owner_name": settings.owner_name,
             "data_dir": str(self._db_path.parent),
             "version": self._version,
         }
@@ -428,6 +526,30 @@ class BridgeApi:
             return {"ok": False}
         return {"ok": self._control.set_theme(chosen)}
 
+    def set_owner_name(self, name: str) -> dict[str, Any]:
+        """What Evra calls the owner ("" for no name), tidied as it is kept: {"ok", "name"}.
+        A name that can't be kept (too long, control characters) is refused. The name is
+        content: the log gets whether there is one."""
+        cleaned = clean_owner_name(name) if isinstance(name, str) else None
+        if cleaned is None:
+            return {"ok": False}
+        saved = self._control.set_owner_name(cleaned)
+        log.info("owner_name_set", named=bool(cleaned), saved=saved)
+        return {"ok": saved, "name": cleaned}
+
+    def guess_owner_name(self) -> dict[str, str]:
+        """The name Windows has for the owner, tidied, for the welcome's name box to start with:
+        {"name"}, "" when Windows has none Evra would keep. An account's email or a login with
+        its domain is not a name. Nothing is saved. A name is content: never logged."""
+        try:
+            raw = self._guess_name()
+        except Exception as exc:
+            log.warning("owner_name_not_guessed", error=type(exc).__name__)
+            return {"name": ""}
+        if not isinstance(raw, str) or "@" in raw or "\\" in raw:
+            return {"name": ""}
+        return {"name": clean_owner_name(raw) or ""}
+
     def set_note_model(self, model: str) -> dict[str, Any]:
         if not isinstance(model, str) or not MODEL_NAME.fullmatch(model):
             return {"ok": False}
@@ -437,6 +559,43 @@ class BridgeApi:
 
     def list_note_models(self) -> dict[str, Any]:
         return self._control.note_models()
+
+    # --- first-run setup (evra.setup): the window's setup page -----------------------------
+
+    def setup_state(self) -> dict[str, Any]:
+        """Whether setup is behind the owner, the run in progress (or the last one), and the
+        last look at the PC. Without a setup service the app counts as set up."""
+        if self._setup is None:
+            return {"done": True, "profile": "", "run": None, "check": None}
+        return self._setup.state()
+
+    def check_setup(self) -> dict[str, Any]:
+        """Look at the PC and suggest a setup. Downloads nothing."""
+        if self._setup is None:
+            return {"ok": False}
+        return {"ok": True, **self._setup.check()}
+
+    def start_setup(self, profile: str) -> dict[str, Any]:
+        """Download and check what `profile` needs: the owner chose it and pressed the
+        button. Progress comes as `setup.state` and `setup.progress` events."""
+        if (
+            self._setup is None
+            or not isinstance(profile, str)
+            or not SETUP_CHOICE.fullmatch(profile)
+        ):
+            return {"ok": False, "reason": "invalid"}
+        return self._setup.start(profile)
+
+    def stop_setup(self) -> dict[str, Any]:
+        if self._setup is None:
+            return {"ok": False}
+        return self._setup.stop()
+
+    def skip_setup(self) -> dict[str, Any]:
+        """Set up later: the app opens; notes wait until the owner sets them up."""
+        if self._setup is None:
+            return {"ok": False}
+        return self._setup.skip()
 
     def open_data_folder(self) -> dict[str, Any]:
         try:
