@@ -90,6 +90,21 @@ def user_quote(
     return None
 
 
+def point_view(
+    text: str, citations: Sequence[str], starts: Mapping[str, int], lines: Sequence[NoteLine]
+) -> dict[str, Any]:
+    """A note's or an answer's point: its time tabs (the lines it cites that are still there),
+    and the owner's line it quotes when it cites their notes."""
+    view: dict[str, Any] = {
+        "text": text,
+        "citations": [{"utterance_id": c, "start_ms": starts[c]} for c in citations if c in starts],
+    }
+    quote = user_quote(text, citations, lines)
+    if quote is not None:
+        view["user_quote"] = quote
+    return view
+
+
 def note_view(
     note: StoredNote,
     utterances: Sequence[Utterance],
@@ -111,16 +126,7 @@ def note_view(
     starts = {u.id: u.start_ms for u in utterances}
 
     def point(text: str, citations: Sequence[str]) -> dict[str, Any]:
-        view: dict[str, Any] = {
-            "text": text,
-            "citations": [
-                {"utterance_id": c, "start_ms": starts[c]} for c in citations if c in starts
-            ],
-        }
-        quote = user_quote(text, citations, lines)
-        if quote is not None:
-            view["user_quote"] = quote
-        return view
+        return point_view(text, citations, starts, lines)
 
     blocks: dict[str, list[dict[str, Any]]] = {}
     for block in note.blocks:
@@ -156,21 +162,17 @@ def note_view(
     return {"model": note.model, "sections": sections}
 
 
-def question_view(question: StoredQuestion, starts: Mapping[str, int]) -> dict[str, Any]:
+def question_view(
+    question: StoredQuestion, starts: Mapping[str, int], lines: Sequence[NoteLine] = ()
+) -> dict[str, Any]:
+    """An Ask question and its answer. Its points are drawn as a note's are: one that cites the
+    owner's notes quotes the typed line it rests on (`lines`, in the pad's order)."""
     view: dict[str, Any] = {
         "id": question.id,
         "text": question.text,
         "asked_at": question.asked_at,
         "state": question.state,
-        "points": [
-            {
-                "text": p.text,
-                "citations": [
-                    {"utterance_id": c, "start_ms": starts[c]} for c in p.citations if c in starts
-                ],
-            }
-            for p in question.points
-        ],
+        "points": [point_view(p.text, p.citations, starts, lines) for p in question.points],
         "excerpt": question.excerpt,
     }
     if question.state == "failed":
@@ -224,7 +226,7 @@ def meeting_detail(conn: sqlite3.Connection, meeting_id: str) -> dict[str, Any] 
             None if note is None else note_view(note, utterances, items, lines=lines, names=names)
         ),
         "questions": [
-            question_view(q, starts) for q in QuestionStore(conn).for_meeting(meeting_id)
+            question_view(q, starts, lines) for q in QuestionStore(conn).for_meeting(meeting_id)
         ],
         "notes": [note_line_view(line, started_at, starts) for line in lines],
     }

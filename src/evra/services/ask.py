@@ -16,7 +16,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Literal
 
@@ -45,6 +45,7 @@ from evra.services.slot import JobSlot
 from evra.services.views import question_view
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore, Utterance
+from evra.store.notepad import NoteLine, NotepadStore
 from evra.store.questions import QuestionStore, StoredQuestion
 
 log = structlog.get_logger(__name__)
@@ -52,6 +53,8 @@ log = structlog.get_logger(__name__)
 # Why a question is not taken, checked in this order: bad input, a recording under way, a note
 # being written (RC11), another question or a reply, then a meeting with nothing transcribed.
 AskRefusal = Literal["invalid", "recording", "note", "busy", "no_transcript"]
+# what the window is shown of an answer: the question, its lines' starts, the typed lines
+_Shown = tuple[StoredQuestion, Mapping[str, int], Sequence[NoteLine]]
 PREPARE_EVERY_S = 240.0
 EMBEDDERS_KEPT = 2  # meetings whose vectors stay in memory, the most recently asked
 PREFILL_USER = 'Reply with {"ready": true}.'
@@ -230,7 +233,7 @@ class AskService:
         return embedder
 
     def _answer(self, stored: StoredQuestion) -> None:
-        outcome: tuple[StoredQuestion, Mapping[str, int]] | None = None
+        outcome: _Shown | None = None
         reason = "llm_error"
         try:
             outcome = self._answer_and_store(stored)
@@ -241,7 +244,7 @@ class AskService:
             log.warning("question_job_failed", error=type(exc).__name__)
         try:
             if outcome is None:
-                outcome = (self._fail(stored, reason), {})
+                outcome = (self._fail(stored, reason), {}, ())
         finally:
             self._release()
         self._emit(
@@ -249,7 +252,7 @@ class AskService:
             {"meeting_id": stored.meeting_id, "question": question_view(*outcome)},
         )
 
-    def _answer_and_store(self, asked: StoredQuestion) -> tuple[StoredQuestion, Mapping[str, int]]:
+    def _answer_and_store(self, asked: StoredQuestion) -> _Shown:
         llm = self._llm()
         settings = ask_settings(llm)
         conn = connect(self._paths.db_path)
@@ -276,7 +279,9 @@ class AskService:
             )
             assert version_id is not None  # ask_meeting raised NoTranscript otherwise
             stored = questions.answer(asked.id, result, transcript_version_id=version_id)
-            return stored, {u.id: u.start_ms for u in utterances}
+            # the typed lines too: a point from the notes quotes its line, as a note's does
+            lines = NotepadStore(conn).lines(asked.meeting_id)
+            return stored, {u.id: u.start_ms for u in utterances}, lines
         finally:
             conn.close()
 

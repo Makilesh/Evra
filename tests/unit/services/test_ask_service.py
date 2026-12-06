@@ -209,6 +209,8 @@ def test_questions_see_the_notes_through_the_shared_context(tmp_path: Path) -> N
     assert "<user_notes>\n[n:1] (00:00) Quote due Friday\n</user_notes>" in expected
     assert [call[0].content for call in provider.calls] == [expected, expected]
     assert (question["state"], question["points"][0]["text"]) == ("answered", from_notes["text"])
+    # and, as a note's point does, it quotes the owner's line it rests on
+    assert question["points"][0]["user_quote"] == {"id": "n1", "text": "Quote due Friday"}
 
 
 def test_prepare_refuses_unknown_recording_and_non_strings(tmp_path: Path) -> None:
