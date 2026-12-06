@@ -177,4 +177,7 @@ def open_main_window(
     window.events.before_show += put
     bus.attach(window)
     storage_dir.mkdir(parents=True, exist_ok=True)
+    # The page is one file and reads no other (its Content Security Policy allows none): no
+    # --allow-file-access-from-files, so nothing the page shows can read the PC's files.
+    webview.settings["ALLOW_FILE_URLS"] = False
     webview.start(debug=debug, private_mode=True, storage_path=str(storage_dir))

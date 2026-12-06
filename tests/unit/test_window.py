@@ -85,6 +85,8 @@ class _FakeWebview:
         self.windows: list[_FakeWindow] = []
         self.started: dict[str, object] | None = None
         self.log: list[str] = []
+        self.settings: dict[str, object] = {"ALLOW_FILE_URLS": True}  # pywebview's default
+        self.started_with: dict[str, object] = {}
 
     def create_window(self, title: str, **kwargs: object) -> _FakeWindow:
         window = _FakeWindow({"title": title, **kwargs})
@@ -94,6 +96,7 @@ class _FakeWebview:
 
     def start(self, **kwargs: object) -> None:
         self.started = kwargs
+        self.started_with = dict(self.settings)
 
 
 def _open(
@@ -126,6 +129,14 @@ def _open(
         place=place or (lambda window: fake.log.append("place")),
     )
     return fake.windows[0].kwargs
+
+
+def test_file_urls_are_off_before_the_window_starts(tmp_path: Path) -> None:
+    """The page is one file and reads no other (its policy allows none): WebView2 gets no
+    --allow-file-access-from-files, so a page can't read the PC's files."""
+    fake = _FakeWebview()
+    _open(tmp_path, fake)
+    assert fake.started_with["ALLOW_FILE_URLS"] is False
 
 
 def test_webview_profile_lives_in_given_dir_not_temp(tmp_path: Path) -> None:

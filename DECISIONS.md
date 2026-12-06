@@ -1306,3 +1306,13 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - The window's size and minimum (1100×720, 720×480) now hold the welcome too. On the smallest window the card is 658×395: its sheets scroll, the meter's gaps close up, and setup's bar takes two rows (BACKLOG).
   - The welcome is checked as any page of the app is, and there is no handover between windows left to go wrong.
   - An install that already has its speech models still never sees the welcome (setup's `adopt_existing_install`).
+
+## The built page's Content Security Policy (2026-12-06)
+- **Context:** the window shows transcript lines, typed notes and model text. They go through React, which escapes text, but the page had no policy, and pywebview still started WebView2 with file access from `file://` pages (`ALLOW_FILE_URLS`, on by default). Both were in BACKLOG since M0, for before M3 rendered such text.
+- **Decision:**
+  - The build adds a policy as a meta right after the charset (`frontend/csp.ts`, a Vite plugin that runs after vite-plugin-singlefile): `default-src 'none'`; `script-src 'unsafe-eval'` plus the hash of the page's one inline script; `style-src 'unsafe-inline'`; `img-src data:`; `font-src data:`; `connect-src 'none'`; `base-uri 'none'`; `form-action 'none'`. The build fails if a script is still loaded from a file.
+  - `'unsafe-eval'` stays because pywebview makes every `window.pywebview.api` function with `new Function` (`webview/js/api.js`); without it the page can't reach Python. Evra's own code has no eval. Inline styles stay allowed: the page's styles are one inline sheet, and a style can't run code.
+  - `open_main_window` turns `ALLOW_FILE_URLS` off before `webview.start`: the page is one file and reads no other.
+  - The dev server's page has no policy (Vite's client needs its own scripts and a socket); only the built page ships.
+- **Evidence:** `src/csp.test.ts`; `test_file_urls_are_off_before_the_window_starts`. The built page: one inline script, its hash listed, the meta before it. The real window, on a fresh data folder (2026-12-06): the policy on the `file:` page; the bridge's functions made and a call answered by Python; a `fetch` refused as a `connect-src` violation (to 127.0.0.1:9); the welcome card drawn with no error; both fonts loaded and none failed; WebView2 started without file access.
+- **Consequences:** a new script, image, font or connection the page needs has to be added to the policy on purpose. A remote image in a note (a pasted link) never loads, and that is intended. If pywebview stops using `new Function`, drop `'unsafe-eval'`.

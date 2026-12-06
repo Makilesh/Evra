@@ -155,7 +155,7 @@ Change none of these without a `DECISIONS.md` entry.
 ### 4.3 UI build modes
 
 - Development: pywebview loads the Vite dev server (dev-only, never shipped).
-- Shipped: pywebview loads the built static files; no server.
+- Shipped: pywebview loads the built static files; no server. The built page carries a Content Security Policy (`frontend/csp.ts`): its one inline script by its hash, eval for pywebview's bridge, inline styles, `data:` images and fonts, and nothing from anywhere else, the network included. pywebview runs with `ALLOW_FILE_URLS` off.
 - Tray library chosen after a licence check (`pystray` is LGPL; alternative is Win32 via `ctypes`).
 
 ### 4.4 Repository layout (top level)
