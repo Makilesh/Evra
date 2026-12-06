@@ -2,6 +2,7 @@ import { type CSSProperties, type ReactNode, type Ref, useEffect, useId, useRef,
 import type { SetupCheck, SetupOption, SetupRun, SetupStep } from "@/bridge";
 import { Banner } from "@/components/Banner";
 import { ArrowIcon, CardIcon, CheckIcon, CloseIcon, DiskIcon, MemoryIcon } from "@/components/icons";
+import { Wordmark } from "@/components/Wordmark";
 import { phaseOf } from "@/setupPhase";
 import { size, sizeOfBytes, strings } from "@/strings";
 import type { Setup } from "@/useSetup";
@@ -230,8 +231,9 @@ export function JourneyRail({
   return (
     <aside className="flex h-full min-h-0 flex-col bg-chip shadow-[inset_-1px_0_0_var(--chip-edge)]">
       <div className="px-[18px] pt-[22px] short:pt-3.5">
-        <p className="font-display text-[30px] leading-none font-extrabold">{strings.appName}</p>
-        <p className="mt-1.5 text-[13px] leading-[18px] text-chip-ink">{strings.claim}</p>
+        {/* drawn as the app's rail heads itself: the name in the icon's brush lettering */}
+        <Wordmark label={strings.appName} />
+        <p className="mt-[9px] text-[13px] leading-[18px] text-chip-ink">{strings.claim}</p>
       </div>
       <ol
         aria-label={strings.setupJourneyLabel}

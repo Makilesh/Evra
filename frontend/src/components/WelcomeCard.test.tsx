@@ -313,6 +313,13 @@ describe("your microphone", () => {
 });
 
 describe("setting up, then the app", () => {
+  it("heads the setup rail with the app's drawn name, as the app's own rail is", async () => {
+    await atSetup();
+    const rail = screen.getByRole("list", { name: "Setup" }).closest("aside")!;
+    expect(within(rail).getByRole("img", { name: "Evra" })).toHaveAttribute("fill", "currentColor");
+    expect(within(rail).getByText("Everything stays on this PC")).toBeInTheDocument();
+  });
+
   it("follows setup in the rail, from looking at the PC to ready to record", async () => {
     let answer: (reply: CheckSetupReply) => void = () => undefined;
     await atSetup({ check_setup: vi.fn(() => new Promise<CheckSetupReply>((resolve) => (answer = resolve))) });
