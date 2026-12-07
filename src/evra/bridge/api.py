@@ -31,6 +31,7 @@ from evra.store.meetings import MeetingStore
 from evra.store.notepad import LineIn, NotepadStore
 from evra.store.people import NameRefused, Person, PersonStore
 from evra.store.speakers import SpeakerStore
+from evra.ui.titlebar import TitleBar
 
 log = structlog.get_logger(__name__)
 
@@ -205,6 +206,14 @@ class Setup(Protocol):
     def skip(self) -> dict[str, Any]: ...
 
 
+class OwnerOllama(Protocol):
+    """The Ollama the owner installed (`evra.setup.engine.Engine`)."""
+
+    def can_start_owner(self, settings: LlmSettings) -> bool: ...
+
+    def start_owner(self, settings: LlmSettings) -> str: ...
+
+
 class BridgeApi:
     def __init__(
         self,
@@ -217,6 +226,8 @@ class BridgeApi:
         asker: Asker | None = None,
         assistant: Assistant | None = None,
         setup: Setup | None = None,
+        ollama: OwnerOllama | None = None,
+        title_bar: TitleBar | None = None,
         mic_lister: Callable[[], MicList] = list_mics,
         folder_opener: Callable[[Path], None] = open_folder,
         settings_opener: Callable[[str], None] = open_windows_settings,
@@ -229,6 +240,8 @@ class BridgeApi:
         self._asker = asker
         self._assistant = assistant
         self._setup = setup
+        self._ollama = ollama
+        self._title_bar = title_bar
         self._db_path = db_path
         self._mic_lister = mic_lister
         self._open_folder = folder_opener
@@ -518,13 +531,30 @@ class BridgeApi:
             "owner_name": settings.owner_name,
             "data_dir": str(self._db_path.parent),
             "version": self._version,
+            # the owner's own Ollama is installed, so Evra can start it when it isn't running
+            "ollama_app": self._ollama is not None and self._ollama.can_start_owner(settings.llm),
         }
+
+    def start_ollama(self) -> dict[str, Any]:
+        """Start the Ollama the owner installed, when it isn't answering, and wait until it does:
+        {"ok", "result"}, the result "running", "started", or why not ("not_installed",
+        "no_answer", "failed", "not_theirs")."""
+        if self._ollama is None:
+            return {"ok": False, "result": "not_installed"}
+        result = self._ollama.start_owner(self._control.settings.llm)
+        return {"ok": result in ("running", "started"), "result": result}
 
     def set_theme(self, theme: str) -> dict[str, Any]:
         chosen = THEMES.get(theme) if isinstance(theme, str) else None
         if chosen is None:
             return {"ok": False}
         return {"ok": self._control.set_theme(chosen)}
+
+    def set_title_bar(self, dark: bool) -> dict[str, Any]:
+        """The page turned dark (or light): the window's title bar takes its colours."""
+        if not isinstance(dark, bool) or self._title_bar is None:
+            return {"ok": False}
+        return {"ok": self._title_bar.show(dark=dark)}
 
     def set_owner_name(self, name: str) -> dict[str, Any]:
         """What Evra calls the owner ("" for no name), tidied as it is kept: {"ok", "name"}.

@@ -2,6 +2,18 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-07 — The Assistant page fixes the owner found (branch `assistant-fixes`, from `main`)
+
+- **Asked for:** the owner ran the app and saw the title bar stay Windows grey, New chat and Chats twice beside the Chats column, a chat left named after its first question when that answer failed, an odd split failure row, and no way to start Ollama from Evra.
+- **Fixed**, each with a test that failed first:
+  - **F1:** the head's New chat and Chats (and the panel's close button) showed beside the Chats column. Tailwind's utilities beat the component rules, so their `flex`/`inline-flex` classes overrode `display: none`. Their display now lives in `index.css`, and a test refuses a display utility on any class whose display the CSS sets. Bug since the Assistant page landed.
+  - **F2:** a chat is named (A19) after its first *kept* answer, not its first answer: one that failed because Ollama wasn't running left nothing to name it by, and it kept its question as its title for good.
+  - **F3:** with the owner's own Ollama installed but not running, the Assistant starts it as the page opens ("Starting Ollama…" under the thread, the model warmed once it answers), and an answer that failed because it wasn't running offers Start Ollama, which asks again once it answers. Evra launches Ollama's own tray app (`%LOCALAPPDATA%\Programs\Ollama\ollama app.exe`), detached, outside Evra's job object, and never stops it (`spikes/ollama_app_start.py`: it answered 16.9 s after the start; Evra waits up to 45 s). Evra's own copy of Ollama starts itself, as before.
+  - **F4:** an answer that ended without one (a failure, nothing found, an offer) puts its action under its sentence; the far side stays empty, as a General answer's.
+  - **F5:** the window's title bar takes the page's pad and ink, light or dark, following Settings and Match Windows (Windows 11's DWM caption, text and border colours; `spikes/title_bar_colour.py`). An older Windows keeps its own.
+- **Checked:** `tools/check.py` passes. In the real window on made-up data at 150% scaling: the dark title bar, the Chats column with no head buttons, and the failure with Start Ollama under its sentence (captures deleted). Start Ollama's press was not tried live: Ollama was running.
+- **Not done:** a note that failed because Ollama wasn't running still says to start it from the tray; its Retry could start it the same way.
+
 ## 2026-12-06 — The research's "fix now" bugs (branch `fix-now`)
 
 - **Asked for:** the ten bugs and silent failures the whole-product research marked "fix now", each with a test that failed first. The branch is cut from `first-run-setup`, since some of them exist only there. Built without a review gate, as the owner asked; they review the finished branch.

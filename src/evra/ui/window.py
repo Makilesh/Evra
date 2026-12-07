@@ -16,6 +16,7 @@ from evra.bridge.api import BridgeApi
 from evra.bridge.events import EventBus
 from evra.config import Theme
 from evra.constants import APP_NAME, APP_USER_MODEL_ID
+from evra.ui.titlebar import TitleBar
 
 log = structlog.get_logger(__name__)
 
@@ -102,11 +103,20 @@ def place_window(window: Any) -> None:
         log.warning("window_not_placed")
 
 
+def opens_dark(theme: Theme, *, windows_dark: Callable[[], bool] = windows_prefers_dark) -> bool:
+    """The page opens dark: chosen, or Match Windows with Windows in dark mode."""
+    return theme == "dark" or (theme == "system" and windows_dark())
+
+
 def window_background(
     theme: Theme, *, windows_dark: Callable[[], bool] = windows_prefers_dark
 ) -> str:
-    dark = theme == "dark" or (theme == "system" and windows_dark())
-    return PAD_DARK if dark else PAD_LIGHT
+    return PAD_DARK if opens_dark(theme, windows_dark=windows_dark) else PAD_LIGHT
+
+
+def native_handle(window: Any) -> int:
+    """The WinForms form's HWND (pywebview's `window.native`), read on the GUI thread."""
+    return int(window.native.Handle.ToInt32())
 
 
 def themed_url(url: str, theme: Theme) -> str:
@@ -154,10 +164,13 @@ def open_main_window(
     theme: Theme,
     webview: Any = None,
     place: Callable[[Any], None] = place_window,
+    title_bar: TitleBar | None = None,
+    handle_of: Callable[[Any], int] = native_handle,
 ) -> None:
     """Open Evra's window and run until it closes. `storage_dir` holds the WebView2 profile
-    (D23: never %TEMP%); private mode still wipes it on close. `webview` and `place` are
-    stand-ins in tests."""
+    (D23: never %TEMP%); private mode still wipes it on close. The title bar, when given, takes
+    the page's colours as the window shows (the page's own theme from then on). `webview`,
+    `place` and `handle_of` are stand-ins in tests."""
     if webview is None:
         import webview  # here: loads pythonnet/WebView2 only when a window is needed
     from webview.util import is_local_url
@@ -186,6 +199,13 @@ def open_main_window(
             place(window)
         except Exception as exc:
             log.warning("window_not_placed", error=type(exc).__name__)
+        if title_bar is None:
+            return
+        try:
+            title_bar.show(dark=opens_dark(theme))
+            title_bar.attach(handle_of(window))
+        except Exception as exc:
+            log.warning("title_bar_not_coloured", error=type(exc).__name__)
 
     window.events.before_show += put
     bus.attach(window)

@@ -110,6 +110,7 @@ export const SETTINGS: SettingsInfo = {
   owner_name: "",
   data_dir: "D:\\Evra\\.data\\data",
   version: "0.1.0",
+  ollama_app: false,
 };
 
 /** A 12 GB card with no Ollama: Evra installs its own engine, and Best is suggested. */
@@ -179,6 +180,8 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     delete_chat: vi.fn(async () => ({ ok: true })),
     continue_chat: vi.fn(async () => ({ ok: false, reason: "unknown" as const })),
     prepare_assistant: vi.fn(async () => ({ ok: true })),
+    start_ollama: vi.fn(async () => ({ ok: true, result: "running" as const })),
+    set_title_bar: vi.fn(async () => ({ ok: true })),
     // Set up already, unless a test says otherwise: the window opens at its meetings.
     setup_state: vi.fn(async () => ({ done: true, profile: "", run: null, check: null })),
     check_setup: vi.fn(async () => ({ ok: true as const, ...SETUP_CHECK })),

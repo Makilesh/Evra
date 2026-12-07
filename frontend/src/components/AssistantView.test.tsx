@@ -2,8 +2,8 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "@/App";
-import { setApiForTests, type ChatSummary, type OpenChat } from "@/bridge";
-import { CHAT, TODAY, chatMessage, makeFakeApi } from "@/test/fakeApi";
+import { setApiForTests, type ChatSummary, type OllamaStartReply, type OpenChat } from "@/bridge";
+import { CHAT, SETTINGS, TODAY, chatMessage, makeFakeApi } from "@/test/fakeApi";
 import {
   QUESTION,
   WRITING,
@@ -187,4 +187,24 @@ it("New chat on a new chat moves the focus to the box once, not at a later rende
   await userEvent.click(within(chatList()).getByRole("button", { name: "New chat" }));
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(field()).toHaveFocus();
+});
+
+it("starts the owner's Ollama as the page opens, then warms the model", async () => {
+  let started: (reply: OllamaStartReply) => void = () => {};
+  const api = await openAssistant({
+    get_settings: vi.fn(async () => ({ ...SETTINGS, ollama_app: true })),
+    start_ollama: vi.fn(() => new Promise<OllamaStartReply>((resolve) => (started = resolve))),
+  });
+  await waitFor(() => expect(api.start_ollama).toHaveBeenCalledTimes(1));
+  expect(screen.getByText("Starting Ollama…")).toBeInTheDocument();
+  expect(api.prepare_assistant).not.toHaveBeenCalled(); // it would only fail
+  await act(async () => started({ ok: true, result: "started" }));
+  expect(api.prepare_assistant).toHaveBeenCalledWith("meetings");
+  expect(screen.queryByText("Starting Ollama…")).toBeNull();
+});
+
+it("never starts an Ollama Evra can't start", async () => {
+  const api = await openAssistant();
+  await waitFor(() => expect(api.prepare_assistant).toHaveBeenCalledWith("meetings"));
+  expect(api.start_ollama).not.toHaveBeenCalled();
 });

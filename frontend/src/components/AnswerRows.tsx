@@ -10,6 +10,7 @@ import { Markdown } from "@/markdown";
 import { askFailureText, canAskAgain, strings } from "@/strings";
 import { isFinal } from "@/useAssistant";
 import type { ShownPromises } from "@/usePeople";
+import type { OwnerOllama } from "@/useOwnerOllama";
 
 /** What the rows need from the page: the promises, the meetings, and what asks in the chat. */
 export interface AnswerActions {
@@ -24,6 +25,9 @@ export interface AnswerActions {
   onAsk: (text: string, mode: ChatMode) => void;
   onChoose: (messageId: string, what: "choice" | "chip", index: number, label: string) => void;
   onRegenerate: (messageId: string, steer: Steer) => void;
+  /** The owner's Ollama, when Evra can start it: an answer that failed because it isn't running
+   *  offers to start it. */
+  ollama?: OwnerOllama | null;
   now: () => number;
 }
 
@@ -86,6 +90,25 @@ function answerRows({ message, question, last, actions }: AnswerRowsProps): { fi
   switch (message.state) {
     case "failed": {
       const reason = (message.reason ?? undefined) as AskFailureReason | undefined;
+      const { ollama } = actions;
+      if (reason === "ollama_down" && ollama && question) {
+        // start the owner's Ollama, then ask again once it answers
+        const starting = ollama.state === "starting";
+        const start = (
+          <>
+            <button
+              type="button"
+              disabled={actions.writing || starting}
+              onClick={() => void ollama.start().then((ok) => ok && actions.onAsk(question.text, question.mode))}
+              className={SMALL_PRIMARY}
+            >
+              {starting ? strings.startingOllama : strings.startOllama}
+            </button>
+            {ollama.state === "failed" && <p className={cn(META, "mt-1.5 text-ink/80")}>{strings.ollamaDidNotStart}</p>}
+          </>
+        );
+        return ended({ deep: true, title: strings.notAnswered, text: askFailureText(reason), ...steps, action: start });
+      }
       const again = canAskAgain(reason) && question && (
         <button type="button" disabled={actions.writing} onClick={() => actions.onAsk(question.text, question.mode)} className={SMALL_PRIMARY}>
           {strings.askAgain}
@@ -159,7 +182,7 @@ interface EndedProps {
   text: string;
   stages: Stages;
   source: Source;
-  /** Its one action, on the far side (under the sentence on a narrow sheet). */
+  /** Its one action, under the sentence. */
   action?: ReactNode;
   title?: string;
   /** A failure: band-deep, with its own 11px above. */
@@ -167,7 +190,7 @@ interface EndedProps {
 }
 
 /** An answer that ended without one, joined under its question's band: the sentence, any steps
- *  under it, and its one action on the far side. */
+ *  under it, and its one action under them; the far side stays empty, as a General answer's. */
 function Ended({ text, stages, source, action, title, deep = false }: EndedProps) {
   const [open, setOpen] = useState(false);
   const record = stepsRecord(stages, source);
@@ -183,9 +206,9 @@ function Ended({ text, stages, source, action, title, deep = false }: EndedProps
           </p>
         )}
         {record && open && <p className={cn(META, ink)}>{record}</p>}
+        {action && <div className="mt-2.5">{action}</div>}
       </div>
       <span className="sheet-mid on-rule" />
-      {action && <div className={cn("sheet-quotes pb-3", deep ? "pt-[11px]" : "pt-0.5")}>{action}</div>}
     </div>
   );
 }

@@ -27,7 +27,7 @@ import {
 import { NOTES_SAVE_MS } from "@/notepad";
 import { hear, withHeard, withQuestion, type Heard } from "@/questions";
 import { setEngineKind, strings } from "@/strings";
-import { applyTheme } from "@/theme";
+import { applyTheme, onPageTurned } from "@/theme";
 import { useAssistant } from "@/useAssistant";
 import { noteItem, useItemStatus, withItemStatus } from "@/useItemStatus";
 import { spokenBy, usePeople, withMeetingPerson } from "@/usePeople";
@@ -216,6 +216,18 @@ export function useEvra() {
     },
     [loadDetail, flushNotes],
   );
+
+  // The window's title bar in the page's colours: told now, then each time the page turns.
+  useEffect(() => {
+    onPageTurned((dark) => {
+      getApi()
+        .then((api) => api.set_title_bar(dark))
+        .catch(() => {
+          // the title bar keeps Windows' own colours
+        });
+    });
+    return () => onPageTurned(null);
+  }, []);
 
   useEffect(() => {
     let alive = true;

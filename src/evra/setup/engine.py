@@ -29,7 +29,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import structlog
 
@@ -270,11 +270,109 @@ class ManagedOllama:
 ENGINE_LOG = "ollama.log"
 
 
+OWNER_READY_S = (
+    45.0  # the owner's tray app answered 16.9 s after its start (spikes/ollama_app_start.py)
+)
+OwnerStart = Literal["running", "started", "not_installed", "no_answer", "failed", "not_theirs"]
+
+
+def owner_ollama_app(env: Mapping[str, str] = os.environ) -> Path | None:
+    """The owner's own Ollama tray app, where Ollama's installer puts it; None when it isn't
+    there."""
+    local = env.get("LOCALAPPDATA", "")
+    app = Path(local) / "Programs" / "Ollama" / "ollama app.exe"
+    return app if local and app.is_file() else None
+
+
+def launch_detached(app: Path) -> None:
+    """Start the owner's tray app on its own: it is theirs, so it stays out of Evra's job object,
+    keeps the owner's own environment and outlives Evra."""
+    flags = 0
+    if sys.platform == "win32":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(
+        [str(app)],
+        cwd=app.parent,
+        creationflags=flags,
+        close_fds=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+class OwnerOllama:
+    """The Ollama the owner installed: started by its own tray app when it isn't answering, as
+    the owner would from the Start menu. Evra never stops it."""
+
+    def __init__(
+        self,
+        *,
+        find: Callable[[], Path | None] = owner_ollama_app,
+        launch: Callable[[Path], None] = launch_detached,
+        admin: Callable[[str], Any] = OllamaAdmin,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._find = find
+        self._launch = launch
+        self._admin = admin
+        self._clock = clock
+        self._sleep = sleep
+        self._lock = threading.Lock()  # one start at a time; a second caller waits for it
+
+    def can_start(self) -> bool:
+        return self._find() is not None
+
+    def ensure_answering(self, url: str, *, timeout_s: float = OWNER_READY_S) -> OwnerStart:
+        """ "running" when it answers already, "started" once it answers after its app started;
+        else why not."""
+        with self._lock:
+            if self._answers(url):
+                return "running"
+            app = self._find()
+            if app is None:
+                return "not_installed"
+            try:
+                self._launch(app)
+            except OSError as exc:
+                log.warning("owner_ollama_not_launched", error=type(exc).__name__)
+                return "failed"
+            log.info("owner_ollama_launched")
+            deadline = self._clock() + timeout_s
+            while self._clock() < deadline:
+                if self._answers(url):
+                    log.info("owner_ollama_answering")
+                    return "started"
+                self._sleep(0.5)
+            log.warning("owner_ollama_no_answer", waited_s=timeout_s)
+            return "no_answer"
+
+    def _answers(self, url: str) -> bool:
+        try:
+            self._admin(url).version()
+        except LlmError:
+            return False
+        return True
+
+
 class Engine:
     """What the services use to reach Ollama: the owner's, or Evra's own copy."""
 
-    def __init__(self, managed: ManagedOllama | None) -> None:
+    def __init__(self, managed: ManagedOllama | None, *, owner: OwnerOllama | None = None) -> None:
         self._managed = managed
+        self._owner = owner or OwnerOllama()
+
+    def can_start_owner(self, settings: LlmSettings) -> bool:
+        """The settings use the owner's Ollama, and its app is on this PC to start it."""
+        return settings.engine == "external" and self._owner.can_start()
+
+    def start_owner(self, settings: LlmSettings) -> OwnerStart:
+        """Start the owner's Ollama if it isn't answering, and wait for it ("not_theirs" when the
+        settings use Evra's own copy, which starts itself)."""
+        if settings.engine != "external":
+            return "not_theirs"
+        return self._owner.ensure_answering(settings.ollama_url)
 
     @property
     def managed(self) -> ManagedOllama | None:
