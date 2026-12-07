@@ -323,3 +323,10 @@ it("drops the Ask tab's refusal once the note job it waits for ends", async () =
   expect(screen.queryByText("You can ask once the recording ends.")).toBeNull();
   expect(screen.getByRole("tab", { name: "Ask", selected: true })).toBeInTheDocument(); // the tab stayed open
 });
+
+it("gives the window's title bar the page's colours", async () => {
+  const api = makeFakeApi({ get_settings: vi.fn(async () => ({ ...SETTINGS, theme: "dark" as const })) });
+  setApiForTests(api);
+  render(<App />);
+  await waitFor(() => expect(api.set_title_bar).toHaveBeenLastCalledWith(true));
+});

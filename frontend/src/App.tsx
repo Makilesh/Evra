@@ -201,6 +201,7 @@ export default function App() {
               onStatus={(itemId, status) => void setItemStatus(itemId, status)}
               onOpenMeeting={openMeeting}
               onSetUp={noModel ? openSetup : undefined}
+              ollamaApp={state.settings?.ollama_app === true}
             />
           ) : page === "promises" ? (
             <PromisesView

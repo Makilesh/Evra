@@ -11,6 +11,7 @@ from webview.util import is_local_url
 from evra.bridge.events import EventBus
 from evra.config import Theme
 from evra.paths import REPO_ROOT
+from evra.ui.titlebar import TitleBar
 from evra.ui.window import (
     DEV_SERVER_URL,
     PAD_DARK,
@@ -77,6 +78,7 @@ class _FakeWindow:
     def __init__(self, kwargs: dict[str, object]) -> None:
         self.kwargs = kwargs
         self.events = SimpleNamespace(before_show=_FakeEvent())
+        self.handle = 4321  # the WinForms form's HWND
 
 
 class _FakeWebview:
@@ -107,6 +109,7 @@ def _open(
     theme: Theme = "light",
     url: str = "file:///x/index.html",
     place: Callable[[_FakeWindow], None] | None = None,
+    title_bar: TitleBar | None = None,
 ) -> dict[str, object]:
     """Open Evra's window on the stand-in; what it was created with."""
     from evra.bridge.api import BridgeApi
@@ -128,6 +131,8 @@ def _open(
         theme=theme,
         webview=fake,
         place=place or (lambda window: fake.log.append("place")),
+        title_bar=title_bar,
+        handle_of=lambda window: window.handle,
     )
     return fake.windows[0].kwargs
 
@@ -176,6 +181,29 @@ def test_a_window_that_cannot_be_placed_still_opens(tmp_path: Path) -> None:
     _open(tmp_path, fake, place=broken)
     fake.windows[0].events.before_show.fire()  # logged, never raised into pywebview
     assert fake.started is not None
+
+
+class _Bar(TitleBar):
+    def __init__(self) -> None:
+        super().__init__(set_attribute=lambda hwnd, attribute, value: 0)
+        self.seen: list[tuple[str, object]] = []
+
+    def attach(self, hwnd: int) -> None:
+        self.seen.append(("attach", hwnd))
+        super().attach(hwnd)
+
+    def show(self, *, dark: bool) -> bool:
+        self.seen.append(("show", dark))
+        return super().show(dark=dark)
+
+
+def test_the_title_bar_takes_the_opening_themes_colours_as_the_window_shows(tmp_path: Path) -> None:
+    bar = _Bar()
+    fake = _FakeWebview()
+    _open(tmp_path, fake, theme="dark", title_bar=bar)
+    assert bar.seen == []
+    fake.windows[0].events.before_show.fire()
+    assert bar.seen == [("show", True), ("attach", 4321)]
 
 
 def test_a_window_is_centred_inside_the_work_area_of_its_screen() -> None:

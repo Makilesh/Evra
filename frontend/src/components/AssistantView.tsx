@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { assistantRefusalText, strings } from "@/strings";
 import { isFinal, type Assistant, type AssistantRefused } from "@/useAssistant";
 import { useInlineEdit } from "@/useInlineEdit";
+import { useOwnerOllama } from "@/useOwnerOllama";
 import type { ShownPromises } from "@/usePeople";
 
 interface AssistantViewProps {
@@ -23,6 +24,8 @@ interface AssistantViewProps {
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
   /** No AI model is set up: the box gives way to the way to set one up. */
   onSetUp?: () => void;
+  /** The owner's own Ollama is installed and used: the page starts it when it isn't running. */
+  ollamaApp?: boolean;
   now?: () => number;
 }
 
@@ -36,7 +39,16 @@ const QUIET_LINK = "rounded-sm underline decoration-transparent underline-offset
 // The Assistant: asking about the meetings, or anything, in chats that are kept. The page comes in
 // as a meeting does: the head, then the thread on the note sheet, then the box at its foot, within
 // the measure, with the Chats list beside them (a column from 68rem of page) or over them.
-export function AssistantView({ assistant, promises, promisesUnread, onStatus, onOpenMeeting, onSetUp, now = Date.now }: AssistantViewProps) {
+export function AssistantView({
+  assistant,
+  promises,
+  promisesUnread,
+  onStatus,
+  onOpenMeeting,
+  onSetUp,
+  ollamaApp = false,
+  now = Date.now,
+}: AssistantViewProps) {
   const { open, prepare } = assistant;
   const chat = open?.chat ?? null;
   const chatId = chat?.id ?? null;
@@ -64,10 +76,13 @@ export function AssistantView({ assistant, promises, promisesUnread, onStatus, o
   // focus to the box, which shows by then, and no later render moves it again.
   const [toField, setToField] = useState(0);
 
-  // The model warms for the mode as the page opens and as the switch moves.
+  // The owner's Ollama starts as the page opens, when it isn't running and Evra can start it.
+  const ollama = useOwnerOllama(ollamaApp && !onSetUp);
+  const ollamaStarting = ollama?.state === "starting";
+  // The model warms for the mode as the page opens and as the switch moves, once Ollama answers.
   useEffect(() => {
-    if (!onSetUp) prepare(mode); // no model: nothing to warm
-  }, [prepare, mode, onSetUp]);
+    if (!onSetUp && !ollamaStarting) prepare(mode); // no model: nothing to warm
+  }, [prepare, mode, onSetUp, ollamaStarting]);
   useEffect(() => {
     if (toField > 0) field.current?.focus();
   }, [toField]);
@@ -110,6 +125,7 @@ export function AssistantView({ assistant, promises, promisesUnread, onStatus, o
     },
     onChoose: (messageId, what, index, label) => void settle(assistant.choose(messageId, what, index, label)),
     onRegenerate: (messageId, steer) => void settle(assistant.regenerate(messageId, steer)),
+    ollama,
     now,
   };
 
@@ -126,7 +142,7 @@ export function AssistantView({ assistant, promises, promisesUnread, onStatus, o
           onUndo={() => chatId && assistant.undoRemove(chatId)}
           onContinue={() => chatId && void assistant.continueChat(chatId)}
         >
-          <div className="head-actions flex flex-none gap-2 pt-[0.15em]">
+          <div className="head-actions flex-none gap-2 pt-[0.15em]">
             <button type="button" onClick={newChat} className={HEAD_BUTTON}>
               <PlusIcon />
               <span className="fold-label">{strings.newChat}</span>
@@ -150,6 +166,11 @@ export function AssistantView({ assistant, promises, promisesUnread, onStatus, o
           onJumped={() => field.current?.focus()}
           empty={onSetUp ? null : <StarterButtons mode={mode} starters={assistant.starters} onAsk={(text, asking) => void ask(text, asking)} />}
         />
+        {ollamaStarting && (
+          <p role="status" className="shrink-0 px-[var(--gutter)] pt-2 text-[13px] leading-5 text-muted">
+            {strings.startingOllama}
+          </p>
+        )}
         {/* A chat being deleted: the box steps aside. With no AI model set up, the way to set one up
             stands in its place: a question would only fail. */}
         {held ? null : onSetUp ? (

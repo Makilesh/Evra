@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { applyTheme, initialTheme } from "@/theme";
+import { applyTheme, initialTheme, onPageTurned } from "@/theme";
 
 type Listener = (event: { matches: boolean }) => void;
 
@@ -49,4 +49,20 @@ it("follows Windows while Match Windows is chosen, and stops after", () => {
   windows.flip(true);
   expect(root.classList.contains("dark")).toBe(false);
   expect(windows.listeners.size).toBe(0);
+});
+
+it("tells the window each time the page turns, so its title bar matches", () => {
+  const windows = fakeWindowsMode(false);
+  const told: boolean[] = [];
+  onPageTurned((dark) => told.push(dark));
+  expect(told).toEqual([false]); // at once, as the page is now
+  applyTheme("dark");
+  applyTheme("light");
+  applyTheme("system");
+  windows.flip(true);
+  applyTheme("dark", document.createElement("div")); // a preview in Settings is not the page
+  expect(told).toEqual([false, true, false, false, true]);
+  onPageTurned(null);
+  applyTheme("light");
+  expect(told).toHaveLength(5);
 });

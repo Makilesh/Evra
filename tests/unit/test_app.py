@@ -8,6 +8,7 @@ from evra.bridge.events import EventBus
 from evra.paths import AppPaths
 from evra.store.db import connect
 from evra.store.migrate import current_version
+from evra.ui.titlebar import TitleBar
 
 
 def test_build_app_creates_dirs_logs_and_migrated_db(tmp_path: Path) -> None:
@@ -45,8 +46,10 @@ def test_run_app_opens_window_with_file_url(tmp_path: Path) -> None:
         debug: bool,
         storage_dir: Path,
         theme: str,
+        title_bar: object = None,
     ) -> None:
         calls.append((url, storage_dir))
+        assert isinstance(title_bar, TitleBar)  # the page colours the window's title bar
 
     paths = AppPaths.under(tmp_path / "home")
     code = run_app(dev=False, debug=False, paths=paths, web_dir=web, opener=fake_opener)
@@ -69,6 +72,7 @@ def test_the_window_opens_in_the_saved_theme(tmp_path: Path) -> None:
         debug: bool,
         storage_dir: Path,
         theme: str,
+        title_bar: object = None,
     ) -> None:
         themes.append(theme)
 
@@ -98,6 +102,7 @@ def test_window_failure_is_logged_and_exits_1(
         debug: bool,
         storage_dir: Path,
         theme: str,
+        title_bar: object = None,
     ) -> None:
         raise RuntimeError("webview2 missing")
 
@@ -161,6 +166,7 @@ def test_closing_the_window_shuts_the_meeting_service_down(
         debug: bool,
         storage_dir: Path,
         theme: str,
+        title_bar: object = None,
     ) -> None:
         return None
 
@@ -271,6 +277,7 @@ def test_closing_the_window_shuts_the_assistant_down(
         debug: bool,
         storage_dir: Path,
         theme: str,
+        title_bar: object = None,
     ) -> None:
         return None
 

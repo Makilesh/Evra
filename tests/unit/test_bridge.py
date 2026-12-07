@@ -11,7 +11,7 @@ import structlog
 from evra.bridge.api import BridgeApi
 from evra.bridge.events import EventBus, build_emit_script
 from evra.capture.devices import MicList
-from evra.config import Settings
+from evra.config import LlmSettings, Settings
 from evra.notes.extract import CheckedItem
 from evra.notes.validate import CheckedNote
 from evra.store.db import connect
@@ -19,6 +19,7 @@ from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate
 from evra.store.notes import NoteStore
+from evra.ui.titlebar import TitleBar
 
 
 class FakeWindow:
@@ -157,8 +158,10 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "set_note_model",
         "set_owner_name",
         "set_theme",
+        "set_title_bar",
         "setup_state",
         "skip_setup",
+        "start_ollama",
         "start_recording",
         "start_setup",
         "stop_mic_check",
@@ -381,7 +384,39 @@ def test_settings_show_the_theme_note_model_folder_and_version(tmp_path: Path) -
         "owner_name": "",
         "data_dir": str(db.parent),
         "version": "0.1.0",
+        "ollama_app": False,
     }
+
+
+class StubOllama:
+    """The owner's Ollama, as the engine starts it."""
+
+    def __init__(self, installed: bool, result: str) -> None:
+        self.installed = installed
+        self.result = result
+        self.starts: list[LlmSettings] = []
+
+    def can_start_owner(self, settings: LlmSettings) -> bool:
+        return self.installed and settings.engine == "external"
+
+    def start_owner(self, settings: LlmSettings) -> str:
+        self.starts.append(settings)
+        return self.result
+
+
+def test_the_owners_ollama_can_be_started_from_the_window(tmp_path: Path) -> None:
+    ollama = StubOllama(installed=True, result="started")
+    api, _ = _api(tmp_path, ollama=ollama)
+    assert api.get_settings()["ollama_app"] is True
+    assert api.start_ollama() == {"ok": True, "result": "started"}
+    assert len(ollama.starts) == 1
+
+
+def test_an_ollama_that_did_not_start_says_why(tmp_path: Path) -> None:
+    api, _ = _api(tmp_path, ollama=StubOllama(installed=True, result="no_answer"))
+    assert api.start_ollama() == {"ok": False, "result": "no_answer"}
+    api, _ = _api(tmp_path / "none")
+    assert api.start_ollama() == {"ok": False, "result": "not_installed"}
 
 
 def test_the_owner_name_is_kept_tidy_and_never_logged(tmp_path: Path) -> None:
@@ -693,3 +728,16 @@ def test_a_blocked_microphone_opens_windows_microphone_settings(tmp_path: Path) 
 
     api, _ = _api(tmp_path / "b", settings_opener=refuse)
     assert api.open_mic_settings() == {"ok": False}
+
+
+def test_the_page_colours_the_windows_title_bar(tmp_path: Path) -> None:
+    calls: list[tuple[int, int, int]] = []
+    bar = TitleBar(
+        set_attribute=lambda hwnd, attribute, value: calls.append((hwnd, attribute, value)) or 0
+    )
+    bar.attach(9)
+    api, _ = _api(tmp_path, title_bar=bar)
+    assert api.set_title_bar(True) == {"ok": True}
+    assert len(calls) == 3  # caption, text and border
+    assert api.set_title_bar("dark") == {"ok": False}  # not a boolean
+    assert len(calls) == 3

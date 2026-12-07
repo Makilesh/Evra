@@ -446,6 +446,14 @@ export interface SettingsInfo {
   owner_name: string;
   data_dir: string;
   version: string;
+  /** The owner's own Ollama is installed, and the settings use it: Evra can start it. */
+  ollama_app: boolean;
+}
+
+/** Starting the owner's Ollama: "running" (it was), "started", or why not. */
+export interface OllamaStartReply {
+  ok: boolean;
+  result: "running" | "started" | "not_installed" | "no_answer" | "failed" | "not_theirs";
 }
 
 export type EngineKind = "external" | "managed";
@@ -623,6 +631,10 @@ export interface EvraApi {
   continue_chat(chatId: string): Promise<ContinueReply>;
   /** Warms the model for the mode as the page opens; the reply says nothing useful. */
   prepare_assistant(mode: ChatMode): Promise<OkReply>;
+  /** Start the owner's Ollama if it isn't running, and wait until it answers. */
+  start_ollama(): Promise<OllamaStartReply>;
+  /** The page turned dark (or light): the window's title bar takes its colours. */
+  set_title_bar(dark: boolean): Promise<OkReply>;
   get_settings(): Promise<SettingsInfo>;
   set_theme(theme: Theme): Promise<OkReply>;
   set_note_model(model: string): Promise<OkReply>;

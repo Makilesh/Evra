@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -8,6 +8,7 @@ import {
   type EvraApi,
   type ItemStatus,
   type OpenChat,
+  type OllamaStartReply,
   type OpenPromise,
   type RecordRow,
 } from "@/bridge";
@@ -385,4 +386,41 @@ it("with no AI model set up, an answer's own buttons wait too: they would only f
   await openChat(meetingsChat(question, nothing), { list_chats, get_settings });
   expect(await screen.findByText("The Assistant needs an AI model, and none is set up.")).toBeInTheDocument();
   expect(within(exchange(question.text)).getByRole("button", { name: "Ask in General" })).toBeDisabled();
+});
+
+it("a failed answer's action sits under its sentence, not across the rule", async () => {
+  const down = asked("q1", "What happened");
+  await openChat(meetingsChat(down, answered({ id: "a1", state: "failed", reason: "ollama_down" })));
+  const again = within(exchange(down.text)).getByRole("button", { name: "Ask again" });
+  expect(again.closest(".sheet-point")).toHaveTextContent("Ollama isn't running.");
+});
+
+it("with the owner's Ollama installed, a failure because it isn't running starts it and asks again", async () => {
+  const down = asked("q1", "What happened");
+  let started: (reply: OllamaStartReply) => void = () => {};
+  const api = await openChat(meetingsChat(down, answered({ id: "a1", state: "failed", reason: "ollama_down" })), {
+    get_settings: vi.fn(async () => ({ ...SETTINGS, ollama_app: true })),
+    start_ollama: vi.fn()
+      .mockResolvedValueOnce({ ok: true, result: "running" }) // as the page opens
+      .mockImplementationOnce(() => new Promise((resolve) => (started = resolve))),
+  });
+  const answer = exchange(down.text);
+  expect(within(answer).queryByRole("button", { name: "Ask again" })).toBeNull();
+  await userEvent.click(within(answer).getByRole("button", { name: "Start Ollama" }));
+  expect(within(answer).getByRole("button", { name: "Starting Ollama…" })).toBeDisabled();
+  expect(api.ask_assistant).not.toHaveBeenCalled();
+  await act(async () => started({ ok: true, result: "started" }));
+  expect(api.ask_assistant).toHaveBeenCalledWith("c1", "meetings", down.text, true, null, null);
+});
+
+it("an Ollama that doesn't start says so, and asks nothing", async () => {
+  const down = asked("q1", "What happened");
+  const api = await openChat(meetingsChat(down, answered({ id: "a1", state: "failed", reason: "ollama_down" })), {
+    get_settings: vi.fn(async () => ({ ...SETTINGS, ollama_app: true })),
+    start_ollama: vi.fn(async (): Promise<OllamaStartReply> => ({ ok: false, result: "no_answer" })),
+  });
+  const answer = exchange(down.text);
+  await userEvent.click(within(answer).getByRole("button", { name: "Start Ollama" }));
+  expect(await within(answer).findByText("Ollama didn't start. Start it from the system tray, then try again.")).toBeInTheDocument();
+  expect(api.ask_assistant).not.toHaveBeenCalled();
 });

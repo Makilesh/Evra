@@ -322,6 +322,39 @@ def test_title_proposed_once_and_renamed_titles_kept(h: Harness) -> None:
     assert early.title_calls == []
 
 
+class DownAtFirst(Fake):
+    """Ollama is not running until `down` is cleared, as when the owner starts it."""
+
+    down = True
+
+    def chat_json(self, *args: Any, **kwargs: Any) -> Any:
+        if self.down:
+            raise LlmUnavailable("down")
+        return super().chat_json(*args, **kwargs)
+
+    def chat_stream(self, *args: Any, **kwargs: Any) -> Any:
+        if self.down:
+            raise LlmUnavailable("down")
+        return super().chat_stream(*args, **kwargs)
+
+
+def test_a_chat_whose_first_answer_failed_is_named_after_the_first_that_holds(h: Harness) -> None:
+    provider = DownAtFirst(streams=["Nothing much.", "Still nothing."], titles=["A quiet week"])
+    service = h.service(provider)
+    first = service.ask(None, "general", "what happened")
+    chat_id = first["chat"]["id"]
+    h.ended()
+    assert h.last(first["answer"]["id"])["state"] == "failed"
+    assert service.list_chats()[0]["title"] == "what happened"  # nothing answered to name it by
+    provider.down = False
+    service.ask(chat_id, "general", "what happened")
+    h.ended(2)
+    assert service.list_chats()[0]["title"] == "A quiet week"
+    service.ask(chat_id, "general", "and since?")
+    h.ended(3)
+    assert len(provider.title_calls) == 1  # named once
+
+
 def test_question_during_the_title_call_is_taken(h: Harness) -> None:
     provider = Fake(
         streams=["A monad wraps a value.", "A functor maps."], titles=["Monads"], hold_title=True

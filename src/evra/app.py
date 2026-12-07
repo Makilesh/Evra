@@ -28,6 +28,7 @@ from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate
 from evra.transcribe.recording import RecordingKit
+from evra.ui.titlebar import TitleBar
 from evra.ui.window import WEB_DIR, UiNotBuiltError, open_main_window, resolve_ui_url
 
 log = structlog.get_logger(__name__)
@@ -43,6 +44,7 @@ class WindowOpener(Protocol):
         debug: bool,
         storage_dir: Path,
         theme: Theme,
+        title_bar: TitleBar | None = None,
     ) -> None: ...
 
 
@@ -58,6 +60,7 @@ class App:
     assistant: AssistantService
     setup: SetupService
     engine: Engine
+    title_bar: TitleBar
 
 
 def build_app(paths: AppPaths, *, debug: bool) -> App:
@@ -128,6 +131,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
     )
     setup.adopt_existing_install()  # an install from before first-run setup keeps its Ollama
     engine.start_in_background(service.settings.llm)  # so the first note does not wait for it
+    title_bar = TitleBar()  # the window's, in the page's colours
     api = BridgeApi(
         app_name=APP_NAME,
         version=__version__,
@@ -136,6 +140,8 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         asker=asker,
         assistant=assistant,
         setup=setup,
+        ollama=engine,
+        title_bar=title_bar,
         db_path=paths.db_path,
         mic_lister=service.list_mics,
     )
@@ -151,6 +157,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         assistant=assistant,
         setup=setup,
         engine=engine,
+        title_bar=title_bar,
     )
 
 
@@ -178,6 +185,7 @@ def run_app(
                 debug=app.debug,
                 storage_dir=app.paths.data_dir / "webview",
                 theme=app.service.settings.theme,
+                title_bar=app.title_bar,
             )
         finally:  # the window is closed: save a running recording, stop the workers
             app.bus.detach()

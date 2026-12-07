@@ -17,10 +17,12 @@ from evra.setup.engine import (
     Engine,
     EngineFailed,
     ManagedOllama,
+    OwnerOllama,
     kill_on_exit,
     listener_pid,
     listening_port,
     managed_env,
+    owner_ollama_app,
 )
 
 
@@ -291,3 +293,113 @@ def test_a_child_in_the_job_dies_when_the_job_closes() -> None:
     finally:
         if child.poll() is None:
             child.kill()
+
+
+class OwnerServer:
+    """The owner's Ollama at its address: down until `up` is set, then answering."""
+
+    def __init__(self, up: bool = False, wakes_after: int | None = None) -> None:
+        self.up = up
+        self.wakes_after = wakes_after  # tries after a start before it answers
+        self.tries = 0
+        self.urls: list[str] = []
+
+    def __call__(self, url: str) -> "OwnerServer":
+        self.urls.append(url)
+        return self
+
+    def version(self) -> str:
+        if not self.up and self.wakes_after is not None:
+            self.tries += 1
+            self.up = self.tries > self.wakes_after
+        if not self.up:
+            raise LlmUnavailable("down")
+        return "0.34.4"
+
+
+def owner_ollama(
+    server: OwnerServer, app: Path | None, launched: list[Path], *, wake_on_launch: bool = True
+) -> OwnerOllama:
+    def launch(path: Path) -> None:
+        launched.append(path)
+        if wake_on_launch:
+            server.wakes_after = 2
+
+    clock = iter(range(10_000))
+    return OwnerOllama(
+        find=lambda: app,
+        launch=launch,
+        admin=server,
+        clock=lambda: float(next(clock)),
+        sleep=lambda seconds: None,
+    )
+
+
+URL = "http://127.0.0.1:11434"
+
+
+def test_the_owners_ollama_already_answering_is_left_alone(tmp_path: Path) -> None:
+    launched: list[Path] = []
+    owner = owner_ollama(OwnerServer(up=True), tmp_path / "ollama app.exe", launched)
+    assert owner.ensure_answering(URL) == "running"
+    assert launched == []
+
+
+def test_the_owners_ollama_is_started_by_its_own_app_and_waited_for(tmp_path: Path) -> None:
+    launched: list[Path] = []
+    server = OwnerServer()
+    app = tmp_path / "ollama app.exe"
+    owner = owner_ollama(server, app, launched)
+    assert owner.can_start()
+    assert owner.ensure_answering(URL, timeout_s=45) == "started"
+    assert launched == [app]
+    assert set(server.urls) == {URL}
+
+
+def test_with_no_ollama_app_there_is_nothing_to_start() -> None:
+    launched: list[Path] = []
+    owner = owner_ollama(OwnerServer(), None, launched)
+    assert not owner.can_start()
+    assert owner.ensure_answering(URL) == "not_installed"
+    assert launched == []
+
+
+def test_an_owners_ollama_that_never_answers_says_so(tmp_path: Path) -> None:
+    launched: list[Path] = []
+    owner = owner_ollama(OwnerServer(), tmp_path / "ollama app.exe", launched, wake_on_launch=False)
+    assert owner.ensure_answering(URL, timeout_s=5) == "no_answer"
+    assert len(launched) == 1
+
+
+def test_an_app_that_cannot_be_launched_says_so(tmp_path: Path) -> None:
+    def refuse(path: Path) -> None:
+        raise OSError("blocked")
+
+    owner = OwnerOllama(
+        find=lambda: tmp_path / "ollama app.exe",
+        launch=refuse,
+        admin=OwnerServer(),
+        clock=lambda: 0.0,
+        sleep=lambda seconds: None,
+    )
+    assert owner.ensure_answering(URL) == "failed"
+
+
+def test_the_owners_app_is_found_where_ollamas_installer_puts_it(tmp_path: Path) -> None:
+    assert owner_ollama_app({"LOCALAPPDATA": str(tmp_path)}) is None
+    app = tmp_path / "Programs" / "Ollama" / "ollama app.exe"
+    app.parent.mkdir(parents=True)
+    app.write_bytes(b"MZ")
+    assert owner_ollama_app({"LOCALAPPDATA": str(tmp_path)}) == app
+    assert owner_ollama_app({}) is None
+
+
+def test_the_engine_starts_the_owners_ollama_only_when_it_uses_theirs(tmp_path: Path) -> None:
+    launched: list[Path] = []
+    server = OwnerServer()
+    engine = Engine(None, owner=owner_ollama(server, tmp_path / "ollama app.exe", launched))
+    assert engine.can_start_owner(LlmSettings(engine="external"))
+    assert engine.start_owner(LlmSettings(engine="external", ollama_url=URL)) == "started"
+    assert not engine.can_start_owner(LlmSettings(engine="managed"))
+    assert engine.start_owner(LlmSettings(engine="managed")) == "not_theirs"
+    assert len(launched) == 1
