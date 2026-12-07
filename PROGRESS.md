@@ -46,6 +46,7 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
 - **The rail's wordmark** (this entry's commit): the owner saw the top of the rail both ways (R1, the brush lettering; R2, as it was), drawn from the built interface, and chose R1. DECISIONS D28. The rail draws the name in the icon's lettering, 35px tall, read out as the app's name; the claim sits 9px below it, so everything under it moves down 8px. The built interface, rendered in both themes, matches the preview the owner approved; the licence register's Yellowtail row names both files.
 - **Checks:** `tools/check.py`'s steps all pass for both commits (Smart App Control blocks the main checkout's venv python, so the Python steps ran on uv's base interpreter with the venv's packages).
 - **Next:** the owner checks the taskbar button; an installer shortcut with the same taskbar ID.
+- **Merged with `fix-now`** (2026-12-07, branch `integration`): first-run setup's rail and the welcome card's cover draw the name too, the cover at 72px to 100px tall with the window. Seen in the real window on a fresh first run (capture deleted).
 
 ## 2026-12-06 — The note model list no longer offers the search model (branch `first-run-setup`)
 

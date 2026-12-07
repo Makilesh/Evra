@@ -4,6 +4,7 @@ import { Banner } from "@/components/Banner";
 import { CheckIcon, ChevronIcon } from "@/components/icons";
 import { ThemePicker } from "@/components/SettingsView";
 import { Frame, GoButton, JourneyRail, QuietButton, SetupPage, type WelcomeFrame } from "@/components/SetupView";
+import { Wordmark } from "@/components/Wordmark";
 import { OWNER_NAME_MAX, tidyName } from "@/ownerName";
 import { phaseOf, reached } from "@/setupPhase";
 import { strings } from "@/strings";
@@ -164,8 +165,9 @@ function WelcomeCover({ lifting, onBegin, onLifted }: { lifting: boolean; onBegi
     >
       <span className="cover-rule" aria-hidden="true" />
       <div className="cover-name">
-        <h1 id={`${ids}-name`} className="font-display text-[clamp(5.5rem,11vw,7.5rem)] leading-[0.8] font-extrabold">
-          {strings.appName}
+        {/* the app icon's brush lettering, as the rail draws it, at the cover's size */}
+        <h1 id={`${ids}-name`}>
+          <Wordmark label={strings.appName} className="h-[clamp(4.5rem,9vw,6.25rem)] w-auto" />
         </h1>
         <p className="mt-4 text-chip-ink">{strings.claim}</p>
       </div>

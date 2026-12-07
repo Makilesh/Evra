@@ -126,7 +126,9 @@ describe("the card", () => {
 describe("the cover", () => {
   it("opens on the app's name and the way in, with Get started focused", async () => {
     open();
-    expect(await screen.findByRole("heading", { level: 1, name: "Evra" })).toBeInTheDocument();
+    const name = await screen.findByRole("heading", { level: 1, name: "Evra" });
+    // drawn in the app icon's brush lettering, as the rail's name is, and read out as the name
+    expect(within(name).getByRole("img", { name: "Evra" })).toHaveAttribute("fill", "currentColor");
     for (const way of ["Tell Evra your name", "Check your microphone", "Set up the AI that writes your notes"]) {
       expect(screen.getByText(way)).toBeInTheDocument();
     }

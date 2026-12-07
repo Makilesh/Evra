@@ -376,7 +376,7 @@ A one-green palette: the pad and its bands, a deeper rail, a deep green rule, gr
 - **Display** (800, clamp(2.25rem, 4.6vw, 3.75rem), 0.95): the meeting title, a page's title (Open promises, Settings, a chat's title) and the welcome title; balanced, at most two lines, max 18ch on the welcome.
 - **Wordmark** (drawn, 35px tall): the app name at the top of the rail, and of first-run setup's rail, is not set in either face but drawn in the app icon's brush lettering (see Components, Wordmark).
 - **Typed name** (800, 30px, 1): the owner's name as they type it on the welcome card, the type the rail's name was set in before it was drawn.
-- **Cover name** (800, 120px, 0.8): the app's name on the welcome card's cover, and nowhere else.
+- **Cover name** (drawn, 72px to 100px tall with the window): the app's name on the welcome card's cover, the rail's Wordmark drawn large, and nowhere else.
 - **Timer** (700, 28px, 32px, tabular): the elapsed time on the red record block, and the share downloaded on first-run setup.
 - **Setup name** (700, 28px/30px, 0.05em, uppercase): a setup's name on first-run setup (Best, Light, Transcripts only), the timer's size in the caps face, so a choice reads at a glance from across its row.
 - **Caps head** (700, 15px/18px, 0.05em, uppercase): note section heads (rule green), the stamp's first line, the writing and failed row titles, the Chats list's head.
