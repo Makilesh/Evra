@@ -393,6 +393,9 @@ def write_long_note(
         names=names,
         combined=None if combined is None else combined.value,
     )
+    read = {p.window.index for p in parts}
+    lost = tuple((w.start_ms, w.end_ms) for w in split_windows(utterances) if w.index not in read)
+    extraction = replace(extraction, failed_parts=lost)  # the note says what it left out
     if combined is None:
         assert invalid is not None
         if not extraction.items:

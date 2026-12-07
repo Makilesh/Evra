@@ -26,7 +26,7 @@ import {
 } from "@/bridge";
 import { NOTES_SAVE_MS } from "@/notepad";
 import { hear, withHeard, withQuestion, type Heard } from "@/questions";
-import { strings } from "@/strings";
+import { setEngineKind, strings } from "@/strings";
 import { applyTheme } from "@/theme";
 import { useAssistant } from "@/useAssistant";
 import { noteItem, useItemStatus, withItemStatus } from "@/useItemStatus";
@@ -290,6 +290,7 @@ export function useEvra() {
         ]);
         if (!alive) return;
         applyTheme(settings.theme);
+        setEngineKind(settings.engine);
         setState((s) => ({ ...s, appName: info.name, ready: true, recording, meetings, mics, settings }));
         const first = recording.meeting_id ?? meetings[0]?.id;
         if (first) select(first);
@@ -418,10 +419,27 @@ export function useEvra() {
     [saveSetting],
   );
 
+  /** What Evra calls the owner, tidied as Python keeps it; "" for no name. */
+  const setOwnerName = useCallback(
+    (name: string) => saveSetting({ owner_name: name }, async () => (await getApi()).set_owner_name(name)),
+    [saveSetting],
+  );
+
   const setNoteModel = useCallback(
     (model: string) => saveSetting({ note_model: model }, async () => (await getApi()).set_note_model(model)),
     [saveSetting],
   );
+
+  /** Read the settings again: a setup that finished changed the note model and the engine. */
+  const reloadSettings = useCallback(async () => {
+    try {
+      const settings = await (await getApi()).get_settings();
+      setEngineKind(settings.engine);
+      setState((s) => ({ ...s, settings, noteModels: null }));
+    } catch {
+      // the settings shown stay as they were
+    }
+  }, []);
 
   const loadNoteModels = useCallback(async () => {
     setState((s) => ({ ...s, noteModels: null }));
@@ -459,8 +477,10 @@ export function useEvra() {
     dismissStartError,
     refreshMics,
     setTheme,
+    setOwnerName,
     setNoteModel,
     loadNoteModels,
+    reloadSettings,
     openDataFolder,
   };
 }

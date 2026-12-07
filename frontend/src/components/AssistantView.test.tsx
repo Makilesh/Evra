@@ -1,9 +1,9 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "@/App";
 import { setApiForTests, type ChatSummary, type OpenChat } from "@/bridge";
-import { CHAT, chatMessage, makeFakeApi } from "@/test/fakeApi";
+import { CHAT, TODAY, chatMessage, makeFakeApi } from "@/test/fakeApi";
 import {
   QUESTION,
   WRITING,
@@ -17,6 +17,8 @@ import {
   reopen,
 } from "@/test/assistantPage";
 
+// the page reads each date's year against the clock: pinned, it reads the same in any year
+beforeEach(() => vi.setSystemTime(TODAY));
 afterEach(() => {
   vi.useRealTimers();
   setApiForTests(null);

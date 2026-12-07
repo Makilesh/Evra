@@ -788,7 +788,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A row set aside has no Done box: put it back to tick it.
   - A click on the next row's Put back that lands within a double-click's interval of the first is ignored as its second click: the owner clicks it again.
   - The section grows with every promise set aside; folded, it costs one line.
-  - A task with no owner that repeats one set aside, when a note is written again, takes its status (`_carried`), so it stays hidden and the section doesn't list it (BACKLOG).
+  - A task with no owner that repeats one set aside, when a note is written again, takes its status (`_carried`), so it stays hidden and the section doesn't list it (BACKLOG). Settled 2026-12-06: `_carried` gives Not a promise only to a task that is still a promise, one You or Them took on in a 1:1. A repeat with no owner stays open, in its note, and a Done tick still carries. If a later rewrite gives it an owner again, it comes back as an open promise, to be set aside again.
 
 ## Who owes a task: every form of the name, and the brief's lead checked (2026-11-30)
 - **Context:** two gaps in who owes a task (BACKLOG).
@@ -1161,3 +1161,181 @@ One entry per decision. Format: context · evidence · decision · consequences.
 - **Evidence:** FSL-1.1-ALv2 is on the SPDX licence list (Python's `packaging` accepts the id); GitHub names only OSI licences, so FSL, BUSL, Elastic 2.0 and PolyForm all show "Other". No GPL or LGPL code in the Python or npm trees; the MPL-2.0 packages are build tools that do not ship. The Apache future licence adds a patent grant over the MIT variant. PolyForm Shield blocks competitors for good but never becomes open source.
 - **Decision:** keep FSL-1.1-ALv2. `pyproject.toml` uses the SPDX id `FSL-1.1-ALv2` (was `LicenseRef-…`); `frontend/package.json` names it too. Outside pull requests wait for a contributor licence agreement (`CONTRIBUTING.md`); issues are welcome.
 - **Consequences:** the README explains "Other" and carries a licence badge. Before installers ship, the app needs an About/Licences screen that shows the Parakeet (CC-BY-4.0) attribution. D13 is unchanged: the README says audio is not saved today and that keeping it for replay is planned.
+
+## First-run setup: Evra runs its own copy of Ollama (2026-12-05)
+- **Context:** first-run setup makes Evra usable by someone who has never heard of Ollama: no Python, Node, terminal or model names (design: `docs/superpowers/specs/2026-12-05-first-run-setup-design.md`). D4 keeps Ollama behind `LlmProvider`; "Ollama is an external app" (2026-09-28) left installing it and pulling models to the owner; D6 says Evra opens no network listener of its own.
+- **Evidence:**
+  - Ollama 0.34.4's official Windows zip is 1.46 GB, about 1.4 GB of it CUDA 12 and 13. Fetched file by file with HTTP Range requests against a manifest of each file's place and SHA-256 (`tools/pin_engine.py`, from a zip that matched the digest GitHub publishes): core 23.5 MB, Vulkan 12.8 MB, CUDA 13 517.2 MB, CUDA 12 907.6 MB. An RTX 50 card needs core, Vulkan and CUDA 13 (554 MB); a PC without an NVIDIA card about 36 MB.
+  - `ollama serve` with `OLLAMA_HOST=127.0.0.1:0` binds a port Windows picks and logs it. Evra reads it from the log and asks Windows (`GetExtendedTcpTable`) whether the listener is the process it started, so no other program can take the port between a check and the start (`spikes/ollama_port_zero.py`).
+  - The server answers `/api/version` within a second; finding the GPUs takes about 17 s (up to 90 s while Windows Defender scans its libraries on the first start), which the first model load waits for.
+  - 0.34.4 runs each model in a child `llama-server.exe`. Stopping `ollama serve` alone leaves that runner with the model in graphics memory; inside a job object with KILL_ON_JOB_CLOSE, no runner was left after any stop (`spikes/profile_fit.py`, every run), and Windows closes the job with Evra even if Evra crashes.
+  - Ollama writes a key pair to the user's home folder on its first start. With `USERPROFILE` set to the engine's own `home` folder, the key is written there; the owner's own key was unchanged.
+  - Ollama deletes partial downloads over an hour old when it starts; `OLLAMA_NOPRUNE=1` keeps them, so a stopped download carries on.
+  - Privacy: none of the owner's `OLLAMA_*` settings (debug logging among them) reach the managed engine. After a notes bake-off through it, its log held none of the fixture's 703 utterances.
+- **Decision:**
+  - The owner's own Ollama is used when it answers at `llm.ollama_url` with version 0.34.4 or later (`llm.engine: external`, as before). Otherwise setup installs Ollama 0.34.4 into `<data>/engine` and keeps its models in `<models>/llm` (`llm.engine: managed`). x64 only.
+  - The managed engine runs with Evra's settings only: loopback, a port Windows picks, Evra's model folder, `OLLAMA_NO_CLOUD=1`, `OLLAMA_NOPRUNE=1` and a home folder of its own. It starts in the background as Evra starts (once set up), or when first needed, and closes with Evra.
+  - D6 stands for Evra's own process, which opens no listener. The managed engine is a child process listening on 127.0.0.1 only, as the owner's Ollama does; BUILD.md D6 and CLAUDE.md say so.
+  - "Ollama is an external app" is amended: with the managed engine the weights live in Evra's models folder, inside D23 when Evra runs from source.
+  - Nothing is downloaded until the owner chooses a setup and presses its button; the speech models, the engine and the setup's two models are all that is fetched.
+- **Consequences:**
+  - Deleting Evra's data folder removes its engine and models. The owner's Ollama, its settings, models and key are never touched.
+  - A new Ollama version is re-pinned with `tools/pin_engine.py`, and the minimum for the owner's Ollama moves with it (BACKLOG).
+  - Arm64 PCs get transcripts only; AMD and Intel cards run through Vulkan, untested (BACKLOG).
+
+## First-run setup profiles (2026-12-05)
+- **Context:** first-run setup suggests a profile for each PC (spec §4). A profile names a note model, the search model, the context, and the graphics memory or PC memory it needs. The profiles were chosen by measuring through Evra's own engine (Ollama 0.34.4) with the builds a new install downloads today, on the dev PC (RTX 5070 Ti Laptop, 12 GB; 32 GB of memory). The tools were `spikes/profile_fit.py`, then `tools/bakeoff_notes.py`, `bakeoff_ask.py` and `bakeoff_assistant.py` (`--ollama-url`).
+- **Evidence, memory:** the card's own counter (`nvidia-smi`), as each model loads alone.
+
+  | model | 16K, MiB | 32K, MiB |
+  | --- | --- | --- |
+  | gemma4:12b | 9,309 | 9,215 |
+  | qwen3.5:9b | 6,879 | 7,303 |
+  | gemma4:e4b | 5,053 | 5,165 |
+  | qwen3.5:4b | 4,273 | 4,817 |
+  | granite4.2:3b | 3,601 | 4,913 |
+  | qwen3-embedding:0.6b (1,536-token context) | 1,829 | |
+
+  - `/api/ps` reports gemma4:12b at 1,064 MiB and gemma4:e4b at 273–315: it counts only part of a model that has a draft. So these figures come from the card.
+  - Emulating 7,000, 5,200 and 3,400 MiB free with `OLLAMA_GPU_OVERHEAD` changed nothing: every model still loaded fully on the card, using the same memory.
+- **Evidence, notes:** the two synthetic 1:1s. Each cell gives own coverage / with the records / points valid; then commitments, reply tokens and seconds in all.
+
+  | model | 60-minute call | short call |
+  | --- | --- | --- |
+  | gemma4:12b, 3 runs | cold: 23% / 62% / 73%, 3/3, 548 tokens, 70 s; warm, twice identical: 54% / 85% / 75%, 3/3, 1,151 tokens, 28 s | 70% / 100% / 100%, 3/3, 557–591 tokens, 14 s |
+  | qwen3.5:4b, 3 identical runs | 69% / 85% / 83%, 3/3, 1,613 tokens, 46–57 s | 90% / 90% / 80%, 2/3, 796 tokens, 14 s |
+  | gemma4:e4b | 23% / 46% / 76%, 2/3, 1,743 tokens, 47 s | 80% / 90% / 100%, 2/3, 8 s |
+  | qwen3.5:9b | cut off (see "A long call whose one-pass note is cut off") | 90% / 100% / 100%, 2/3, 26 s |
+  | granite4.2:3b | cut off | 70% / 80% / 86%, 2/3, 11 s |
+  | qwen3.5:4b, processor only | 38% / 69% / 81%, 2/3, 1,016 s (one pass 524 s) | 90% / 90% / 100%, 137 s |
+  | granite4.2:3b, processor only | timed out (600 s) | 70% / 80% / 100%, 79 s |
+
+- **Evidence, asking:** the 60-minute call, 16 questions plus one after the note. Correct / correct as shown:
+  - gemma4:12b 17/17 and 17/17;
+  - qwen3.5:4b 17/17 and 16/17;
+  - gemma4:e4b 17/17 and 14/17 (the check set three answers aside).
+- **Evidence, the Assistant:** 50 plan cases and 60 questions.
+
+  | | gemma4:12b | qwen3.5:4b |
+  | --- | --- | --- |
+  | plan call, right kind | 46/50 | 44/50 (target 45) |
+  | plan call, dates | 6/6 | 4/6 |
+  | questions, right kind | 54/60 | 47/60 |
+  | lists exact | 16/20 | 12/20 |
+  | topics never discussed, answered "not found" | 6/6 | 0/6 (four taken as General, two asked back) |
+  | list / topic answer, median | 1.47 / 4.19 s | 1.36 / 4.48 s |
+
+  gemma4:12b's figures match 4 December's (54 against 53 right kinds, 16 against 17 exact lists, 6 against 6 not found), which were measured on the September build.
+- **Evidence, builds:**
+  - The Ollama library republished gemma4:12b between 28 September and 5 December. The new build has new weights (`bb722270…` against `1278394b…`), a new projector, and a 465 MB draft model, with `draft_num_predict` 3 in its parameters.
+  - At temperature 0, today's build is not repeatable: its cold run and its warm runs wrote different notes. qwen3.5:4b was identical in every run.
+- **Decision:**
+  - **Best:** gemma4:12b with qwen3-embedding:0.6b at 32K. Offered on the card from 11,000 MiB (9,215 measured, plus room for Windows); never on the processor.
+  - **Light:** qwen3.5:4b with qwen3-embedding:0.6b at 32K. Offered on the card from 5,600 MiB (4,817 plus room), or on the processor from 14,500 MiB of memory with AVX2. On the processor it gets 1,800 s a call and 900 s a question.
+  - **Transcripts only:** on anything else, and always offered.
+  - **No middle profile:**
+    - qwen3.5:9b's note for an hour is cut off, in one pass and in parts;
+    - gemma4:e4b covers the hour less well than Light, and its answers are set aside more often;
+    - granite4.2:3b's hour is cut off on the card and times out on the processor.
+  - **The names say what was measured:** Best for the more reliable answers, and Light for notes close to Best's with less reliable answers. Not "Best notes": Light covered the hour's facts better.
+- **Consequences:**
+  - 8–10 GB cards get Light, and can't choose Best (BACKLOG).
+  - A new install gets today's gemma4:12b, not the build the prompts were tuned on. Pinning the models' manifests is in BACKLOG.
+  - Light's Assistant takes a question about a topic never discussed as a General one or asks back, so the owner isn't told the topic never came up (BACKLOG).
+  - Everything was measured on one 12 GB card and on synthetic calls. Real cards and real calls are open questions (spec §9).
+
+## A long call whose one-pass note is cut off is read in parts (2026-12-05)
+- **Context:** setup's smaller profiles run other note models than gemma4:12b, and a wordier model can run past the 4,096-token reply limit (`llm.max_output_tokens`) on a long call. Until now A1's `NoteCutOff` stopped the note (`cut_off`).
+- **Evidence:** `tools/bakeoff_notes.py qwen3.5:9b --path single --minutes 30,45` through the managed engine: 30 minutes kept 19 points in 81.2 s with a 3,018-token reply; 45 and 60 minutes were cut off. Read in parts, the hour's 7 parts took about 199 s, and then the combine step (A3, an 8,192-token reply) was cut off too. gemma4:12b's one-pass note for the whole hour is far shorter: 1,163–1,237 tokens on 27 November (A1 v4), 548–1,151 on 5 December.
+- **Decision:** when A1's reply is cut off and the call has two parts or more (`split_windows`), the call is read in parts, as when Ollama cuts the prompt: each part's reply is shorter. A one-part call is still `cut_off`.
+- **Consequences:** a cut-off note costs its one pass before the parts (about 80 s for qwen3.5:9b at 45 minutes). A combine step that is itself cut off still fails as `cut_off`.
+
+## D19 extended — first-run setup as Evra's first sheet (2026-12-05)
+- **Context:** on the first look the owner found the setup page "very plain" and asked for it to be designed well, with animation. It was a narrow column of small text: at the default window size its Set up button sat below the fold, and nothing moved once the PC had been looked at.
+- **Decision:** the page uses only the Steno pad's own parts, made bolder.
+  - First run gets a rail of its own, holding the way through setup on a rule drawn as it goes.
+  - The page's actions sit in a bar at its foot that doesn't scroll.
+  - Each setup is measured against this PC with a meter of the graphics memory (or memory) it needs.
+  - The steps are rows on the rule, drawn solid as each part arrives.
+  - The end is stamped with "Set up on this PC", the model and where it runs.
+  - New in DESIGN.md: the Go button (the record button's shape, for a page's one decisive action), the one-line stamp, the stamp press (the page's one authored motion) and four icons. There is no new colour, font, radius or shadow, and all motion waits for prefers-reduced-motion: no-preference.
+- **Evidence:** rendered through a stand-in bridge at 1084×681 and 704×441, in light and dark, with reduced motion, in every phase (look, choose, download, check, done, stopped, failed, from Settings). Frontend tests cover the fit, the rail's place and the stamp.
+- **Consequences:**
+  - A setup option carries what its profile needs (`need_gpu_mb`, `need_ram_mb`) to the window.
+  - Under each setup, a line says how quick a note is there. A setup that can't run says what the PC has instead: its graphics memory, no graphics card for AI, or a processor too old.
+  - The done page's lead says what the place means for each note, since the stamp now says where.
+
+## A welcome window opens first (2026-12-05)
+- **Superseded (2026-12-06)** by "The welcome moves inside the main window": the welcome is now a card in the main window.
+- **Context:** the owner asked that a first run begin with their name, in "something like a separate window upfront", as other apps do. Until now first-run setup filled the main window.
+- **Decision:**
+  - Until setup is done or put off, Evra opens a welcome window instead of the main window: 920 by 620, fixed, without Windows' frame, and centred on the screen. It has its own minimise and close buttons; its cover, its rail's head and a strip along its top drag it.
+  - A cover comes first: the app's name across the rule from the three things to do. Get started lifts it over the top, as a steno pad's cover flips; with reduced motion it is simply gone.
+  - Then the sheets, tracked down a seven-step rail: the owner's name and the theme, a microphone check, then setup's own pages (look, choose, download, check).
+  - The name is optional and stays on this PC: `owner_name` in settings.toml, at most 40 characters, spaces collapsed, no control characters. It is logged only as named or not. The main window's first page greets by it, and Settings has a Your name row.
+  - The microphone check opens the chosen microphone and sends the page only its level, 15 times a second, on the recording meters' scale (−60 to 0 dBFS). Nothing is recorded or kept.
+    - A recording, Evra closing, or the page leaving stops it.
+    - The page makes its calls one after another, so a stop is never overtaken by the check it ends (pywebview runs each call on a thread of its own).
+    - The microphone chosen there becomes the rail's.
+  - The welcome window's end (Open Evra, or Set up later) opens the main window hidden, shows it once its page has drawn the app (at most 2 s after it loads), then closes the welcome window. The main window opens where the welcome window was. If it can't open, the welcome window stays and says so. Closing the welcome window during the handover closes Evra, so no hidden window keeps it running.
+  - Every window is centred before it shows. pywebview asks WinForms to centre a window only after the window exists, which is too late, so Windows had been cascading the main window.
+- **Evidence:** the real windows on a fresh data folder at 150%:
+  - the welcome window measured 1380×930 (920×620), centred on the screen's work area;
+  - the cover, the rail's head and the top strip drag it, and Get started doesn't;
+  - Minimize, the name, the microphone (128 levels reached the page in about 10 s), setup's choices and Set up later all worked;
+  - the main window opened centred where the welcome window was, with "Sam, press Record when the call starts.";
+  - the cover's lift, sampled in the page, was 64% done at 126 ms and 98% at 404 ms;
+  - the captures were of Evra's windows only, deleted after.
+- **Consequences:**
+  - An install that already has its speech models never sees the welcome window (setup's `adopt_existing_install`).
+  - The note model doesn't know the name yet: the transcript and the note still say You (BACKLOG).
+  - In a quiet room this laptop's microphone measured −96.5 dBFS (the median of 3 s), far under the meter's −60 dBFS floor, so the meter showed nothing, just as it would for a muted microphone. So the check says only that it hasn't heard anything yet, and what to check if the owner is speaking.
+
+## The welcome moves inside the main window (2026-12-06)
+- **Context:** the owner asked that the welcome sit inside the app "like the other apps do", with research first. Since 2026-12-05 it had been a window of its own, opened before the main one.
+- **Evidence:**
+  - Of 27 desktop apps surveyed (general apps, local-AI apps, meeting-notes and voice apps), nearly all set up inside their main window. A window before the main one appears only for a precondition, such as an update or a sign-in, and Ollama's desktop app dropped its separate welcome window for its main one. No platform guide (Windows and Fluent, Apple's HIG, NN/g) recommends a separate window.
+  - Of four placements shown to the owner (keep the window, a card over the app, the welcome filling the window, a window that starts small and grows), they chose the card.
+  - The real window, on a fresh data folder at 150% (captures of Evra's window only, deleted after). At 1100×720 the card is 920×620, centred in the 1086×683 page, with the focus on Get started. Ctrl+J and Ctrl+, open nothing behind it. The name box came in with the name Windows has, selected, and typing replaced it. The microphone and setup's choices showed in light and dark. On Set up later the scrim faded over 260 ms and the focus went to the greeting. At 720×480 (a 706×443 page) the card is 658×395.
+- **Decision:**
+  - Evra opens one window, its main one, on first run as after it. Python no longer knows about a welcome: `open_main_window` opens the window, and the bridge's window calls (`open_app`, `page_ready`, `minimize_window`, `close_window`) are gone.
+  - While setup is not behind the owner, the page shows the app dimmed and inert, with the welcome over it as a modal card: 920 by 620, or the window less 24px a side. The cover, the name and theme, the microphone check and setup's pages are as they were, without the window's own buttons and drag regions.
+  - The card leaves when setup is done (Start using Evra) or put off (Set up later): the scrim fades while the card rises 6px over 260 ms, then the focus goes to the app's greeting. With reduced motion it leaves at once; if the fade's end never comes, a 400 ms timer closes it.
+  - The card has no shadow: the scrim dims the app around it, and a 1px rail-edge line draws its edge. It is the Flat Pad Rule's one sanctioned exception (DESIGN.md, Elevation & Depth).
+- **Consequences:**
+  - The window's size and minimum (1100×720, 720×480) now hold the welcome too. On the smallest window the card is 658×395: its sheets scroll, the meter's gaps close up, and setup's bar takes two rows (BACKLOG).
+  - The welcome is checked as any page of the app is, and there is no handover between windows left to go wrong.
+  - An install that already has its speech models still never sees the welcome (setup's `adopt_existing_install`).
+
+## The built page's Content Security Policy (2026-12-06)
+- **Context:** the window shows transcript lines, typed notes and model text. They go through React, which escapes text, but the page had no policy, and pywebview still started WebView2 with file access from `file://` pages (`ALLOW_FILE_URLS`, on by default). Both were in BACKLOG since M0, for before M3 rendered such text.
+- **Decision:**
+  - The build adds a policy as a meta right after the charset (`frontend/csp.ts`, a Vite plugin that runs after vite-plugin-singlefile): `default-src 'none'`; `script-src 'unsafe-eval'` plus the hash of the page's one inline script; `style-src 'unsafe-inline'`; `img-src data:`; `font-src data:`; `connect-src 'none'`; `base-uri 'none'`; `form-action 'none'`. The build fails if a script is still loaded from a file.
+  - `'unsafe-eval'` stays because pywebview makes every `window.pywebview.api` function with `new Function` (`webview/js/api.js`); without it the page can't reach Python. Evra's own code has no eval. Inline styles stay allowed: the page's styles are one inline sheet, and a style can't run code.
+  - `open_main_window` turns `ALLOW_FILE_URLS` off before `webview.start`: the page is one file and reads no other.
+  - The dev server's page has no policy (Vite's client needs its own scripts and a socket); only the built page ships.
+- **Evidence:** `src/csp.test.ts`; `test_file_urls_are_off_before_the_window_starts`. The built page: one inline script, its hash listed, the meta before it. The real window, on a fresh data folder (2026-12-06): the policy on the `file:` page; the bridge's functions made and a call answered by Python; a `fetch` refused as a `connect-src` violation (to 127.0.0.1:9); the welcome card drawn with no error; both fonts loaded and none failed; WebView2 started without file access.
+- **Consequences:** a new script, image, font or connection the page needs has to be added to the policy on purpose. A remote image in a note (a pasted link) never loads, and that is intended. If pywebview stops using `new Function`, drop `'unsafe-eval'`.
+
+## D27 — The app icon: "Evra" in our own brush lettering (2026-12-06)
+- **Context:** Evra had no icon of its own: the window and the taskbar showed python.exe's. Three rounds of options were compared outside the repository: a letter E (E1–E6), the whole name in a script (W1–W8), then Brush (W3) against six other brush scripts (B1–B6), each at its real size in the title bar, taskbar, Start and Explorer. The owner chose Brush in the C1 Forest colours: "the brush is actually good, we can go with that".
+- **Decision:**
+  - **The lettering is ours,** redrawn from the Yellowtail font (Astigmatic, Apache-2.0), because the font is common (#230 of 1,961 Google Fonts families by use). The E's tail runs on into the v (the font ends it in a ball and gives the v its own flick); the E's middle stroke is 3.5% of an em longer, so the E reads as an E when small; the r and the a sit 2% of an em closer to the v, which evens the gaps.
+  - **The icon** (`src/evra/ui/app.ico`, 14 sizes from 16 to 256 px) is the lettering in pad paper on a forest tile (#4a9a70 to #2e6b4b). Below 64 px it is the E alone on a plate aligned to whole pixels; from 64 px up, the whole name. The board showed the switch at 48, but Windows draws the taskbar button from the window's large icon, which is 48 px at 150% scaling, and a big E reads better there than a small word.
+  - **The window** hands it to pywebview (`webview.start(icon=…)`: 6.2.1's docs say GTK and Qt only, but its WinForms window loads it) and gives the process its own taskbar ID (`APP_USER_MODEL_ID` in `constants.py`), so Windows doesn't group the window under python.exe.
+  - **The font's licence** is listed in `THIRD_PARTY_LICENSES.md` under a new Artwork section, read from `tools/artwork.yaml`.
+- **Consequences:**
+  - In the real window at 150% scaling, the title bar shows the 24 px E and the window's large icon (taskbar, Alt+Tab) is the 48 px E. .NET Framework's `System.Drawing.Icon` loads the 16, 24, 32 and 48 px frames exactly; the 256 px frame is a PNG, which Explorer reads and System.Drawing skips.
+  - The rail's wordmark is unchanged (Sofia Sans Extra Condensed, D19). Setting it in the brush lettering would be its own decision.
+  - An installer's Start menu shortcut must carry the same taskbar ID and icon (BACKLOG, Platforms and distribution).
+
+## D28 — The rail's wordmark in the icon's brush lettering (2026-12-06)
+- **Context:** D27 left the rail's wordmark in Sofia Sans Extra Condensed and made the brush lettering there its own decision. The owner saw the top of the rail both ways (R1, the brush lettering; R2, as it was) in light and dark at 150% scaling, drawn from the built interface with its test data under the real title bar, and chose R1: "r1 is good".
+- **Decision:**
+  - **The wordmark is drawn, not set:** the icon's lettering as one SVG path (`frontend/src/components/Wordmark.tsx`), 35px tall (the E stands 34px), in the text colour, so it follows the theme. Its left edge is the ink's, in line with the claim.
+  - **It is read out as the app's name,** which still comes from the bridge's `app_info`, so the name lives only in `constants.py`.
+  - **The claim sits 9px below it** (6px before), so the claim and everything under it move down 8px, on whole pixels.
+- **Consequences:**
+  - Like the icon, the wordmark is a drawing of the name: renaming the app means redrawing both.
+  - `tools/artwork.yaml` lists both files that carry the Yellowtail outlines, the register's attribution names both, and a test checks that every listed file exists.
+  - DESIGN.md: the wordmark leaves the type tokens, since no face sets it, and gets its own entry under Components.

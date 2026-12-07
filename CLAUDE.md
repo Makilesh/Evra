@@ -16,6 +16,8 @@ Evra: local-first Windows meeting-notes app (Python app process + model workers 
 - Capture check: `uv run evra capture-test 60` (list mics: `uv run evra capture-test 1 --list-devices`)
 - Hardware tests: `uv run pytest -m hardware`
 - Models: `uv run evra models [--download]`
+- First-run setup from a terminal: `uv run python -m evra setup` (looks at the PC, lists setups) ·
+  `uv run python -m evra setup light` (downloads and checks it; Ctrl+C stops, keeping what was fetched)
 - Transcribe a file: `uv run evra transcribe FILE.wav`
 - Record + live transcript (1:1): `uv run evra record 60`
 - Write the note for the latest recording: `uv run evra note [--model gemma4:12b]` (needs Ollama running)
@@ -36,7 +38,8 @@ Evra: local-first Windows meeting-notes app (Python app process + model workers 
 - Never invent APIs; read installed source/docs or write a spike in `spikes/`.
 - Never log transcript/note/document/audio content above DEBUG. Pass content only as keyword values
   (`log.info("saved", text=t)`), never inside the event string; exception messages are redacted.
-- Evra opens no network listener. pywebview gets only `file://` or the dev-server URL.
+- Evra opens no network listener. pywebview gets only `file://` or the dev-server URL. Evra's own copy
+  of Ollama (`evra.setup.engine`) is a child process on 127.0.0.1 only, on a port Windows picks.
 - Keep everything inside this folder (D23): app data in `.data/`, spikes in `spikes/`, scratch/research
   in `private/` (all git-ignored). Never use the system temp folder.
 - Public repo: never commit real meeting data, keys, tokens, weights, or anything in `private/`.

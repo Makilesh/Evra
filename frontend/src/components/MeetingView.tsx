@@ -15,7 +15,7 @@ import { NotepadView } from "@/components/NotepadView";
 import { NoteView } from "@/components/NoteView";
 import { Stamp } from "@/components/Stamp";
 import { TranscriptView } from "@/components/TranscriptView";
-import { meetingLine } from "@/format";
+import { formatTime, meetingLine } from "@/format";
 import { noteToMarkdown, pointCount } from "@/note";
 import { lineAt } from "@/notepad";
 import { strings } from "@/strings";
@@ -34,6 +34,8 @@ interface MeetingViewProps {
   /** The last save of them failed; they stay in the window until one works. */
   notesFailed: boolean;
   onWrite: () => void;
+  /** Set when no AI model is set up: the note tab offers to set one up instead. */
+  onSetUp?: () => void;
   onRename: (title: string) => Promise<boolean>;
   onAsk: (text: string) => Promise<AskRefusal | null>;
   onPrepareAsk: () => void;
@@ -53,6 +55,8 @@ interface MeetingViewProps {
   focusTab?: boolean;
   /** Some meeting's note is being written (the Ask tab's refusals wait for it). */
   noteWriting?: boolean;
+  /** The clock the date line reads its year against. */
+  now?: () => number;
 }
 
 type Tab = "note" | "transcript" | "ask" | "notes";
@@ -68,6 +72,7 @@ export function MeetingView({
   notes,
   notesFailed,
   onWrite,
+  onSetUp,
   onRename,
   onAsk,
   onPrepareAsk,
@@ -80,6 +85,7 @@ export function MeetingView({
   openAt = null,
   focusTab = false,
   noteWriting = false,
+  now = Date.now,
 }: MeetingViewProps) {
   const tabs = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -109,7 +115,7 @@ export function MeetingView({
   }
   const { meeting, note, utterances } = detail;
   const person = detail.with ?? null;
-  const line = [meetingLine(meeting), person ? strings.withPerson(person.name) : strings.oneOnOne].join(" · ");
+  const line = [meetingLine(meeting, now()), person ? strings.withPerson(person.name) : strings.oneOnOne].join(" · ");
   const settled = note !== null && !stage;
 
   // Arrow keys cycle the tabs, as Windows tab strips do; Tab leaves the strip.
@@ -156,7 +162,13 @@ export function MeetingView({
               onSetPerson={onSetPerson}
               onRenamePerson={onRenamePerson}
               onRemovePerson={onRemovePerson}
+              now={now}
             />
+            {meeting.state === "failed" && meeting.duration_ms !== null && ( // cut short when Evra closed
+              <p className="mt-2 text-[13px] leading-5 text-muted">
+                {strings.cutShort(formatTime(meeting.started_at + meeting.duration_ms))}
+              </p>
+            )}
             {hints && hints.length > 0 && (
               <ul aria-label={strings.captureNotes} className="mt-2 space-y-0.5 text-[13px] leading-5 text-muted">
                 {hints.map((hint) => (
@@ -171,7 +183,7 @@ export function MeetingView({
               </div>
             )}
           </div>
-          {settled && <Stamp model={note.model} points={pointCount(note)} />}
+          {settled && <Stamp model={note.model} points={pointCount(note)} removed={note.dropped} />}
         </header>
         <div ref={tabs} role="tablist" aria-label={strings.meetingTabs} onKeyDown={onTabKey} className="tabs mt-6">
           <TabButton selected={tab === "note"} onSelect={() => choose("note")}>
@@ -200,6 +212,7 @@ export function MeetingView({
             status={noteStatus}
             canWrite={canWrite}
             onWrite={onWrite}
+            onSetUp={onSetUp}
             onCite={cite}
             onItemStatus={onItemStatus}
           />
@@ -214,6 +227,7 @@ export function MeetingView({
             onAsk={onAsk}
             onPrepare={onPrepareAsk}
             onCite={cite}
+            onSetUp={onSetUp}
           />
         ) : (
           <NotepadView

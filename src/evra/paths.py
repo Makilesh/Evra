@@ -32,6 +32,16 @@ class AppPaths:
     def settings_file(self) -> Path:
         return self.config_dir / "settings.toml"
 
+    @property
+    def engine_dir(self) -> Path:
+        """Evra's own copy of the AI engine (Ollama), once first-run setup installed it."""
+        return self.data_dir / "engine"
+
+    @property
+    def llm_models_dir(self) -> Path:
+        """The AI models of Evra's own engine copy: an Ollama models folder."""
+        return self.models_dir / "llm"
+
     @classmethod
     def for_user(cls) -> AppPaths:
         return cls(

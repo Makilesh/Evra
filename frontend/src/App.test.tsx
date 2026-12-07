@@ -1,11 +1,13 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "@/App";
 import { emit, setApiForTests, type MeetingSummary } from "@/bridge";
-import { DETAIL, MEETING, makeFakeApi } from "@/test/fakeApi";
+import { DETAIL, MEETING, SETTINGS, makeFakeApi } from "@/test/fakeApi";
 
 afterEach(() => setApiForTests(null));
+
+const NOT_SET_UP = { done: false, profile: "", run: null, check: null };
 
 const LIVE: MeetingSummary = {
   ...MEETING,
@@ -202,17 +204,68 @@ it("says so when Python can't be reached", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("couldn't reach its Python side");
 });
 
-it("welcomes a first run with what Record does and the two shortcuts", async () => {
+it("welcomes a first run with what Record does and the three shortcuts", async () => {
   setApiForTests(makeFakeApi({ list_meetings: async () => [] }));
   render(<App />);
   const title = await screen.findByRole("heading", { name: "Press Record when the call starts." });
   // the window never scrolls as a whole (index.css): the welcome scrolls in its own scroller
   expect(title.closest(".overflow-y-auto")).not.toBeNull();
-  const shortcuts = screen.getByRole("list", { name: "Shortcuts" });
-  expect(shortcuts).toHaveTextContent("Ctrl K");
-  expect(shortcuts).toHaveTextContent("Search your meetings");
-  expect(shortcuts).toHaveTextContent("Ctrl ,");
-  expect(shortcuts).toHaveTextContent("Settings");
+  // in the rail's order: search, the Assistant, Settings
+  const shortcuts = within(screen.getByRole("list", { name: "Shortcuts" }))
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
+  expect(shortcuts).toEqual(["Ctrl KSearch your meetings", "Ctrl JAssistant", "Ctrl ,Settings"]);
+});
+
+it("greets the owner by the name the welcome asked", async () => {
+  setApiForTests(
+    makeFakeApi({ list_meetings: async () => [], get_settings: async () => ({ ...SETTINGS, owner_name: "Sam" }) }),
+  );
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Sam, press Record when the call starts." })).toBeInTheDocument();
+});
+
+it("keeps the app behind the welcome until it leaves, then puts the focus on the greeting", async () => {
+  const api = makeFakeApi({ setup_state: vi.fn(async () => NOT_SET_UP), list_meetings: async () => [] });
+  setApiForTests(api);
+  render(<App />);
+  const welcome = await screen.findByRole("dialog", { name: "Welcome to Evra" });
+  expect(screen.getByRole("button", { name: "Record" }).closest("[inert]")).not.toBeNull();
+  await userEvent.click(within(welcome).getByRole("button", { name: "Get started" }));
+  await userEvent.click(within(welcome).getByRole("button", { name: "Continue" })); // no name
+  await within(welcome).findByRole("heading", { level: 1, name: "Can Evra hear you?" });
+  await userEvent.click(within(welcome).getByRole("button", { name: "Continue" }));
+  await userEvent.click(await within(welcome).findByRole("button", { name: "Set up later" }));
+  expect(api.skip_setup).toHaveBeenCalled();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.querySelector("[inert]")).toBeNull();
+  expect(screen.getByRole("heading", { level: 1, name: "Press Record when the call starts." })).toHaveFocus();
+});
+
+it("with no AI model set up, the Assistant and Promises say what they need and offer setup", async () => {
+  setApiForTests(makeFakeApi({ get_settings: async () => ({ ...SETTINGS, setup_profile: "later" }) }));
+  render(<App />);
+  await screen.findByText("Launch moves to October 14.");
+  await userEvent.click(screen.getByRole("button", { name: "Assistant" }));
+  expect(await screen.findByText("The Assistant needs an AI model, and none is set up.")).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Ask about your meetings, or anything" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Promises" }));
+  expect(await screen.findByText("Promises come from notes, and with no AI model set up, meetings get no note.")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Set up AI models" }));
+  // setup opens, in Settings
+  await waitFor(() => expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page"));
+  expect(screen.queryByRole("heading", { level: 1, name: "Open promises" })).toBeNull();
+});
+
+it("keeps the app's shortcuts off while the welcome shows", async () => {
+  setApiForTests(makeFakeApi({ setup_state: vi.fn(async () => NOT_SET_UP) }));
+  render(<App />);
+  await screen.findByRole("dialog", { name: "Welcome to Evra" });
+  await userEvent.keyboard("{Control>},{/Control}");
+  await userEvent.keyboard("{Control>}j{/Control}");
+  expect(screen.getByRole("dialog", { name: "Welcome to Evra" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { level: 1, name: "Settings" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Assistant" })).not.toHaveAttribute("aria-current");
 });
 
 it("asks about the open meeting and shows the answer when it arrives", async () => {

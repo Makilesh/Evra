@@ -1,5 +1,5 @@
 import type { Ref } from "react";
-import type { ItemStatus, NoteBlock, Utterance } from "@/bridge";
+import type { Citation, ItemStatus, NoteBlock, Utterance } from "@/bridge";
 import { CheckIcon } from "@/components/icons";
 import { formatClock } from "@/format";
 import { cn } from "@/lib/utils";
@@ -59,12 +59,14 @@ export function PointRow({ block, quotes, onCite, onItemStatus }: PointRowProps)
   const item = block.item?.kind === "action_item" ? block.item : undefined;
   const tick = item && onItemStatus ? (done: boolean) => onItemStatus(item.id, done ? "done" : "open") : undefined;
   const done = item?.status === "done";
-  const seen = new Set<string>();
-  const times = block.citations.filter((c) => {
-    if (seen.has(c.utterance_id)) return false;
-    seen.add(c.utterance_id);
-    return true;
-  });
+  // One tab per time shown: two lines said in the same second (one each side) would read as two
+  // identical tabs. It jumps to the earlier; the lines beside the point show both.
+  const times = new Map<string, Citation>();
+  for (const citation of block.citations) {
+    const clock = formatClock(citation.start_ms);
+    const shown = times.get(clock);
+    if (!shown || citation.start_ms < shown.start_ms) times.set(clock, citation);
+  }
   const point = owner ? (
     <>
       <b className="font-bold">{owner}:</b> {rest}
@@ -83,15 +85,9 @@ export function PointRow({ block, quotes, onCite, onItemStatus }: PointRowProps)
         <p className="sheet-point">{point}</p>
       )}
       <span className="sheet-mid on-rule">
-        {times.map((citation) => (
-          <button
-            key={citation.utterance_id}
-            type="button"
-            onClick={() => onCite(citation.utterance_id)}
-            aria-label={strings.jumpTo(formatClock(citation.start_ms))}
-            className="time-tab"
-          >
-            {formatClock(citation.start_ms)}
+        {[...times].map(([clock, citation]) => (
+          <button key={clock} type="button" onClick={() => onCite(citation.utterance_id)} aria-label={strings.jumpTo(clock)} className="time-tab">
+            {clock}
           </button>
         ))}
       </span>

@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,22 @@ class StubControl:
     def note_models(self) -> dict[str, Any]:
         return {"ok": True, "models": ["gemma4:12b", "qwen3.5:9b"]}
 
+    def set_owner_name(self, name: str) -> bool:
+        self.calls.append(("set_owner_name", name))
+        return True
+
+    def choose_mic(self, mic_name: str) -> bool:
+        self.calls.append(("choose_mic", mic_name))
+        return True
+
+    def check_mic(self, mic_name: str) -> dict[str, Any]:
+        self.calls.append(("check_mic", mic_name))
+        return {"ok": True}
+
+    def stop_mic_check(self) -> dict[str, Any]:
+        self.calls.append(("stop_mic_check", None))
+        return {"ok": True}
+
 
 def _api(tmp_path: Path, bus: EventBus | None = None, **kwargs: Any) -> tuple[BridgeApi, Path]:
     db = tmp_path / "evra.db"
@@ -106,11 +123,15 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "ask_assistant",
         "ask_meeting",
         "assistant_starters",
+        "check_mic",
+        "check_setup",
         "choose",
+        "choose_mic",
         "continue_chat",
         "delete_chat",
         "get_meeting",
         "get_settings",
+        "guess_owner_name",
         "list_chats",
         "list_meetings",
         "list_mics",
@@ -119,6 +140,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "list_promises",
         "open_chat",
         "open_data_folder",
+        "open_mic_settings",
         "ping",
         "prepare_ask",
         "prepare_assistant",
@@ -133,10 +155,16 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "set_item_status",
         "set_meeting_person",
         "set_note_model",
+        "set_owner_name",
         "set_theme",
+        "setup_state",
+        "skip_setup",
         "start_recording",
+        "start_setup",
+        "stop_mic_check",
         "stop_recording",
         "stop_reply",
+        "stop_setup",
         "write_note",
     ]
 
@@ -347,9 +375,97 @@ def test_settings_show_the_theme_note_model_folder_and_version(tmp_path: Path) -
         "theme": "light",
         "note_model": "gemma4:12b",
         "default_note_model": "gemma4:12b",
+        "embedding_model": "qwen3-embedding:0.6b",
+        "engine": "external",
+        "setup_profile": "",
+        "owner_name": "",
         "data_dir": str(db.parent),
         "version": "0.1.0",
     }
+
+
+def test_the_owner_name_is_kept_tidy_and_never_logged(tmp_path: Path) -> None:
+    control = StubControl()
+    api, _ = _api(tmp_path, control=control)
+    with structlog.testing.capture_logs() as logs:
+        assert api.set_owner_name("  Sam   Rivera ") == {"ok": True, "name": "Sam Rivera"}
+        assert api.set_owner_name("Sam\nRivera") == {"ok": True, "name": "Sam Rivera"}
+        assert api.set_owner_name("") == {"ok": True, "name": ""}
+    assert control.calls == [
+        ("set_owner_name", "Sam Rivera"),
+        ("set_owner_name", "Sam Rivera"),
+        ("set_owner_name", ""),
+    ]
+    assert "Sam" not in json.dumps(logs, default=str)
+    assert [entry.get("named") for entry in logs] == [True, True, False]
+
+
+@pytest.mark.parametrize("name", [None, 7, "x" * 41, "Sam\x07", "Sam\x00"])
+def test_a_name_that_cannot_be_kept_is_refused(tmp_path: Path, name: Any) -> None:
+    control = StubControl()
+    api, _ = _api(tmp_path, control=control)
+    assert api.set_owner_name(name) == {"ok": False}
+    assert control.calls == []
+
+
+def test_the_name_windows_has_is_offered_tidied(tmp_path: Path) -> None:
+    api, _ = _api(tmp_path, name_guesser=lambda: "  Sam   Rivera ")
+    assert api.guess_owner_name() == {"name": "Sam Rivera"}
+
+
+def _failing(error: Exception) -> Callable[[], str]:
+    def guesser() -> str:
+        raise error
+
+    return guesser
+
+
+@pytest.mark.parametrize(
+    "guesser",
+    [
+        lambda: "",  # a local account with no full name
+        lambda: "sam@outlook.com",  # an account's email is not a name
+        lambda: "PC\\sam",  # nor is a login with its domain
+        lambda: "x" * 41,  # longer than a name Evra keeps
+        _failing(OSError("sam")),
+    ],
+)
+def test_no_name_is_offered_unless_windows_has_a_real_one(
+    tmp_path: Path, guesser: Callable[[], str]
+) -> None:
+    api, _ = _api(tmp_path, name_guesser=guesser)
+    with structlog.testing.capture_logs() as logs:
+        assert api.guess_owner_name() == {"name": ""}
+    assert "sam" not in json.dumps(logs, default=str).lower()
+
+
+def test_asking_windows_for_the_name_never_fails() -> None:
+    from evra.bridge.api import windows_display_name
+
+    assert isinstance(windows_display_name(), str)
+
+
+def test_windows_display_name_is_empty_off_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    from evra.bridge.api import windows_display_name
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert windows_display_name() == ""
+
+
+def test_the_mic_check_and_the_mic_choice_go_to_the_meeting_service(tmp_path: Path) -> None:
+    control = StubControl()
+    api, _ = _api(tmp_path, control=control)
+    assert api.check_mic("Headset (realme Buds Air7)") == {"ok": True}
+    assert api.stop_mic_check() == {"ok": True}
+    assert api.choose_mic("Headset (realme Buds Air7)") == {"ok": True}
+    assert api.check_mic(3) == {"ok": False, "reason": "invalid"}  # type: ignore[arg-type]
+    assert api.check_mic("m" * 201) == {"ok": False, "reason": "invalid"}
+    assert api.choose_mic(None) == {"ok": False}  # type: ignore[arg-type]
+    assert control.calls == [
+        ("check_mic", "Headset (realme Buds Air7)"),
+        ("stop_mic_check", None),
+        ("choose_mic", "Headset (realme Buds Air7)"),
+    ]
 
 
 def test_the_theme_is_light_dark_or_match_windows(tmp_path: Path) -> None:
@@ -513,3 +629,67 @@ def test_person_page_and_write_brief_are_gone(tmp_path: Path) -> None:
     assert not hasattr(api, "person_page") and not hasattr(api, "write_brief")
     with pytest.raises(TypeError):
         _api(tmp_path / "people", people=object())  # no people service to hand it
+
+
+class StubSetup:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, ...]] = []
+
+    def state(self) -> dict[str, Any]:
+        return {"done": False, "profile": "", "run": {"state": "idle"}, "check": None}
+
+    def check(self) -> dict[str, Any]:
+        self.calls.append(("check",))
+        return {"recommended": "best", "options": []}
+
+    def start(self, profile_id: str) -> dict[str, Any]:
+        self.calls.append(("start", profile_id))
+        return {"ok": True}
+
+    def stop(self) -> dict[str, Any]:
+        self.calls.append(("stop",))
+        return {"ok": True}
+
+    def skip(self) -> dict[str, Any]:
+        self.calls.append(("skip",))
+        return {"ok": True}
+
+
+def test_setup_calls_go_to_the_setup_service(tmp_path: Path) -> None:
+    setup = StubSetup()
+    api, _ = _api(tmp_path, setup=setup)
+    assert api.setup_state()["done"] is False
+    assert api.check_setup() == {"ok": True, "recommended": "best", "options": []}
+    assert api.start_setup("light") == {"ok": True}
+    assert api.stop_setup() == {"ok": True}
+    assert api.skip_setup() == {"ok": True}
+    assert setup.calls == [("check",), ("start", "light"), ("stop",), ("skip",)]
+
+
+@pytest.mark.parametrize("profile", [None, 3, "", "Best", "best; rm", "a" * 40, "../x"])
+def test_a_setup_choice_of_the_wrong_shape_is_refused(tmp_path: Path, profile: Any) -> None:
+    setup = StubSetup()
+    api, _ = _api(tmp_path, setup=setup)
+    assert api.start_setup(profile) == {"ok": False, "reason": "invalid"}
+    assert setup.calls == []
+
+
+def test_without_a_setup_service_the_app_counts_as_set_up(tmp_path: Path) -> None:
+    api, _ = _api(tmp_path)
+    assert api.setup_state()["done"] is True
+    assert api.check_setup() == {"ok": False}
+    assert api.start_setup("best") == {"ok": False, "reason": "invalid"}
+    assert api.stop_setup() == {"ok": False} and api.skip_setup() == {"ok": False}
+
+
+def test_a_blocked_microphone_opens_windows_microphone_settings(tmp_path: Path) -> None:
+    opened: list[str] = []
+    api, _ = _api(tmp_path, settings_opener=opened.append)
+    assert api.open_mic_settings() == {"ok": True}
+    assert opened == ["ms-settings:privacy-microphone"]
+
+    def refuse(page: str) -> None:
+        raise OSError("no shell")
+
+    api, _ = _api(tmp_path / "b", settings_opener=refuse)
+    assert api.open_mic_settings() == {"ok": False}

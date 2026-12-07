@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { ItemStatus, Note, NoteFailureReason, Utterance } from "@/bridge";
 import { PointRow } from "@/components/PointRow";
+import { formatClock } from "@/format";
 import { noteQuotes } from "@/note";
 import { canRetry, noteFailureText, strings } from "@/strings";
 import type { NoteStatus } from "@/useEvra";
@@ -11,6 +12,8 @@ interface NoteViewProps {
   status: NoteStatus | undefined;
   canWrite: boolean;
   onWrite: () => void;
+  /** No AI model is set up ("Set up later", "Transcripts only"): the way to set one up. */
+  onSetUp?: () => void;
   onCite: (utteranceId: string) => void;
   onItemStatus: (itemId: string, status: ItemStatus) => void;
 }
@@ -18,7 +21,7 @@ interface NoteViewProps {
 // The note is a sheet: point | timed centre rule | the lines it came from. It folds to
 // rule | point over quotes when narrow. The note appears once, complete (D16): while one is
 // written, only its progress shows, as a band on the sheet.
-export function NoteView({ note, utterances, status, canWrite, onWrite, onCite, onItemStatus }: NoteViewProps) {
+export function NoteView({ note, utterances, status, canWrite, onWrite, onSetUp, onCite, onItemStatus }: NoteViewProps) {
   const byId = useMemo(() => new Map(utterances.map((u) => [u.id, u])), [utterances]);
   const failed = status?.failed;
   return (
@@ -35,20 +38,31 @@ export function NoteView({ note, utterances, status, canWrite, onWrite, onCite, 
                 onRetry={canWrite && canRetry(failed.reason) ? onWrite : undefined}
               />
             )}
+            {note?.missing && <GapRow missing={note.missing} onRetry={canWrite ? onWrite : undefined} />}
             {note ? (
               <Sheet note={note} byId={byId} onCite={onCite} onItemStatus={onItemStatus} />
             ) : (
               !failed && (
                 <div className="px-2.5 pt-5">
-                  <p className="text-muted">{strings.noNote}</p>
-                  {canWrite && (
+                  <p className="text-muted">{onSetUp ? strings.noNoteNoModel : strings.noNote}</p>
+                  {onSetUp ? (
                     <button
                       type="button"
-                      onClick={onWrite}
-                      className="mt-3 rounded-lg bg-ink px-4 py-2 font-semibold text-pad transition-colors hover:bg-ink/88"
+                      onClick={onSetUp}
+                      className="mt-3 rounded-lg bg-band px-3 py-1.5 font-semibold text-ink hover:bg-band-deep"
                     >
-                      {strings.writeNote}
+                      {strings.setUpAi}
                     </button>
+                  ) : (
+                    canWrite && (
+                      <button
+                        type="button"
+                        onClick={onWrite}
+                        className="mt-3 rounded-lg bg-ink px-4 py-2 font-semibold text-pad transition-colors hover:bg-ink/88"
+                      >
+                        {strings.writeNote}
+                      </button>
+                    )
                   )}
                 </div>
               )
@@ -94,6 +108,40 @@ function FailureRow({ reason, model, onRetry }: { reason: NoteFailureReason; mod
         )}
       </div>
     </div>
+  );
+}
+
+// What the note couldn't make, under the band the failure row uses: the note is still there, so it
+// isn't an alert. Try again writes the whole note again.
+function GapRow({ missing, onRetry }: { missing: NonNullable<Note["missing"]>; onRetry?: () => void }) {
+  return (
+    <section aria-label={strings.noteGaps} className="sheet-row bg-band">
+      <div className="sheet-point py-3.5">
+        <h2 className="caps text-[15px] leading-[18px] text-rule-ink">{strings.noteGaps}</h2>
+        {missing.lists.map((title) => (
+          <p key={title} className="mt-1.5">
+            {strings.listMissing(title)}
+          </p>
+        ))}
+        {missing.parts.map((part) => (
+          <p key={part.start_ms} className="mt-1.5">
+            {strings.partMissing(formatClock(part.start_ms), formatClock(part.end_ms))}
+          </p>
+        ))}
+      </div>
+      <span className="sheet-mid on-rule" />
+      <div className="sheet-quotes py-3.5">
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="rounded-lg bg-ink px-3 py-1 font-semibold text-pad transition-colors hover:bg-ink/88"
+          >
+            {strings.tryAgain}
+          </button>
+        )}
+      </div>
+    </section>
   );
 }
 

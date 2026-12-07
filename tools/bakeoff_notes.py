@@ -488,6 +488,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--minutes", default="", help="cuts of the 60-minute call: 15,30,45,60")
     parser.add_argument("--hours", type=int, default=1, help="the 60-minute call said N times")
     parser.add_argument("--notes", action="store_true", help="the 60-minute call's typed notes")
+    parser.add_argument("--ollama-url", default=LlmSettings().ollama_url, help="another Ollama")
+    parser.add_argument("--num-ctx", type=int, default=0, help="the context a setup profile uses")
+    parser.add_argument("--budget", type=int, default=0, help="prompt tokens a pass (--num-ctx)")
     args = parser.parse_args(argv)
     if args.meeting_id:
         cases = [meeting_case(args.meeting_id)]
@@ -499,7 +502,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         cases = fixture_cases()
     if args.notes:
         cases = [with_notes(case) for case in cases]
-    settings = path_settings(LlmSettings(think=args.think, keep_alive="5m"), args.path)
+    base = LlmSettings(think=args.think, keep_alive="5m", ollama_url=args.ollama_url)
+    if args.num_ctx:  # a smaller profile: its context, and a budget just under it as the default's
+        room = args.num_ctx - base.max_output_tokens
+        budget = args.budget or room - (LlmSettings().num_ctx - base.max_output_tokens - 28400)
+        base = base.model_copy(update={"num_ctx": args.num_ctx, "context_budget": budget})
+    settings = path_settings(base, args.path)
     provider = OllamaProvider(settings)
     rows: list[Row] = []
     for model in args.models:

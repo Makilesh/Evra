@@ -76,9 +76,9 @@ Change none of these without a `DECISIONS.md` entry.
 | D1 | Platform order | Windows 11 first; macOS and Linux later (backlog) | 2026-09-24 |
 | D2 | Feature order | Notes first; Evra Live later | 2026-09-24 |
 | D3 | Language | English only in Phase 1; other languages in backlog | 2026-09-24 |
-| D4 | LLM | Local via **Ollama** behind an `LlmProvider` interface; model chosen by testing 2–3 current open models on the dev machine for cited-note quality. Paid LLMs evaluated later | 2026-09-24 |
+| D4 | LLM | Local via **Ollama** behind an `LlmProvider` interface; model chosen by testing 2–3 current open models on the dev machine for cited-note quality. Paid LLMs evaluated later. First-run setup uses the owner's Ollama (0.34.4 or later) or installs a pinned copy Evra runs itself, with the models a profile names for the PC (DECISIONS 2026-12-05, "First-run setup: Evra runs its own copy of Ollama") | 2026-09-24 |
 | D5 | UI | **pywebview** (Edge WebView2) hosting a **React + TypeScript + Tailwind + Vite** app; Python ⇄ JS bridge; no web server in the shipped app | 2026-09-24 |
-| D6 | Architecture | **App process + separate model worker processes** over `multiprocessing` pipes (§4). Evra opens no network listener of its own | 2026-09-24 |
+| D6 | Architecture | **App process + separate model worker processes** over `multiprocessing` pipes (§4). Evra opens no network listener of its own. Evra's copy of Ollama is a child process that listens on 127.0.0.1 only, on a port Windows picks, and closes with Evra (DECISIONS 2026-12-05) | 2026-09-24 |
 | D7 | Capture | Always local: microphone + WASAPI loopback, two channels. A Meet bot (Phase 4) only joins when the host admits it and only to speak | 2026-09-24 |
 | D8 | Fast speech-to-text | Parakeet TDT 0.6B v3 int8 via **sherpa-onnx on CPU** (onnx worker). GPU sherpa-onnx is backlog | 2026-09-24 |
 | D9 | Speaker separation | pyannote.audio 4 + `speaker-diarization-community-1` in the **torch worker** on CUDA 13 (CPU fallback) | 2026-09-24 |
@@ -155,7 +155,7 @@ Change none of these without a `DECISIONS.md` entry.
 ### 4.3 UI build modes
 
 - Development: pywebview loads the Vite dev server (dev-only, never shipped).
-- Shipped: pywebview loads the built static files; no server.
+- Shipped: pywebview loads the built static files; no server. The built page carries a Content Security Policy (`frontend/csp.ts`): its one inline script by its hash, eval for pywebview's bridge, inline styles, `data:` images and fonts, and nothing from anywhere else, the network included. pywebview runs with `ALLOW_FILE_URLS` off.
 - Tray library chosen after a licence check (`pystray` is LGPL; alternative is Win32 via `ctypes`).
 
 ### 4.4 Repository layout (top level)
@@ -348,7 +348,7 @@ For every generated block and extracted item:
 1. Parse citation markers `[u:<id>]` and `[user]`, in a citation list or in brackets in the text. A typed note cited by its label, `n:<k>` (or `user.<k>`, as gemma4 writes it), cites the user's notes as `[user]` does, and is checked against all of them (DECISIONS 2026-11-27).
 2. Every cited utterance id must exist in the current transcript version of this meeting.
 3. The claim must be supported: content-word overlap with the cited utterances ≥ 0.2 **or**, for a claim whose words fall short, embedding cosine ≥ 0.55 (`SUPPORT_COSINE`). The meaning check scores the claim, as a query with Qwen3's instruction, against the text it cites with `qwen3-embedding:0.6b` (D17), in one embedding batch after the job's last chat call; a failed batch keeps the word check's verdicts and logs `semantic_check_skipped` (DECISIONS 2026-11-26, "Meaning check threshold"; on A1 v4's notes, 2026-11-27, still no mismatched pair at 0.55). Numbers, dates and proper names in the claim must appear in the cited utterances or the user's notes, whichever check let it through; one said up to 3 lines from a cited line gets that line cited too. A month's short form beside a day or a year ("Oct 14", "Oct. 14", "14 Sept") counts as the month written out, either way round. The name of the person a 1:1 was with (§6.5) is known, as "You" and "Them" are: every word of it and every capitalised piece ("D'Souza" and "Souza"), from the context every check of the meeting shares (DECISIONS 2026-11-27, "The person on the call is a known name").
-4. Failing items are dropped; failing sentences are removed from blocks. Log the drop count per generation (quality metric; `generation.dropped_claims` counts the note's and the items').
+4. Failing items are dropped; failing sentences are removed from blocks. Log the drop count per generation (quality metric; `generation.dropped_claims` counts the note's and the items', a repeat merged into the item it repeats not among them; the stamp shows it).
 5. An item's owner is set from what the model wrote: you, me, I or owner → You; them or they, or the linked person's whole name or any one of its words, or an owner every form of which is a form of that name (its words and its capitalised pieces, case-folded: "Priya" or "Priya Shah" for Priya Shah, "Souza" for Anita D'Souza; `validate.name_forms`) → Them; anything else → unassigned. An action item's claim is its text and its due phrase, so a due date must be cited too; one A4 lists below confidence 0.5 is dropped (a digest gives none). Items of one kind that repeat (`extract.is_repeat`) are kept once: the earliest, citing the repeats' lines too.
 6. Invalid JSON: one repair retry (A9); then the note is its records alone (A1 or A3), a list is left empty (A4–A6), or a part is left out (A2) (§9.1).
 
@@ -503,7 +503,8 @@ CREATE TABLE generation (
   id TEXT PRIMARY KEY, meeting_id TEXT NOT NULL REFERENCES meeting(id) ON DELETE CASCADE,
   created_at INTEGER NOT NULL, llm_provider TEXT NOT NULL, llm_model TEXT NOT NULL,
   prompt_version TEXT NOT NULL, template TEXT NOT NULL, transcript_version_id TEXT NOT NULL,
-  tokens_in INTEGER, tokens_out INTEGER, dropped_claims INTEGER, is_current INTEGER NOT NULL DEFAULT 0
+  tokens_in INTEGER, tokens_out INTEGER, dropped_claims INTEGER, is_current INTEGER NOT NULL DEFAULT 0,
+  missing_json TEXT                                           -- {kinds, parts: [[start_ms, end_ms]]} left out (0006)
 );
 CREATE TABLE output_block (
   id TEXT PRIMARY KEY, generation_id TEXT NOT NULL REFERENCES generation(id) ON DELETE CASCADE,
@@ -627,8 +628,8 @@ ALTER TABLE action_item ADD COLUMN due_on TEXT;     -- ISO date read from `due` 
 | **Promises** (§7.10) | Every open promise across the 1:1s on the note's sheet, "You promised" then "They promised": each row a Done box, the task with its due date and a quiet **Not a promise**, the time tab of the line it came from on the rule, and who, which meeting and when; a tick or Not a promise holds the row for 5 seconds with Undo |
 | **Assistant** (§7.12) | The chat's title (renamed in place) with Delete chat, New chat and Chats; the thread on the note's sheet: each question a band row, each My meetings answer its coverage line and Steps, then note rows (point, time tabs on the rule, the meetings or lines it cites) or a list's rows as on the Promises page; a General answer as text with Copy, Regenerate, Shorter and More detail; Jump to latest on the rule. Under it the box with the My meetings · General switch, Send (Stop while an answer is written) and Don't save this chat. The **Chats** list is a column from a 68rem page, else a panel that opens on the open chat's row and closes with Escape. Below 36rem the head's buttons fold to icons; below 34rem the switch takes its own row; below 600 px of sheet Jump to latest folds to its arrow |
 | **The "with" control** (§6.5) | On a 1:1's date line: who it was with, with suggestions from every label; its menu has **Rename {name} everywhere** and **Remove {name} from all meetings** (asked first in place: they show as Them again). People and the person's page are gone (DECISIONS 2026-12-01, C8a) |
-| **Onboarding** | Mic permission, device test with meters, voice enrolment, Ollama check + model download, retention choice |
-| **Settings** | First set (DECISIONS 2026-11-10): theme (light by default, Dark, Match Windows), note model, meetings folder, About. With their features: templates, retention, hotkeys and start with Windows, voiceprints (M4; a label is removed from all meetings in its "with" control, §6.5). The microphone stays in the rail |
+| **Onboarding** | A welcome card over the main window on first run, the app dimmed and inert behind it until it leaves (DECISIONS 2026-12-06, "The welcome moves inside the main window"): a cover, the owner's name (starting from the name Windows has) and the theme, a microphone check with a level meter (and the way to Windows' microphone settings), then first-run setup (DECISIONS 2026-12-05; `docs/superpowers/specs/2026-12-05-first-run-setup-design.md`): it looks at the PC, suggests a setup, downloads the engine and its models once the owner presses Set up, checks they run, and is opened again from Settings → AI models. Still to come: voice enrolment (M4), retention choice |
+| **Settings** | First set (DECISIONS 2026-11-10): theme (light by default, Dark, Match Windows), AI models (the setup and its engine; DECISIONS 2026-12-05), note model, meetings folder, About. With their features: templates, retention, hotkeys and start with Windows, voiceprints (M4; a label is removed from all meetings in its "with" control, §6.5). The microphone stays in the rail |
 | **Tray** | Idle / recording / processing / error; Start/Stop, Open, Quit |
 | **Command palette** | `Ctrl+K`: new meeting, jump to meeting, regenerate, switch template, settings |
 

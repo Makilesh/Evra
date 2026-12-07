@@ -13,7 +13,7 @@ The assistant's calls (every stream, and a JSON call given a `cancel`) go over
 from __future__ import annotations
 
 import contextlib
-import http.client
+import http.client as http_client
 import ipaddress
 import json
 import math
@@ -62,8 +62,14 @@ def is_cloud_model_name(name: str) -> bool:
     return bool(sep) and (tag == "cloud" or tag.endswith("-cloud"))
 
 
-def _is_remote_entry(entry: Mapping[str, Any]) -> bool:
+def is_remote_entry(entry: Mapping[str, Any]) -> bool:
+    """An /api/tags entry that runs in Ollama's cloud."""
     return bool(entry.get("remote_host") or entry.get("remote_model"))
+
+
+def listed_names(model: str) -> set[str]:
+    """The names /api/tags may list a model under: one named without a tag is `:latest`."""
+    return {model} if ":" in model else {model, model + ":latest"}
 
 
 # The embedding model's context, sent with every /api/embed so Ollama loads it once at this
@@ -308,7 +314,7 @@ class OllamaProvider:
             for m in self._listing(refresh=True)
             if m.get("model")
             and not is_cloud_model_name(str(m["model"]))
-            and not _is_remote_entry(m)
+            and not is_remote_entry(m)
         )
 
     def _listing(self, *, refresh: bool = False) -> list[Mapping[str, Any]]:
@@ -323,10 +329,10 @@ class OllamaProvider:
         listed is left to the call, which answers 404."""
         if is_cloud_model_name(model):
             raise LlmNotLocal(model)
-        wanted = {model} if ":" in model else {model, model + ":latest"}
+        wanted = listed_names(model)
         for entry in self._listing():
             if (str(entry.get("model")) in wanted or str(entry.get("name")) in wanted) and (
-                _is_remote_entry(entry)
+                is_remote_entry(entry)
             ):
                 raise LlmNotLocal(model)
 
@@ -361,26 +367,40 @@ class OllamaProvider:
         *,
         model: str | None = None,
     ) -> Any:
-        try:
-            reply = self._http.request(method, path, body)
-        except urllib.error.HTTPError as exc:
-            exc.close()
-            if exc.code == 404 and model is not None:
-                raise LlmModelMissing(model) from None
-            raise LlmError(f"Ollama answered HTTP {exc.code}") from None
-        except urllib.error.URLError as exc:
-            if isinstance(exc.reason, TimeoutError):
-                raise self._timeout() from None
-            raise LlmUnavailable("Ollama is not running") from None
-        except TimeoutError:
-            raise self._timeout() from None
-        except (OSError, http.client.HTTPException):  # refused, reset, cut-off reply
-            raise LlmUnavailable("Ollama is not running") from None
-        except ValueError:
-            raise LlmError("Ollama sent a reply that is not JSON") from None
-        if not isinstance(reply, dict):
-            raise LlmError("Ollama sent a reply that is not a JSON object")
-        return reply
+        return call_ollama(
+            self._http, method, path, body, model=model, timeout_s=self._settings.timeout_s
+        )
 
-    def _timeout(self) -> LlmTimeout:
-        return LlmTimeout(f"no answer within {self._settings.timeout_s:.0f} s")
+
+def call_ollama(
+    http: Any,
+    method: str,
+    path: str,
+    body: Mapping[str, Any] | None = None,
+    *,
+    model: str | None = None,
+    timeout_s: float,
+) -> dict[str, Any]:
+    """One JSON call over `OllamaHttp` (or a fake), its failures as Evra's errors, never with
+    Ollama's text: a 404 for a named model is LlmModelMissing, refused or cut off LlmUnavailable,
+    no answer in `timeout_s` LlmTimeout."""
+    try:
+        reply = http.request(method, path, body)
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        if exc.code == 404 and model is not None:
+            raise LlmModelMissing(model) from None
+        raise LlmError(f"Ollama answered HTTP {exc.code}") from None
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, TimeoutError):
+            raise LlmTimeout(f"no answer within {timeout_s:.0f} s") from None
+        raise LlmUnavailable("Ollama is not running") from None
+    except TimeoutError:
+        raise LlmTimeout(f"no answer within {timeout_s:.0f} s") from None
+    except (OSError, http_client.HTTPException):  # refused, reset, cut-off reply
+        raise LlmUnavailable("Ollama is not running") from None
+    except ValueError:
+        raise LlmError("Ollama sent a reply that is not JSON") from None
+    if not isinstance(reply, dict):
+        raise LlmError("Ollama sent a reply that is not a JSON object")
+    return reply

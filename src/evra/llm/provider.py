@@ -22,6 +22,12 @@ class LlmUnavailable(LlmError):
     """The LLM server is not running or went away."""
 
 
+class EngineFailed(LlmUnavailable):
+    """Evra's own copy of Ollama (`evra.setup.engine`) is not installed, or did not start.
+    The notes and the Assistant treat it as any Ollama that is not running; the window tells
+    the owner to set up AI models instead of starting Ollama."""
+
+
 class LlmModelMissing(LlmError):
     def __init__(self, model: str) -> None:
         super().__init__(f"model {model!r} is not installed")

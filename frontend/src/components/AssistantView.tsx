@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { onEvent, type ChatMode, type ChatSummary, type ItemStatus } from "@/bridge";
 import type { AnswerActions } from "@/components/AnswerRows";
 import { AssistantBox, StarterButtons, type Asking } from "@/components/AssistantBox";
+import { NoModel } from "@/components/NoModel";
 import { AssistantThread } from "@/components/AssistantThread";
 import { ChatList } from "@/components/ChatList";
 import { ChatIcon, PencilIcon, PlusIcon } from "@/components/icons";
@@ -20,6 +21,8 @@ interface AssistantViewProps {
   promisesUnread: boolean;
   onStatus: (id: string, status: ItemStatus) => void;
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
+  /** No AI model is set up: the box gives way to the way to set one up. */
+  onSetUp?: () => void;
   now?: () => number;
 }
 
@@ -33,7 +36,7 @@ const QUIET_LINK = "rounded-sm underline decoration-transparent underline-offset
 // The Assistant: asking about the meetings, or anything, in chats that are kept. The page comes in
 // as a meeting does: the head, then the thread on the note sheet, then the box at its foot, within
 // the measure, with the Chats list beside them (a column from 68rem of page) or over them.
-export function AssistantView({ assistant, promises, promisesUnread, onStatus, onOpenMeeting, now = Date.now }: AssistantViewProps) {
+export function AssistantView({ assistant, promises, promisesUnread, onStatus, onOpenMeeting, onSetUp, now = Date.now }: AssistantViewProps) {
   const { open, prepare } = assistant;
   const chat = open?.chat ?? null;
   const chatId = chat?.id ?? null;
@@ -62,7 +65,9 @@ export function AssistantView({ assistant, promises, promisesUnread, onStatus, o
   const [toField, setToField] = useState(0);
 
   // The model warms for the mode as the page opens and as the switch moves.
-  useEffect(() => prepare(mode), [prepare, mode]);
+  useEffect(() => {
+    if (!onSetUp) prepare(mode); // no model: nothing to warm
+  }, [prepare, mode, onSetUp]);
   useEffect(() => {
     if (toField > 0) field.current?.focus();
   }, [toField]);
@@ -92,7 +97,9 @@ export function AssistantView({ assistant, promises, promisesUnread, onStatus, o
   }
 
   const answers: AnswerActions = {
-    writing: writing !== null,
+    // an answer's own asks (Ask in General, choices, Regenerate) wait while one is written, and
+    // with no AI model set up: they would only fail
+    writing: writing !== null || onSetUp !== undefined,
     promises,
     promisesUnread,
     onStatus,
@@ -141,10 +148,13 @@ export function AssistantView({ assistant, promises, promisesUnread, onStatus, o
           chatId={chatId}
           answers={answers}
           onJumped={() => field.current?.focus()}
-          empty={<StarterButtons mode={mode} starters={assistant.starters} onAsk={(text, asking) => void ask(text, asking)} />}
+          empty={onSetUp ? null : <StarterButtons mode={mode} starters={assistant.starters} onAsk={(text, asking) => void ask(text, asking)} />}
         />
-        {/* A chat being deleted: the box steps aside. */}
-        {!held && (
+        {/* A chat being deleted: the box steps aside. With no AI model set up, the way to set one up
+            stands in its place: a question would only fail. */}
+        {held ? null : onSetUp ? (
+          <NoModel text={strings.assistantNoModel} onSetUp={onSetUp} className="shrink-0 px-[var(--gutter)] pt-3 pb-6" />
+        ) : (
           <AssistantBox
             field={field}
             mode={mode}

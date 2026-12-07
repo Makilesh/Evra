@@ -21,12 +21,13 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 ## LLM
 
 - Paid LLMs (Gemini 3.8 Flash, others) — compare quality, latency, cost; paid tier only for real meeting content.
-- Bundled llama.cpp as an alternative to requiring an Ollama install.
+- Bundled llama.cpp as an alternative to requiring an Ollama install. Superseded for now: setup installs Evra's own copy of Ollama (DECISIONS 2026-12-05). Worth another look only if Ollama's size, updates or runner become a problem.
 
 ## Platforms and distribution
 
 - macOS (catap / Core Audio taps, macOS 14.2+) and Linux (PipeWire/PulseAudio monitor).
-- Installer, auto-update (Velopack), code signing, opt-in crash reporting.
+- Installer, auto-update (Velopack), code signing, opt-in crash reporting. The recommended approach is in `docs/superpowers/specs/2026-12-05-first-run-setup-design.md` §6: PyInstaller one-folder, Velopack per user, Trusted Signing or OV. Phase 2 of `docs/superpowers/plans/2026-12-05-first-run-setup.md`.
+- The installer's Start menu shortcut carries the taskbar ID (`APP_USER_MODEL_ID`) and `app.ico`, so a pinned Evra and its running window share one taskbar button (D27).
 
 ## Performance and quality
 
@@ -49,7 +50,6 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 - `.gitattributes`: `*.bat text eol=crlf`, `*.cmd text eol=crlf`.
 - Bridge: isolate JS event handlers (one throwing handler must not block others); document that `EventBus.emit` blocks and must not run on the GUI thread.
 - Test: assert the percent-encoded `file://` URL converts back to the same file.
-- **Before M3 renders transcript/LLM text:** set pywebview `ALLOW_FILE_URLS = False` and add a CSP to the built `index.html`.
 - **Packaging milestone:** lock DEBUG/devtools off in release builds; include the built UI in the bundle; full licence texts in the register; single-instance guard (M6).
 - sounddevice 0.5.6 raises a NumPy 2.5 DeprecationWarning (setting array shape) inside its callback path; watch for a sounddevice release before NumPy removes it.
 
@@ -105,8 +105,7 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 - Offer WASAPI-only microphones if one is ever missing from the picker.
 - Delete a meeting from the window (with its audio and keys, BUILD.md §8.2).
 - Mic picker: long names are cut by the picker's width; show the full name on hover or widen it.
-- Note chips: two citations at the same second (one per speaker) show two identical time chips; label them You/Them or merge.
-- Final-review minors (M3c): closing during "Stopping…" should wait for the transcript to drain before stopping the ASR worker; closing while capture opens can keep an empty meeting; add a `seq` to `recording.state` so stale events are ignored; buffer live lines that arrive before the open meeting has loaded; restore note progress after a window reload; harden the service's `emit` and start the level ticker before announcing "recording"; give crash-recovered meetings a length from their last utterance; rename: keep edits on blur and say when a title is refused; avoid the brief "No note yet" flash after `note.ready`; check the mic name before first-use loading; catch bridge errors in Stop and Write note.
+- Final-review minors (M3c): closing during "Stopping…" should wait for the transcript to drain before stopping the ASR worker; closing while capture opens can keep an empty meeting; add a `seq` to `recording.state` so stale events are ignored; buffer live lines that arrive before the open meeting has loaded; restore note progress after a window reload; harden the service's `emit` and start the level ticker before announcing "recording"; rename: keep edits on blur and say when a title is refused; avoid the brief "No note yet" flash after `note.ready`; check the mic name before first-use loading; catch bridge errors in Stop and Write note.
 - HC3 follow-ups (2026-10-02): when "No system audio arrived", log which render endpoint each app's audio session is on (device and process names only; `spikes/audio_sessions.py`) so a repeat of the 17:35 silent-loopback call can be diagnosed; teach speech recognition the owner's and contacts' names (sherpa-onnx hotwords / contextual biasing) — "Makilesh" was heard as "Maggie"/"Magiless".
 
 ## M3 finish follow-ups (2026-11-07)
@@ -139,6 +138,7 @@ Each one arrives with its feature, never before it (DECISIONS: Settings, first s
 - Templates (M5), hotkeys and start with Windows (M6), People (M4).
 - Live transcript off for slow PCs: record now, transcribe after. `live_transcript` is already in the settings file.
 - After a theme switch, WebView2's background behind a resizing window keeps the startup colour until the next start.
+- The note model list leaves out only Evra's own search model (2026-12-06). Leave out every model that cannot write text, going by what Ollama says each one can do. Spike Ollama's reply before relying on it.
 
 ## Asking, later (2026-11-26)
 
@@ -153,14 +153,11 @@ Each one arrives with its feature, never before it (DECISIONS: Settings, first s
 - **Asking timeout covers the pre-read:** the 180-second asking timeout also applies to the pre-read, so a cold read of a long call on a slow GPU could time out.
 - **Refused pre-read not retried:** a pre-read refused because another one is running is not retried.
 - **Long calls read a full excerpt every time:** with meaning, every window scores above zero, so each question on a 2-hour call reads 8,200–9,050 tokens, against 0–8,700 by words alone. Follow-ups take a median of 7.5 s in all against 5.9 s (the windows themselves are now embedded once per meeting; DECISIONS "Long-call asking reads by meaning"). A score cut-off could let a question that words match narrowly read fewer lines.
-- **An answer from your notes shows no quote:** asking reads the typed notes (RB1) and A0 asks for them to be cited as `user`, but `question_view` never computes `user_quote` (`services/views.py:152`), and `question.updated` uses the same view (`services/ask.py:235`). So an answer point that cites only `user` shows no time tab and no quote; the same point in the note shows the owner's line. Compute `user_quote` there from the meeting's lines, as the note does (RB40, RB61).
 - **A cached embedder keeps its first settings:** an asked meeting's embedder (two are kept, `services/ask.py:205–216`) keeps the provider it was made with, so a change to `ollama_url`, `keep_alive` or `timeout` in the settings file reaches that meeting only once it is evicted or Evra restarts. None of them is in the Settings UI.
 
 ## Complete notes, later (2026-11-27)
 
-- **A list that couldn't be made:** when A4, A5 or A6 still returns invalid JSON after its repair (or runs out of room), its section of the note is simply empty, and only the log says so (`note_items_failed`, with the kinds). Say in the note that Evra couldn't list them, with a way to try again.
 - **A note of the lists alone:** when A1's JSON fails even after its repair, the note is built from the action items, decisions and open questions (BUILD.md §9.1). `evra note` says so; the window shows the lists without saying the summary and discussion couldn't be written.
-- **Say when a part of a long call couldn't be read:** a part whose digest (A2) is still invalid JSON after its repair, or runs out of room, is left out, so the note silently misses about 10 minutes; only the log says so (`note_part_failed`, with the part's number and the reason). Say it in the note, with a way to try again (DECISIONS "Long calls: single pass up to 60 minutes, then parts").
 - **Digest windows while recording:** Parts take about 5 s per minute of call (623–637 s for 2 hours): digest parts while recording. Written in parts, a 60-minute note takes about 5 minutes (7 parts of 23–44 s, then A3 about 92–96 s; 304–317 s in all, measured again 2026-11-27), over three times §9.5's 1.5 minutes. So calls up to an hour stay one pass (79 s with the model loaded, 113–115 s with its load; with 12 typed notes 69–107 s, since the budget moved to 28,400), and only longer ones, or ones past the budget, use parts. Read each part once its 10 minutes are recorded, so only the last part and A3 are left after Stop; then parts could start earlier than an hour (DECISIONS "Long calls: single pass up to 60 minutes, then parts").
 - **A3's note runs long:** A3 copies most digest points (45–68 kept at 45–120 min): a long call needs a combine that compresses (two rounds, or a per-section cap the model plans for), measured on a 3-hour call; a schema cap was ruled out because it cuts the note's later topics silently.
 - **Combine in rounds when the digests don't fit** (calls over about four hours): A3 reads every part's digest in one prompt, so a call whose digests together pass the context budget fails `too_long`. Combine the parts in groups first, then the groups.
@@ -196,7 +193,6 @@ Each one arrives with its feature, never before it (DECISIONS: Settings, first s
 - **Deleting a meeting must reach its briefs:** deleting a meeting (BUILD.md §8.2, not built yet) must also delete or rewrite the briefs that cite it. `brief` has no foreign key to `meeting`, because a brief's meetings are a JSON list. Until then the page drops a missing meeting's link, but the point's text stays.
 - **A13 v3 on more 1:1s:** v3 was measured on one synthetic person, with two 1:1s and with one (DECISIONS "Prep brief A13 v3"), and at temperature 0 its runs repeat. Check over a few weeks of real 1:1s which promises it raises (it picks the ones due soonest), and whether a promise carried over from the meeting before is raised often enough.
 - **The "1:1 with " lead is cut from `withPerson("")`** (`MeetingView.tsx`): correct in English, but a language may put the name first. It needs a string of its own when the i18n layer (BUILD.md §8.4) comes.
-- **A task with no owner can inherit Not a promise:** when a note is written again, a task that repeats one set aside takes its status (`store/items._carried`), even when the model gave it no owner. It is then hidden from its note, and the Set aside section doesn't list it, since a task with no owner is not a promise (DECISIONS "A promise set aside can be put back"). List it there too, or carry `dismissed` only to a task that still has an owner.
 - **`index.css` is 643 lines,** past the ~500 guide (it was 606 before the tab strip's rules). Move the meeting view's rules (the head, tabs, sheet and transcript rows) into a file of their own, keeping their order in the components layer.
 - **The tab strip's two thresholds** (35rem and 33rem, `index.css`) rest on the English strings' and the bundled fonts' measured widths, with at least 11px to spare for a four-digit line count. Measure the strip again when the strings are translated (BUILD.md §8.4) or a font changes.
 - **`tabular-nums` does nothing on the body font as shipped:** Libre Franklin's latin subset seems to lack the `tnum` glyphs, so digits keep their own widths (the line count, the date line, the rail's count, the meeting list's times). A build with `tnum` goes through the licence gate.
@@ -228,8 +224,47 @@ The spec is `docs/superpowers/specs/2026-12-01-assistant-page-design.md`; the de
 - **The topic bar on real meetings:** `TOPIC_MIN_SCORE` 0.85 was calibrated on the synthetic fixture alone (absent topics up to 0.81, present from 0.87), a thin margin. Recalibrate on the owner's real meetings, as `calibrate_semantic` does for the meaning check.
 - **Files over about 500 lines:** `assistant/reply.py`, `services/assistant_reply.py`, `services/assistant.py`, `frontend/src/bridge.ts` and `frontend/src/index.css`. The seams: reply.py's General path and fold into their own module; assistant_reply.py's live view and seq; assistant.py's warm-up (prepare and prefill); bridge.ts's Assistant types; index.css's Assistant page rules.
 - **Topics by words alone:** without the embedder the bar is 0.5, and some present questions score under it (q33 0.46, q23 0.16 on its own meeting), so they answer "nothing on this". Dropping the scope's label names lifts standalones (q33 0.30 → 0.46) but not enough; a second look at the words-only score is needed if the embedder is ever off for long.
-- **Seen in the window (step 1):** due words show as said ("today", "Thursday") on old meetings' rows, here and on the Promises page, and could show their date once `due_on` has one; the model's titles can repeat a word ("Outage duration duration") or lower-case a name ("Payments api"); at 1100 px "More detail" wraps onto its own row; Ask in General stays after it is used.
+- **Seen in the window (step 1):** due words show as said ("today", "Thursday") on old meetings' rows, here and on the Promises page, and could show their date once `due_on` has one; at 1100 px "More detail" wraps onto its own row; Ask in General stays after it is used.
 - **Not planned (spec §10):** anything on the network (web search, page fetch, cloud models, mail, calendar sync; C11a), memory the model writes (C12a), personas, a prompt library, artifacts or code execution, and a second model.
+
+## First-run setup, later (2026-12-05)
+
+The spec is `docs/superpowers/specs/2026-12-05-first-run-setup-design.md`; the decisions are DECISIONS 2026-12-05.
+- **Pin the Ollama models.** Setup pulls a model by its tag, and the Ollama library republishes tags. gemma4:12b pulled on 28 September and on 5 December are different builds: new weights and projector blobs, plus a draft model (`draft_num_predict` 3). Pin each model's manifest digest in `models.yaml`, as the engine's files are pinned, and check it after the pull.
+- **Measure on real cards.** The thresholds rest on the memory each model used on the dev PC's 12 GB card. Emulating a smaller card with `OLLAMA_GPU_OVERHEAD` had no effect on Ollama 0.34.4. Needed: real 8 GB and 6 GB NVIDIA cards, an AMD card and an Intel Arc card (both through Vulkan), and a 16 GB PC without a graphics card.
+- **Best partly on the card for 8–10 GB cards,** offered (not suggested) once its speed there is measured. Today those cards get Light, and can't choose Best.
+- **A middle profile** for 8 GB cards, once a 7–9B model writes an hour-long note within the reply limit. qwen3.5:9b didn't (cut off past about 40 minutes in one pass, and in the combine step for an hour in parts). Tuning A1 and A3 for it is the other way.
+- **ROCm for AMD cards** if it measures faster than Vulkan there (Ollama's ROCm build is a separate, larger download).
+- **Arm64 PCs** get transcripts only: Ollama's Windows GPU build is x64.
+- **The check's place with draft models:** `/api/ps` reports a gemma4 model with a draft as mostly off the card. Read the card's own counter where there is one.
+- **Model housekeeping:** remove the models of a setup the owner left (asked first), choose the models folder, clean up partial downloads Ollama keeps (`OLLAMA_NOPRUNE`).
+- **Light's Assistant and topics never discussed:** qwen3.5:4b's plan call took all six such questions as General ones or asked back (gemma4:12b: six of six searched, then "not found"). Fix it with a code rule (a My meetings question naming nothing in any list is searched before it is called General) or a plan-call prompt measured on it; also its dates (4/6) and exact lists (12/20).
+- **Switch engines in Settings** (the owner's Ollama or Evra's own), and resume a stopped run after Evra restarts.
+- **A setup run while recording:** a run started from Settings goes on while the owner records, so the check's model load can compete with a note for graphics memory. Hold the check until the note is written.
+- **Ollama version bumps:** re-pin with `tools/pin_engine.py`, re-measure the profiles, and move the minimum for the owner's Ollama with it.
+
+## The welcome, later (2026-12-05; a card in the main window since 2026-12-06)
+
+The decision is DECISIONS 2026-12-06, "The welcome moves inside the main window".
+- **Give the note model the owner's name.** The transcript and the note still say You. Measure first whether naming the owner in the prompts changes the notes, and how a misheard name in the transcript is handled (PROGRESS, 2026-10).
+- **Tell a blocked microphone from a quiet room.** A quiet room here measured −96.5 dBFS, with no block of exact zeros. Measure what Windows sends when it keeps desktop apps from the microphone (exact zeros, or an error); if the two differ, the check can say which it is.
+- **Remember where the main window was** and its size, and open it there.
+- **Voice enrolment and the retention choice** belong on the welcome card when they come (BUILD.md §8.4, M4).
+- **The smallest window:** shrunk to 720×480 during the welcome (a 706×443 page), the card is 658×395. Setup's bar then takes two rows and the choices scroll from their first line. Letting the bar drop the download size there (each choice shows its own) would keep it to one row.
+  - The rail's fine print (where the files come from) is out of reach there. Measured in the real window: the card ends at 419px, the steps at 400, and the fine print runs from 400 to 502 in a rail that doesn't scroll. Letting the rail scroll would fix it without making the card bigger.
+- **A screen shorter than the window.** The main window opens 1100×720, which is taller than the work area of a 1920×1080 screen at 150% (672 logical pixels above the taskbar). Its bottom, and the card's last few pixels, would sit under the taskbar. This predates the card, but the first run now depends on it. Shrink an oversized window to its work area when placing it, and run the welcome on such a screen. Untested: this PC's work area is 1707×1019.
+- **A work account's "Last, First" name** is offered as Windows gives it, so the greeting would read "Rivera, Sam, press Record…". Skip names with a comma or brackets, or turn a lone "Last, First" around.
+- **Where Windows finds the name.** On a PC joined to a work domain, Windows may ask its domain controller for the display name, and off that network the answer may take seconds. Evra sends nothing either way, but the bridge's "a local call" wording needs a spike on such a PC.
+- **The review's smaller items (2026-12-06):**
+  - Under `--debug`, Ctrl+J opens WebView2's downloads panel over the card: the card's guard returns before the shortcut's `preventDefault()`.
+  - With no greeting (a first run on a folder that has meetings), the focus falls to the page when the welcome leaves. The greeting's own focus moved to a layout effect on 2026-12-06, after its test failed under load.
+  - About ten effects still move the focus in a passive effect (Settings' and setup's headings, the meeting's tabs, the notepad, the chat list, among others). Two of that pattern failed under load, 5 runs in 72, until they became layout effects (2026-12-06): the greeting's, and the name editor's return to its button. The rest can race the same way whenever their update comes from a timer or a reply rather than a click.
+  - DESIGN.md's type scale ("Cover name") still gives it as 120px; it is `clamp(5.5rem, 11vw, 7.5rem)`, as the "Welcome card" section says.
+  - Untested: a saved name arriving after Windows' name replaces a draft that is still Windows' name; and the leave that ends on the scrim's own `animationend`.
+  - `AssistantBox.test.tsx` timed out at 5 s in two of the reviewer's three full vitest runs ("starters show only with data"), then knocked over the next test. It passes alone, and in every `check.py` run here.
+
+## Fix-now follow-ups (2026-12-06)
+- **Coarser date groups in the rail:** day headings for the last week, then "Previous 30 days", then one heading per month ("October 2026"), as Apple Notes does. Every date outside the current year shows its year since 2026-12-06, so no two days share a heading, but a long list still has one heading per day.
 
 ## From the competitor review (2026-11-10)
 The full list (100 features, with links) is in `private/research/reports/`.

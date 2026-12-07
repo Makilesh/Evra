@@ -25,6 +25,11 @@ FORM: Steno pad, 3rd of 7 on my list, assigned by the roll. Raises kept: one rea
 
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
 
+## Extensions under this contract
+
+- First-run setup (2026-12-05): extended inside this world under the contract above, with no direction round and no new roll (the seed stands). Evra's first sheet: a rail tracking the way through setup, each setup measured against this PC with a fit meter, the steps drawn on the rule, and the end stamped. "Provenance as one mark" widens to a stamp family, each one Evra vouching for something on this PC (the note, the suggested setup, the finished setup). See DESIGN.md "First-run setup" and DECISIONS "D19 extended".
+- The welcome (2026-12-05, a window of its own; a card in the main window since 2026-12-06): extended inside this world under the same contract, with no direction round and no new roll. It opens on the pad's cover in the rail's green with the rule down it. Get started lifts the cover over the top (its signature motion), then the owner's name (from Windows' when none is saved) and theme, a microphone check whose meter is the rule's detents on their side, and setup's own pages on a seven-step rail. Since 2026-12-06 it is a 920×620 card over the dimmed, inert app, edged by a 1px rail-edge line rather than a shadow (the Flat Pad Rule's one exception), and it leaves as its scrim fades. See DESIGN.md "Welcome card" and DECISIONS "The welcome moves inside the main window".
+
 ## Unresolved
 
 - Per-meeting talk rhythm glyphs in the rail need a bridge field (not in list_meetings today).

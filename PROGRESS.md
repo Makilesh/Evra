@@ -2,6 +2,130 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-06 — The research's "fix now" bugs (branch `fix-now`)
+
+- **Asked for:** the ten bugs and silent failures the whole-product research marked "fix now", each with a test that failed first. The branch is cut from `first-run-setup`, since some of them exist only there. Built without a review gate, as the owner asked; they review the finished branch.
+- **Fixed** (one commit each):
+  - The greeting listed Ctrl K and Ctrl , but not Ctrl J, the Assistant's chord, which came later. It now lists the rail's three chords in the rail's order.
+  - Dates had no year. A meeting from last November read as this November's, and the rail groups by heading, so two days with the same weekday and date, years apart, shared one heading. A date outside the current year now shows its year in five places:
+    - the rail's headings;
+    - the meeting's date line and its copied note;
+    - the chat list;
+    - the Assistant's rows;
+    - the Assistant's ranges ("1–30 Nov 2025").
+
+    The tests read dates against a pinned today: the whole suite passes with the clock set to mid-2027.
+  - A point citing two lines said in the same second, one each side, showed two identical time tabs. It now shows one tab per time, which jumps to the earlier line; the lines beside the point still show both. Notes and Ask answers share the row, so both are fixed.
+  - A note written again could hide a task for good. If it repeated a task set aside as not a promise but named no owner, it took the earlier task's Not a promise. Its note then left it out, and Set aside, which lists only promises, didn't list it either. Not a promise now carries only to a task that is still a promise; the ownerless repeat stays open in its note (DECISIONS, "A promise set aside can be put back").
+  - An Ask answer's point from the owner's typed notes showed no quote and no time tab, where the same point in the note quotes the owner's line. The answer's points are now drawn as the note's are, by one shared view, in the meeting's list of questions and in the event that brings an answer.
+  - A note could lose a list or ten minutes of a long call without a word: a list whose JSON still failed after its repair left its section empty, and an unreadable part was left out, both only in the log. The stamp also counted the points checked, never the ones removed. The generation now keeps what was left out (migration 0006, `missing_json`), the note opens with "Part of this note is missing" and Try again, and the stamp says how many points the check removed (a repeat merged into its task is not one).
+  - A recording cut short by a crash or a forced close became `failed` with nothing said, and its length ran to when Evra next started, which can be days later. It now ends at its last line, and its page says "This recording stopped at 14:03, when Evra closed. Its transcript up to then is kept."; Write note is offered as for any meeting without a note.
+  - Rows that couldn't be told apart, and titles with known defects. Two "Weekly 1:1" rows read the same, and a meeting with no note looked like one with a note. A row now adds who a 1:1 was with, and "No note" when there is none and none is on its way. The model's titles could repeat a word ("Outage duration duration") or lower-case a name ("Payments api"). A word repeated in a row is now kept once. A word the model lower-cased gets its casing back from the note the title was written from, but only where the note shows it is a name or an acronym. A rename by the owner is never touched, as before.
+  - With no AI model set up ("Set up later" or "Transcripts only"), the Ask tab and the Assistant took a question and failed only after it, and the Promises page said action items from 1:1s show up there, which they never would. Both now say before anything is typed that asking needs an AI model, with Set up AI models where the form was, and warm no model. An empty Promises page says promises come from notes, with the same button.
+  - The built page had no Content Security Policy, and WebView2 still had file access from `file://` pages, both open since M0 though the window now shows transcript and model text. The build now adds a policy: the page's one script by its hash, nothing from anywhere else, the network included, and eval for pywebview's bridge. File access is off. In the real window: the bridge works, a fetch is refused, and the fonts load (DECISIONS, "The built page's Content Security Policy").
+- **Found and fixed on the way:**
+  - A fresh review of the whole branch (2026-12-07) found two Important issues, both fixed, each with a test that failed first:
+    - The stamp's removed count included a task said twice and merged into one, and it said "not in what was said" of points removed for other reasons. It now counts only points taken out, and reads "3 points removed by the check".
+    - Collapsing a repeated word also caught real titles: "Week 1 1:1", "Check-in in Q3", and names like "Bora Bora". Only a whole word said twice in lower case is now kept once.
+
+    Its minors fixed too:
+    - A capital after a colon in a note no longer passes as a name.
+    - An answer is kept if the typed lines can't be read after it.
+    - A missing list is named under any template.
+    - With no model, an answer's own asks wait.
+    - A long rail row stays on one line.
+
+    One minor is kept as it is: a recording cut before its first line ends where it started.
+  - Two focus tests failed under load: 5 runs in 72, 24 at a time. One was the greeting's; the other was the name editor's return to its button. Both moved the focus in a passive effect. When the update comes from a timer or a reply rather than a click, React runs that effect a task after the commit, so for a moment the focus was on the page. Both now move it in the commit, as the cover's Get started does: 0 runs in 72 failed.
+
+## 2026-12-06 — The app icon and the rail's wordmark (branch `app-icon`, from `main`)
+
+- **Chosen:** after three rounds of options (a letter E, the whole name in a script, then Brush against six brush scripts), the owner chose Brush in the Forest colours (W3 C1). DECISIONS D27.
+- **Built** (0376c8f): the lettering redrawn from Yellowtail (Apache-2.0): the E's tail runs on into the v, the E's middle stroke is longer, the r and the a sit closer to the v. `src/evra/ui/app.ico` has 14 sizes: the E alone below 64 px, the whole name from 64 px up. The window passes it to pywebview and takes its own taskbar ID; the licence gate lists artwork, and the register names the font.
+- **Checked:** in the real window at 150% scaling, the title bar carries the 24 px E and the window's large icon (the taskbar's) is the 48 px E; Windows PowerShell's .NET Framework loads the 16, 24, 32 and 48 px frames exactly.
+- **The rail's wordmark** (this entry's commit): the owner saw the top of the rail both ways (R1, the brush lettering; R2, as it was), drawn from the built interface, and chose R1. DECISIONS D28. The rail draws the name in the icon's lettering, 35px tall, read out as the app's name; the claim sits 9px below it, so everything under it moves down 8px. The built interface, rendered in both themes, matches the preview the owner approved; the licence register's Yellowtail row names both files.
+- **Checks:** `tools/check.py`'s steps all pass for both commits (Smart App Control blocks the main checkout's venv python, so the Python steps ran on uv's base interpreter with the venv's packages).
+- **Next:** the owner checks the taskbar button; an installer shortcut with the same taskbar ID.
+- **Merged with `fix-now`** (2026-12-07, branch `integration`): first-run setup's rail and the welcome card's cover draw the name too, the cover at 72px to 100px tall with the window. Seen in the real window on a fresh first run (capture deleted).
+
+## 2026-12-06 — The note model list no longer offers the search model (branch `first-run-setup`)
+
+- **Found** by the whole-product research. Settings → Note model listed every model in Ollama, and setup puts the search model (`qwen3-embedding:0.6b`) into that same Ollama. The search model only embeds: chosen as the note model, every note after it would fail.
+- **Fixed** (this entry's commit): `note_models()` leaves the search model out, under either name Ollama may list it by. That rule is `listed_names`, now shared with the cloud-model check: a name without a tag is listed as `:latest`.
+- **Still to do:** embedding models the owner pulled themselves still show. Telling those apart needs Ollama's own word on what each model can do (BACKLOG, Settings).
+
+## 2026-12-06 — The welcome moves inside the main window (branch `first-run-setup`)
+
+- **Asked for:** the welcome inside the app "like the other apps do", researched first. Of the placements shown, the owner chose a card over the app, and the name box starting from the name Windows has. Built without a review gate, as the owner asked; they review the finished branch.
+- **Built** (commits de4d3a7..this entry's):
+  - Python opens one window, its main one, first run or not (`open_main_window`). The bridge's window calls are gone. `guess_owner_name` returns the display name Windows has for the owner, tidied, and never an email address or a domain sign-in.
+  - The page: `WelcomeCard`, a modal dialog over the dimmed, inert app, with the cover, the name and theme, the microphone and setup's pages as before. The app's shortcuts wait for it; it leaves as its scrim fades, and the focus goes to the greeting.
+  - The name box starts from Windows' name, all of it selected, with a line saying where it came from. A saved name is never replaced (Windows isn't asked), nor one typed before Windows answers.
+- **The real window** (a fresh data folder at 150%; captures of Evra's window only, deleted after): at 1100×720 the card is 920×620, centred in the 1086×683 page, with the focus on Get started. Ctrl+J and Ctrl+, opened nothing behind it. The name came in from Windows, selected, and typing replaced it. Then the microphone (open about 6 s, nothing kept) and setup, in light and dark. On Set up later the scrim faded over 260 ms and the focus went to "Sam, press Record when the call starts." At 720×480 (a 706×443 page) the card is 658×395.
+- **Found and fixed on the way:**
+  - The cover focused Get started a task after the card was drawn, so for a moment the dialog showed with the focus outside it; its test failed now and then (60 repeats: failed). It now takes the focus in the commit that shows it (60 repeats: passed).
+  - In a narrow card the microphone meter's 28 detents (442px) overflowed the sheet, which then scrolled sideways. The detents keep their size and only the gaps close up (3.1px at the smallest window).
+  - Setup's scrollbar ran into the card's rounded top corner. The scroller now starts 12px down, with as much less padding, so the page doesn't move.
+- **Left for later** (BACKLOG): at the smallest window setup's bar takes two rows and the choices scroll from their first line.
+- **Docs:** DECISIONS "The welcome moves inside the main window" (the window's entry marked superseded), DESIGN.md "Welcome card", BUILD.md §8.4, BACKLOG "The welcome, later".
+- **Next:** the owner's review.
+
+## 2026-12-05 — The welcome window (branch `first-run-setup`)
+
+- **Asked for:** "when first setup, their name and something like a separate window upfront sorta like how they do it in other apps". Built without a review gate, as the owner asked; they review the finished branch.
+- **Built** (this entry's commit):
+  - `AppWindows`: on first run a frameless, fixed 920×620 welcome window instead of the main one. Its end opens the main window hidden, shows it once its page has drawn, then closes the welcome window. A failure keeps the welcome window, and closing it during the handover closes Evra.
+  - Both windows are centred before they show, the main one where the welcome window was.
+  - The owner's name in settings (`owner_name`), set in the welcome window and in Settings' new Your name row; the main window's first page greets by it.
+  - The microphone check (`MicCheck`): levels only, on the recording meters' scale, stopped by a recording, by Evra closing and by the page leaving. The bridge has `check_mic`, `stop_mic_check`, `choose_mic`, `open_mic_settings`, `open_app`, `page_ready`, `minimize_window` and `close_window`.
+  - The page: the cover, the name and theme, the microphone with its meter, then setup's own pages on a seven-step rail. `SetupView` is split into its page and its rail for it.
+- **The real windows** (a fresh data folder at 150%; captures of Evra's windows only, deleted after): the cover, the name, the microphone and setup, in light and dark. The drags, Minimize, Set up later, and the main window opening where the welcome window was.
+- **Found and fixed on the way:**
+  - pywebview leaves a frameless window short by Windows' frame: 905×583 for 920×620 at 150%, which put it under the 600px short layout. It is now sized again before it shows.
+  - pywebview asks WinForms to centre a window too late, so Windows cascaded every window, 38 px further each time. Both windows are now centred.
+  - A stop of the microphone check could overtake the check it ends, leaving the microphone open through setup. The calls now go one after another, with a test that holds the check open.
+  - The quiet-microphone notice read as a fault in a silent room: this laptop's microphone measured −96.5 dBFS in silence. It now says only that Evra hasn't heard anything yet.
+- **The finish review** (a fresh reviewer, against the contract, DESIGN.md and the captures) said ship with three fixes, all made and checked in the real window:
+  - The cover didn't lift; it was cut. `clip-path` tweens only between two shapes of one kind, and the lift went from the cover's `none`, so it flipped at half way: on the house ease-out curve, within 80 ms. Sampled in the page, it now lifts 64% by 126 ms and 98% by 404 ms.
+  - The setup choice showed one setup of three: the window is a fixed 620px, just over the 600px at which the rows close up. The welcome window's sheet now closes up as a short window's does (a `welcome:` variant), and Best and Light are both in the first view.
+  - The meter's empty squares were too faint (1.9:1 on the pad). They are now rule green at 80% (3:1 or more in both themes). In the dark capture three were lit by the room.
+  - Its nits, weighed: Get started keeps its focus ring at launch (Enter starts); the hearing check stays forgiving, counting loud moments in all, and DESIGN.md now says so; the meter can't freeze lit, since Python sends a level, 0 when silent, every 1/15 s; the shared Banner keeps its layout; the Python icon on the main window waits for the app icon.
+- **Docs:** DECISIONS "A welcome window opens first", DESIGN.md "Welcome window", BUILD.md §8.4, BACKLOG "The welcome window, later".
+- **Next:** the owner's review.
+
+## 2026-12-05 — First-run setup (branch `first-run-setup`)
+
+- **Asked for:** a first run that needs no Python, Node, Ollama, terminal or model names. Evra looks at the PC, suggests the setup it runs well, downloads only that once the owner agrees, checks that it works, and opens ready to record. The owner asked for it to be built without a review gate, and reviews the finished branch.
+- **Built** (`20d4b2e`, `dffb43d`, `c95485e` and this entry's commits):
+  - the hardware probe and an Ollama admin client;
+  - Evra's own copy of Ollama: a job object; a port Windows picks, with the listener checked; none of the owner's `OLLAMA_*` settings;
+  - the engine installer: Ollama 0.34.4, file by file, against SHA-256 pins;
+  - the catalogue, the suggestion and the check;
+  - the setup service, the bridge and `evra setup`;
+  - one engine for every service, which fails as `engine_down` when missing;
+  - a long call's cut-off one-pass note read in parts;
+  - the setup page, and Settings' AI models row;
+  - transcripts only, chosen or put off, keeps its promise: a recording writes no note and warms no model. The note tab says why and offers "Set up AI models", and Settings has no Note model row.
+- **Measured** (DECISIONS "First-run setup profiles"; all through Evra's own engine):
+  - **Memory** of five note models at 16K and 32K, from the card's own counter.
+  - **Notes, asking and the Assistant**, on the card and on the processor alone:
+    - Best stays gemma4:12b. It gives the more reliable answers: 54 of 60 Assistant questions planned right against 47, and 6 of 6 absent topics answered "not found" against 0.
+    - Light is qwen3.5:4b. Its notes are close to Best's: the hour 69% / 85% against 23–54% / 62–85%.
+    - No middle profile: qwen3.5:9b's hour is cut off, gemma4:e4b covers less, and granite4.2:3b fails the hour.
+  - **Found along the way:**
+    - The Ollama library republished gemma4:12b since September (new weights, a draft model), and today's build isn't repeatable at temperature 0.
+    - `OLLAMA_GPU_OVERHEAD` can't emulate a smaller card on 0.34.4.
+- **The real window:** on a fresh data folder, the setup page in light and dark, at 760×640, and Settings after "Set up later" (captures of Evra's window only, deleted after).
+- **Redesigned** after the owner's first look ("very plain"), as Evra's first sheet (DECISIONS "D19 extended"):
+  - a rail of its own, with the way through setup on a rule drawn as it goes;
+  - This PC's facts with icons, and each setup measured against them with a meter of the graphics memory (or memory) it needs, how quick a note is there, and why it can't run when it can't;
+  - the page's actions in a bar that stays in view (the Set up button had fallen below the fold);
+  - the steps drawn on the rule as each part arrives, the total in the timer's figures, and the end stamped "Set up on this PC" with the model and where it runs;
+  - motion only where it is allowed: the stamps press in, meters fill, checks draw in, the rule draws on;
+  - checked with a stand-in bridge at 1084×681 and 704×441, light and dark, with reduced motion, in every phase.
+- **Docs:** the spec and plan (2026-12-05), three DECISIONS entries, BUILD.md D4, D6 and §6, DESIGN.md "First-run setup", CLAUDE.md, the README, and BACKLOG "First-run setup, later".
+- **Next:** the owner's review. Then, if scheduled, the installer (plan Phase 2) and measurements on real 8 GB, 6 GB, AMD and Intel cards (Phase 3).
+
 ## 2026-12-04 — The Assistant page, step 1: built and measured (branch `assistant-page`)
 
 - **Built** (fedf42e..5e12f45 and this entry's commit): migration 0005 with `due_on` (c599d5b); chats kept in the database or in memory (3a4dd09); a streamed chat call with Stop (880c1c6); every prompt in one order, counted, old turns folded (44eafee, S20); General answers streamed (c04d2d3); list answers, slash commands and starters (867e8a9); topic, detail and catch-up answers, checked (34459b2, 7c5a0db); one reply, planned and answered by code (078c0d4); choices and chips (8664d70); the service and bridge, People leaving the backend (b6497b9); an answer's steps (8d7d210); DESIGN.md's Assistant section (45dba10); People leaving the window and the "with" control's rename and remove (6c0d9ad); the page (4ee7bf3, 5aca904, a8c0fe9, fce720e, 0744a36, d1bae0e, 2daab0a).

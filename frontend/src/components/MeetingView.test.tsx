@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { NoteLine, Person, Question } from "@/bridge";
 import { MeetingView } from "@/components/MeetingView";
-import { DETAIL, MEETING } from "@/test/fakeApi";
+import { DETAIL, MEETING, TODAY } from "@/test/fakeApi";
 import type { RenameRefusal, WithRefusal } from "@/usePeople";
 
 const PRIYA: Person = { id: "p1", name: "Priya" };
@@ -28,6 +28,7 @@ function view(extra: Partial<Parameters<typeof MeetingView>[0]> = {}) {
     onSetPerson: vi.fn(async (): Promise<WithRefusal | null> => null),
     onRenamePerson: vi.fn(async (): Promise<RenameRefusal | null> => null),
     onRemovePerson: vi.fn(async () => true),
+    now: () => TODAY.getTime(),
     ...extra,
   };
   return { props, ...render(<MeetingView {...props} />) };
@@ -176,6 +177,31 @@ it("shows the title, then the day, time, length and kind of meeting", () => {
   view();
   expect(screen.getByRole("heading", { level: 1, name: "Weekly 1:1" })).toBeInTheDocument();
   expect(screen.getByText(/^Mon 28 Sept? · 13:51 · 12 min · 1:1$/)).toBeInTheDocument();
+});
+
+it("says when a recording was cut short by Evra closing, and that its transcript is kept", () => {
+  const { unmount } = view();
+  expect(screen.queryByText(/stopped at/)).toBeNull();
+  unmount();
+  view({ detail: { ...DETAIL, meeting: { ...MEETING, state: "failed" } } });
+  expect(screen.getByText("This recording stopped at 14:03, when Evra closed. Its transcript up to then is kept.")).toBeInTheDocument();
+});
+
+it("stamps how many points the check removed, when it removed any", () => {
+  const { unmount } = view();
+  expect(screen.queryByText(/removed/)).toBeNull();
+  unmount();
+  view({ detail: { ...DETAIL, note: { ...DETAIL.note!, dropped: 3 } } });
+  expect(screen.getByText("3 points removed by the check")).toBeInTheDocument();
+});
+
+it("gives a meeting of another year its year, on the page and in the copied note", async () => {
+  const lastYear = { ...MEETING, started_at: new Date(2025, 8, 28, 13, 51).getTime() };
+  view({ detail: { ...DETAIL, meeting: lastYear } });
+  expect(screen.getByText(/^Sun 28 Sept? 2025 · 13:51 · 12 min · 1:1$/)).toBeInTheDocument();
+  const writeText = mockClipboard(async () => undefined);
+  await userEvent.click(screen.getByRole("button", { name: "Copy as Markdown" }));
+  expect(writeText.mock.calls[0][0]).toMatch(/^# Weekly 1:1\nSun 28 Sept? 2025 · 13:51 · 12 min · 1:1\n\n/);
 });
 
 it("names who the 1:1 was with", async () => {

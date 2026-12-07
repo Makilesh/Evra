@@ -76,6 +76,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     titles.add_argument("--model", default=None, help="Ollama model (default: settings llm.model)")
     titles.add_argument("--data-dir", type=Path, default=None, help="keep all app data here")
+    setup = commands.add_parser("setup", help="check this PC and set up the AI models")
+    setup.add_argument(
+        "profile", nargs="?", default=None, help="a setup to download and check (see the list)"
+    )
+    setup.add_argument("--data-dir", type=Path, default=None, help="keep all app data here")
     return parser
 
 
@@ -115,6 +120,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         from evra.paths import resolve_paths
 
         return ask_command(args, resolve_paths(args.data_dir))
+    if args.command == "setup":
+        from evra.paths import resolve_paths
+        from evra.setup.cli import setup_command
+
+        return setup_command(args, resolve_paths(args.data_dir))
     parser.print_help()
     return 0
 

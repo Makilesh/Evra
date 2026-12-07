@@ -116,7 +116,9 @@ function MeetingMeta({ meeting, live, writing }: { meeting: MeetingSummary; live
       </span>
     );
   }
-  const when = [formatTime(meeting.started_at), formatDuration(meeting.duration_ms)].filter(Boolean).join(" · ");
+  // who a 1:1 was with tells two "Weekly 1:1" rows apart
+  const who = meeting.with_name ? strings.rowWith(meeting.with_name) : "";
+  const when = [formatTime(meeting.started_at), formatDuration(meeting.duration_ms), who].filter(Boolean).join(" · ");
   if (writing) {
     // The rail's green block and the pad already say it in words; here a green pip is enough.
     return (
@@ -127,5 +129,11 @@ function MeetingMeta({ meeting, live, writing }: { meeting: MeetingSummary; live
       </span>
     );
   }
-  return <span className="text-[13px] leading-[18px] text-chip-ink tabular-nums">{when}</span>;
+  // a meeting with no note, and none on its way, says so
+  const bare = !meeting.has_note && meeting.state !== "processing";
+  return (
+    <span className="truncate text-[13px] leading-[18px] text-chip-ink tabular-nums">
+      {bare ? [when, strings.rowNoNote].join(" · ") : when}
+    </span>
+  );
 }

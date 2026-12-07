@@ -173,3 +173,27 @@ def test_a_point_from_a_paste_alone_quotes_the_paste(conn: sqlite3.Connection) -
     assert shared_words(point, TYPED) == 0 and shared_words(point, AGENDA) == 3
     [block] = _blocks(conn, [(point, ("user",))], pad=PASTED_PAD, links={})
     assert block["user_quote"] == {"id": "p", "text": AGENDA}
+
+
+def test_an_answer_from_your_notes_quotes_its_line(conn: sqlite3.Connection) -> None:
+    """An Ask answer's point that cites the owner's notes shows the line it rests on, as the
+    note's point does: the meeting's view lists its questions with the same quote."""
+    from evra.notes.ask import AskResult
+    from evra.store.questions import QuestionStore
+
+    _blocks(conn, [])
+    mid = str(conn.execute("SELECT id FROM meeting").fetchone()["id"])
+    vid = MeetingStore(conn).current_transcript_version(mid)
+    assert vid is not None
+    point = CheckedBullet("Priya will send the API limits.", ("user",))
+    questions = QuestionStore(conn)
+    questions.answer(
+        questions.add(mid, "What about the API?").id,
+        AskResult("answered", (point,), False, "gemma4:12b", "a0-v1+a12-v1", 1, 1, 1.0, 0),
+        transcript_version_id=vid,
+    )
+    detail = meeting_detail(conn, mid)
+    assert detail is not None
+    [answer] = detail["questions"][0]["points"]
+    assert answer["user_quote"] == {"id": "b", "text": "ask Priya about API limits"}
+    assert answer["citations"] == []  # "user" is no time

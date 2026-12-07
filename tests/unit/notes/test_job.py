@@ -31,7 +31,7 @@ from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate
 from evra.store.notepad import LineIn, NotepadStore
-from evra.store.notes import NoteStore
+from evra.store.notes import Missing, NoteStore
 from tests.unit.notes.fakes import FakeProvider
 from tests.unit.notes.test_mapreduce import PART1, PART2, SAID, combined
 
@@ -261,6 +261,8 @@ def test_a_failed_list_leaves_its_section_empty(conn: sqlite3.Connection) -> Non
     assert failed == [{"event": "note_items_failed", "kinds": ["decision"], "log_level": "info"}]
     stored = NoteStore(conn).current_note(_meeting(conn))
     assert stored is not None and stored.prompt_version == "a0-v1+a1-v4+a4-v2+a6-v2"
+    # and the note says so, so the window can offer to try again
+    assert stored.missing == Missing(kinds=("decision",))
 
 
 def _long_meeting(conn: sqlite3.Connection) -> str:
@@ -322,6 +324,7 @@ def test_a_call_longer_than_one_pass_is_written_in_parts(conn: sqlite3.Connectio
     ]
     items = ItemStore(conn).for_generation(saved.generation_id)
     assert [i.kind for i in items].count("action_item") == 4 and len(items) == 7
+    assert stored.missing == Missing()  # every part was read
 
 
 def test_a_call_too_long_for_one_prompt_is_read_in_parts(conn: sqlite3.Connection) -> None:
@@ -349,10 +352,33 @@ def test_a_call_too_long_for_one_prompt_is_read_in_parts(conn: sqlite3.Connectio
 
 
 def test_a_cut_off_note_stops_before_the_lists(conn: sqlite3.Connection) -> None:
+    """A short call is one part: reading it in parts would only be cut off again."""
     provider = FakeProvider([GOOD[:40]], truncated=True)
     with pytest.raises(NoteCutOff):
         _write(conn, provider)
     assert len(provider.calls) == 1
+
+
+class CutFirst(FakeProvider):
+    """A1's reply runs past the output limit; every later reply ends."""
+
+    def chat_json(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        result = super().chat_json(*args, **kwargs)
+        self.truncated = False
+        return result
+
+
+def test_a_cut_off_note_of_a_long_call_is_read_in_parts(conn: sqlite3.Connection) -> None:
+    """A wordy model runs past the output limit on a long call (qwen3.5:9b on 45 minutes):
+    a part's reply is shorter, so the call is read in parts instead of failing."""
+    mid = _long_meeting(conn)
+    provider = CutFirst([GOOD[:40], PART1, PART2, combined()], truncated=True)
+    stages: list[str] = []
+    with structlog.testing.capture_logs() as logs:
+        saved = _write_long(conn, mid, provider, LlmSettings(), stages)
+    assert stages == ["writing", "part:1:2", "part:2:2", "combining"]
+    assert saved.result.prompt_version == "a0-v1+a2-v1+a3-v2"
+    assert {"event": "note_reply_cut", "limit": 4096, "log_level": "info"} in logs
 
 
 def test_nothing_is_logged_with_content(conn: sqlite3.Connection) -> None:
@@ -473,3 +499,13 @@ def test_note_lines_never_reach_the_log(conn: sqlite3.Connection) -> None:
 )
 def test_every_failure_has_a_fixed_reason_code(error: BaseException, reason: str) -> None:
     assert failure_reason(error) == reason
+
+
+def test_a_repeat_merged_into_its_task_is_not_counted_as_removed(conn: sqlite3.Connection) -> None:
+    """The stamp says how many points the check removed: a task said twice is kept once, with
+    both lines, and nothing of it was removed. One the check drops still counts."""
+    twice = json.dumps({"items": [PROPOSAL, PROPOSAL]})
+    saved = _write(conn, FakeProvider([UNSUPPORTED, twice, NO_ITEMS, NO_ITEMS]))
+    assert saved.extraction.drop_reasons.get("duplicate") == 1
+    stored = NoteStore(conn).current_note(_meeting(conn))
+    assert stored is not None and stored.dropped_claims == 1  # the note's unsupported point

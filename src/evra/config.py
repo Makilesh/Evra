@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tomllib
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
@@ -19,12 +20,26 @@ Situation = Literal["call_headphones", "call_speakers", "in_person", "hybrid"]
 Retention = Literal["7d", "30d", "90d", "forever"]
 # Light by default; Dark or Match Windows ("system") in Settings (DECISIONS 2026-11-10)
 Theme = Literal["light", "dark", "system"]
+OWNER_NAME_MAX = 40  # what Evra calls the owner: a first name or a full one, in display type
+
+
+def clean_owner_name(raw: str) -> str | None:
+    """The owner's name as Evra keeps it: spaces collapsed, at most OWNER_NAME_MAX characters,
+    no control characters. "" says no name. None when it can't be kept as typed. A name is
+    content: it goes to the owner's window, never to a log."""
+    cleaned = " ".join(raw.split())
+    if len(cleaned) > OWNER_NAME_MAX or any(unicodedata.category(c) == "Cc" for c in cleaned):
+        return None
+    return cleaned
 
 
 class LlmSettings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     provider: Literal["ollama"] = "ollama"
+    # "external": the owner's own Ollama, at `ollama_url`. "managed": the copy Evra runs itself
+    # on a port of its own (`evra.setup.engine`); `ollama_url` is then not used.
+    engine: Literal["external", "managed"] = "external"
     model: str = "gemma4:12b"  # M3 bake-off, DECISIONS.md 2026-09-28
     ollama_url: str = "http://127.0.0.1:11434"
     num_ctx: int = Field(default=32768, ge=2048)  # never Ollama's 4k default: it truncates
@@ -45,6 +60,27 @@ class LlmSettings(BaseModel):
     ask_timeout_s: float = Field(default=180.0, gt=0)  # a hung Ollama blocks asking this long
 
 
+# The setups with no AI model: "Set up later" and "Transcripts only" (evra.setup's LATER and
+# TRANSCRIPTS). Recordings then keep their transcript and get no note.
+NO_MODEL_SETUPS = frozenset({"later", "transcripts"})
+
+
+class SetupSettings(BaseModel):
+    """First-run setup (`evra.setup`): whether it is behind the owner, and what they chose."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    done: bool = False  # finished, or put off, or an install from before first-run setup
+    # the setup chosen: a profile in models.yaml ("best", "light"), "transcripts" (no AI
+    # model), "later" (put off: no AI model yet), or "" (set up by hand, before first-run setup)
+    profile: str = ""
+
+    @property
+    def notes_off(self) -> bool:
+        """No AI model is set up, so a recording keeps its transcript and gets no note."""
+        return self.profile in NO_MODEL_SETUPS
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -54,13 +90,22 @@ class Settings(BaseModel):
     live_transcript: bool = True
     audio_retention: Retention = "30d"
     theme: Theme = "light"
+    # what Evra calls the owner: asked on the welcome card, changed in Settings ("" = no name)
+    owner_name: str = ""
     llm: LlmSettings = Field(default_factory=LlmSettings)
+    setup: SetupSettings = Field(default_factory=SetupSettings)
 
     @field_validator("theme", mode="before")
     @classmethod
     def _known_theme(cls, value: object) -> object:
         """An unknown value means light: one stale value never resets the whole file."""
         return value if value in ("light", "dark", "system") else "light"
+
+    @field_validator("owner_name", mode="before")
+    @classmethod
+    def _kept_name(cls, value: object) -> object:
+        """A name that can't be kept means no name, and the rest of the file stays."""
+        return (clean_owner_name(value) if isinstance(value, str) else None) or ""
 
 
 def load_settings(path: Path) -> Settings:

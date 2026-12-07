@@ -96,9 +96,12 @@ function answerRows({ message, question, last, actions }: AnswerRowsProps): { fi
     case "removed":
       return ended({ text: strings.answerRemoved, stages: [], source });
     case "not_found":
-      return ended({ text: searched(message), ...steps, action: toGeneral });
+      return ended({ text: searched(message, actions.now()), ...steps, action: toGeneral });
     case "unchecked": // no point held
-      return ended({ text: message.dropped > 0 ? strings.pointsRemoved(message.dropped, source) : searched(message), ...steps });
+      return ended({
+        text: message.dropped > 0 ? strings.pointsRemoved(message.dropped, source) : searched(message, actions.now()),
+        ...steps,
+      });
     case "stopped":
       if (message.mode === "general" && message.text) break; // it keeps its text
       return ended({ text: stoppedText(message), ...steps });
@@ -119,9 +122,9 @@ function answerRows({ message, question, last, actions }: AnswerRowsProps): { fi
 }
 
 /** What was searched, with nothing found on it. */
-function searched(m: ChatMessage): string {
+function searched(m: ChatMessage, now: number): string {
   const c = m.coverage;
-  return c ? strings.notFound(c.searched, dateRange(c.from, c.to)) : strings.notInMeetings;
+  return c ? strings.notFound(c.searched, dateRange(c.from, c.to, now)) : strings.notInMeetings;
 }
 
 const stoppedText = (m: ChatMessage) => (m.reason === "recording" ? strings.stoppedRecording : strings.stopped);
@@ -319,7 +322,7 @@ function AskBack({ message, actions }: { message: ChatMessage; actions: AnswerAc
                 <MeetingRow
                   key={choice.meeting_id}
                   title={choice.title}
-                  line={meetingLine({ started_at: choice.started_at, duration_ms: null })}
+                  line={meetingLine({ started_at: choice.started_at, duration_ms: null }, actions.now())}
                   disabled={actions.writing}
                   onOpen={pick(n, choice.title)}
                 />
@@ -369,7 +372,7 @@ function Lists({ message, actions }: { message: ChatMessage; actions: AnswerActi
       {message.lists.map((list, n) => (
         <Fragment key={n}>
           <Lead
-            text={strings.countLine(list.what, list.count, list.meetings, dateRange(list.from, list.to), list)}
+            text={strings.countLine(list.what, list.count, list.meetings, dateRange(list.from, list.to, actions.now()), list)}
             stages={n === 0 ? message.stages : []}
             source="notes"
           />
@@ -387,7 +390,13 @@ function Points({ message, source, actions }: { message: ChatMessage; source: So
   const c = message.coverage; // a reply cut short has none, and promises none
   return (
     <>
-      {c && <Lead text={strings.coverage(c.searched, dateRange(c.from, c.to), c.read, c.source)} stages={message.stages} source={source} />}
+      {c && (
+        <Lead
+          text={strings.coverage(c.searched, dateRange(c.from, c.to, actions.now()), c.read, c.source)}
+          stages={message.stages}
+          source={source}
+        />
+      )}
       <ul>
         {message.points.map((point, n) => (
           <Point key={n} point={point} actions={actions} />

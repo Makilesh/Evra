@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 
@@ -43,6 +44,13 @@ LONG_CALL_NOTE = (
 )
 _QUOTES = "\"'`\u2018\u2019\u201c\u201d"
 _TRAILING = ".,;:!?\u2026 "
+_WORD = re.compile(r"[^\W\d_][\w'-]*")
+# a word the model wrote twice in a row ("Outage duration duration"): a whole word in lower case,
+# so a hyphen, a colon or a digit makes another word ("Check-in in", "Week 1 1:1"), and a capital
+# a name ("Bora Bora", "Will will")
+_REPEATED = re.compile(r"(?<![\w'\u2019:-])([a-z][a-z'\u2019-]*)(?:\s+\1)+(?![\w'\u2019:-])")
+# where a note's sentence starts, for a capital that says nothing: after . ! ? : ; a dash, a line
+_SENTENCES = re.compile(r"(?<=[.!?:;])\s+|\n+|\s[\u2013\u2014-]\s")
 
 
 def placeholder_title(when: datetime) -> str:
@@ -98,13 +106,47 @@ def title_messages(context: MeetingContext, text: str) -> tuple[list[ChatMessage
     return messages, f"{context.version}+{task.version}"
 
 
-def clean_generated_title(raw: str) -> str | None:
-    """The model's title without wrapping quotes or trailing punctuation; None if it is not a
-    usable name (empty, too long, or the placeholder again). `MeetingTitle` already capped
+def _cased(source: str) -> dict[str, str]:
+    """The words of `source` (the note a title is written from) that are names or acronyms, by
+    their lower case: a word with a capital after its first letter ("API"), or a capital
+    mid-sentence ("with Priya"), and never written in lower case. A capital that only opens a
+    sentence says nothing about the word."""
+    forms: dict[str, Counter[str]] = {}
+    lower: set[str] = set()
+    for sentence in _SENTENCES.split(source):
+        for n, match in enumerate(_WORD.finditer(sentence)):
+            word = match.group()
+            if word == word.lower():
+                lower.add(word)
+            elif n > 0 or word[1:] != word[1:].lower():
+                forms.setdefault(word.lower(), Counter())[word] += 1
+    return {key: seen.most_common(1)[0][0] for key, seen in forms.items() if key not in lower}
+
+
+def _recase(title: str, source: str) -> str:
+    """A word the model lower-cased ("Payments api") as the note writes it ("API")."""
+    cased = _cased(source)
+
+    def put_back(match: re.Match[str]) -> str:
+        word = match.group()
+        first = match.start() == 0  # the title's sentence case gives its first word a capital
+        if word == word.lower() or (first and word == word.capitalize()):
+            return cased.get(word.lower(), word)
+        return word
+
+    return _WORD.sub(put_back, title)
+
+
+def clean_generated_title(raw: str, *, source: str = "") -> str | None:
+    """The model's title without wrapping quotes or trailing punctuation, a word it repeated
+    ("Outage duration duration") once, and a name or an acronym it lower-cased as `source`, the
+    note it was written from, writes it ("Payments api" -> "Payments API"); None if it is not
+    a usable name (empty, too long, or the placeholder again). `MeetingTitle` already capped
     its length at 120 characters."""
     title = " ".join(raw.split()).strip(_QUOTES).rstrip(_TRAILING).strip(_QUOTES).strip()
     if not any(c.isalnum() for c in title) or len(title.split()) > MAX_WORDS:
-        return None
+        return None  # judged as the model wrote it: a run of one word is no name either
+    title = _recase(_REPEATED.sub(r"\1", title), source)
     if has_placeholder_title(title):
         return None
     return title
@@ -163,7 +205,7 @@ def name_meeting(
     except ValidationError:
         log.info("meeting_not_named", reason="invalid")
         return None
-    title = clean_generated_title(draft.title)
+    title = clean_generated_title(draft.title, source=text)
     if title is None:
         log.info("meeting_not_named", reason="unusable")
         return None
