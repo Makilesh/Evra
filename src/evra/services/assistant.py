@@ -34,8 +34,8 @@ from evra.notes.semantic import Embedder
 from evra.paths import AppPaths
 from evra.services.ask import PREFILL_SCHEMA, PREFILL_USER
 from evra.services.assistant_reply import BATCH_S as BATCH_S
+from evra.services.assistant_reply import KEPT, Env, Job, Reply, assistant_settings
 from evra.services.assistant_reply import WATCH_S as WATCH_S
-from evra.services.assistant_reply import Env, Job, Reply, assistant_settings
 from evra.services.meetings import Emit
 from evra.services.slot import JobSlot
 from evra.services.views import clean_title
@@ -438,7 +438,8 @@ class AssistantService:
             chat_id, role="user", mode=request.mode, state="sent", text=request.text
         )
         answer = chats.add(chat_id, role="assistant", mode=mode, state="asking")
-        first = not any(m.role == "assistant" for m in history)
+        # the first answer kept: one that failed (Ollama not running) left nothing to name by
+        first = not any(m.role == "assistant" and m.state in KEPT for m in history)
         job = Job(chats.get(chat_id), tuple(history), request, answer, first)
         return self._launch(conn, chats, job, question)
 

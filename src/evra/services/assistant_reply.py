@@ -42,7 +42,7 @@ log = structlog.get_logger(__name__)
 BATCH_S = 0.1  # the spike's Q7: an event every 100 ms costs the window about a millisecond
 WATCH_S = 0.25
 GPU_ALL = 0.999  # less of the model than this in VRAM: answers will be slow (spec §5.9)
-_KEPT: tuple[MessageState, ...] = ("answered", "unchecked")  # an answer the history keeps
+KEPT: tuple[MessageState, ...] = ("answered", "unchecked")  # an answer the history keeps
 # "reply" while it is written, "stored" once its outcome is, "title" while A19 runs, then "over"
 Phase = Literal["reply", "stored", "title", "over"]
 
@@ -56,7 +56,7 @@ def assistant_settings(llm: LlmSettings) -> LlmSettings:
 @dataclass(frozen=True)
 class Job:
     """One reply: its chat as asked in, the messages before its question, the request, and the
-    answer it fills (stored `asking`). `first`: the chat's first answer, then named (A19)."""
+    answer it fills (stored `asking`). `first`: the chat's first kept answer, then named (A19)."""
 
     chat: Chat
     history: tuple[Message, ...]
@@ -327,7 +327,7 @@ class Reply:
         return stored
 
     def _names_the_chat(self, stored: Message) -> bool:
-        return self.job.first and stored.state in _KEPT
+        return self.job.first and stored.state in KEPT
 
     def _title(self, chats: Chats, provider: LlmProvider, settings: LlmSettings) -> bool:
         """After the chat's first answer: A19 on the chat as stored, under its mode's own system
