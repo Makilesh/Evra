@@ -79,7 +79,7 @@ export function ChatList({ chats, openId, removing, panel, onOpen, onNew, onUndo
             type="button"
             aria-label={strings.closeChats}
             onClick={onClose}
-            className="chats-close inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-band hover:text-ink"
+            className="chats-close size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-band hover:text-ink"
           >
             <CloseIcon />
           </button>

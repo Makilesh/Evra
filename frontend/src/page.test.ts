@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
@@ -46,4 +46,32 @@ it("fades an Assistant answer's band as it settles", () => {
 it("gives every element the ring's colour at rest, so a focus ring never fades in", () => {
   expect(css).toMatch(/\*\s*\{\s*outline-color:\s*var\(--rule\);\s*\}/);
   expect(css).toMatch(/:focus-visible\s*\{\s*outline:\s*2px solid var\(--rule\);/);
+});
+
+// Tailwind puts its utilities in a later layer than the components above, so a utility always
+// beats a component rule, whatever its selector. A class whose display these rules set (to hide or
+// show it by the room it has) must not also carry a display utility, or the rule never applies:
+// the head's New chat and Chats stayed beside the Chats column that way.
+const DISPLAY_UTILITY = /^(?:[a-z0-9-]+:)*(?:flex|inline-flex|grid|inline-grid|block|inline-block|inline|hidden|contents)$/;
+
+function sources(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return sources(path);
+    return entry.name.endsWith(".tsx") && !entry.name.includes(".test.") ? [path] : [];
+  });
+}
+
+it("never gives a class whose display the CSS sets a display utility too", () => {
+  const styled = new Set([...css.matchAll(/\.([a-z][a-z0-9-]*)[^{};]*\{[^}]*display:/g)].map((m) => m[1]));
+  const clashes: string[] = [];
+  for (const file of sources(__dirname)) {
+    for (const [, names] of readFileSync(file, "utf8").matchAll(/className=(?:\{[^"`]*)?["`]([^"`]*)["`]/g)) {
+      const tokens = names.split(/\s+/);
+      const own = tokens.filter((t) => styled.has(t));
+      const utility = tokens.filter((t) => DISPLAY_UTILITY.test(t));
+      if (own.length > 0 && utility.length > 0) clashes.push(`${file.slice(__dirname.length + 1)}: ${own.join(" ")} + ${utility.join(" ")}`);
+    }
+  }
+  expect(clashes).toEqual([]);
 });

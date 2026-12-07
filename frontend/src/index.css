@@ -606,6 +606,15 @@
     box-shadow: inset 1px 0 0 var(--chip-edge);
   }
 
+  /* Their display is set here, not by a utility class: a utility would beat the rule below. */
+  .head-actions {
+    display: flex;
+  }
+
+  .chats-close {
+    display: inline-flex;
+  }
+
   /* From 68rem of page the list is a 15rem column at its right, one gutter from the thread, its
      rows' fills reaching 12px past its words; it starts level with the title, with no fill and no
      line, and the head's New chat and Chats step aside. */

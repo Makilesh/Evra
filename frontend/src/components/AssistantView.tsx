@@ -126,7 +126,7 @@ export function AssistantView({ assistant, promises, promisesUnread, onStatus, o
           onUndo={() => chatId && assistant.undoRemove(chatId)}
           onContinue={() => chatId && void assistant.continueChat(chatId)}
         >
-          <div className="head-actions flex flex-none gap-2 pt-[0.15em]">
+          <div className="head-actions flex-none gap-2 pt-[0.15em]">
             <button type="button" onClick={newChat} className={HEAD_BUTTON}>
               <PlusIcon />
               <span className="fold-label">{strings.newChat}</span>
