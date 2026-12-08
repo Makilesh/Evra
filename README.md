@@ -122,6 +122,8 @@ that setup needs, checks that it runs, and opens. Then press **Record**, have yo
 **Stop**. The note appears once it is written. Settings (Ctrl+,) → AI models changes the setup
 later. From a terminal, `uv run evra setup` lists the setups and `uv run evra setup light` runs one.
 
+New to Evra? The [user guide](docs/USER_GUIDE.md) walks through installing and using it.
+
 ## Troubleshooting
 
 | You see | Do this |
