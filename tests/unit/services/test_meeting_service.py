@@ -798,3 +798,14 @@ def test_the_owner_name_and_the_mic_are_saved_without_losing_other_settings(
         "dark",
     )
     assert service.mic_name == "Headset (realme Buds Air7)"
+
+
+def test_web_answers_are_saved_without_losing_other_settings(tmp_path: Path) -> None:
+    from evra.config import save_settings
+
+    service, _, _, paths = make(tmp_path)
+    save_settings(paths.settings_file, Settings(theme="dark"))
+    assert service.set_web_answers(True) is True
+    assert service.settings.web_answers is True
+    saved = load_settings(paths.settings_file)
+    assert (saved.web_answers, saved.theme) == (True, "dark")

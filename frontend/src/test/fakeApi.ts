@@ -108,6 +108,7 @@ export const SETTINGS: SettingsInfo = {
   engine: "external",
   setup_profile: "",
   owner_name: "",
+  web_answers: false,
   data_dir: "D:\\Evra\\.data\\data",
   version: "0.1.0",
   ollama_app: false,
@@ -190,6 +191,7 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     skip_setup: vi.fn(async () => ({ ok: true })),
     // Python tidies a name as it keeps it.
     set_owner_name: vi.fn(async (name: string) => ({ ok: true, name: name.split(/\s+/).filter(Boolean).join(" ") })),
+    set_web_answers: vi.fn(async () => ({ ok: true })),
     guess_owner_name: vi.fn(async () => ({ name: "" })),
     choose_mic: vi.fn(async () => ({ ok: true })),
     check_mic: vi.fn(async () => ({ ok: true })),

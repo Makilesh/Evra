@@ -121,3 +121,13 @@ def test_the_owner_name_round_trips_and_a_bad_one_means_none(tmp_path: Path) -> 
     path.write_text(f'theme = "dark"\nowner_name = "{too_long}"\n', encoding="utf-8")
     loaded = load_settings(path)
     assert (loaded.owner_name, loaded.theme) == ("", "dark")  # the rest of the file stays
+
+
+def test_web_answers_default_off(tmp_path: Path) -> None:
+    assert Settings().web_answers is False
+    path = tmp_path / "settings.toml"
+    path.write_text('theme = "dark"\nweb_answers = "yes"\n', encoding="utf-8")
+    loaded = load_settings(path)
+    assert (loaded.web_answers, loaded.theme) == (False, "dark")
+    save_settings(path, Settings(web_answers=True))
+    assert load_settings(path).web_answers is True

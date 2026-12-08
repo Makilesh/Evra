@@ -49,6 +49,7 @@ export default function App() {
     refreshMics,
     setTheme,
     setOwnerName,
+    setWebAnswers,
     setNoteModel,
     loadNoteModels,
     reloadSettings,
@@ -230,6 +231,7 @@ export default function App() {
               error={state.settingsError}
               onTheme={(theme) => void setTheme(theme)}
               onOwnerName={(name) => void setOwnerName(name)}
+              onWebAnswers={(on) => void setWebAnswers(on)}
               onNoteModel={(model) => void setNoteModel(model)}
               onLoadModels={loadNoteModels}
               onOpenFolder={openDataFolder}

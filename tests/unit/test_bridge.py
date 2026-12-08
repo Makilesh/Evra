@@ -36,6 +36,7 @@ class StubControl:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, object]] = []
+        self.web_answers = False
 
     def start(self, mic_name: str) -> dict[str, Any]:
         self.calls.append(("start", mic_name))
@@ -54,7 +55,12 @@ class StubControl:
 
     @property
     def settings(self) -> Settings:
-        return Settings()
+        return Settings(web_answers=self.web_answers)
+
+    def set_web_answers(self, on: bool) -> bool:
+        self.calls.append(("set_web_answers", on))
+        self.web_answers = on
+        return True
 
     def set_theme(self, theme: str) -> bool:
         self.calls.append(("set_theme", theme))
@@ -159,6 +165,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "set_owner_name",
         "set_theme",
         "set_title_bar",
+        "set_web_answers",
         "setup_state",
         "skip_setup",
         "start_ollama",
@@ -382,6 +389,7 @@ def test_settings_show_the_theme_note_model_folder_and_version(tmp_path: Path) -
         "engine": "external",
         "setup_profile": "",
         "owner_name": "",
+        "web_answers": False,
         "data_dir": str(db.parent),
         "version": "0.1.0",
         "ollama_app": False,
@@ -501,6 +509,17 @@ def test_the_mic_check_and_the_mic_choice_go_to_the_meeting_service(tmp_path: Pa
         ("stop_mic_check", None),
         ("choose_mic", "Headset (realme Buds Air7)"),
     ]
+
+
+def test_set_web_answers_saves_and_reports(tmp_path: Path) -> None:
+    control = StubControl()
+    api, _ = _api(tmp_path, control=control)
+    assert api.get_settings()["web_answers"] is False
+    assert api.set_web_answers(True) == {"ok": True}
+    assert api.get_settings()["web_answers"] is True
+    assert api.set_web_answers("on") == {"ok": False}  # type: ignore[arg-type]
+    assert api.set_web_answers(1) == {"ok": False}  # type: ignore[arg-type]
+    assert control.calls == [("set_web_answers", True)]
 
 
 def test_the_theme_is_light_dark_or_match_windows(tmp_path: Path) -> None:

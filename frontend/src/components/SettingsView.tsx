@@ -14,6 +14,7 @@ interface SettingsViewProps {
   onTheme: (theme: Theme) => void;
   /** What Evra calls the owner, already tidied; "" for no name. */
   onOwnerName: (name: string) => void;
+  onWebAnswers: (on: boolean) => void;
   onNoteModel: (model: string) => void;
   /** Must be stable: it runs once each time the page opens. */
   onLoadModels: () => void;
@@ -36,6 +37,7 @@ export function SettingsView({
   error,
   onTheme,
   onOwnerName,
+  onWebAnswers,
   onNoteModel,
   onLoadModels,
   onOpenFolder,
@@ -101,6 +103,9 @@ export function SettingsView({
               />
             </Row>
           )}
+          <Row id={`${ids}-web`} title={strings.webAnswers} help={strings.webAnswersHelp}>
+            <WebAnswersSwitch labelledBy={`${ids}-web`} on={settings.web_answers} onChange={onWebAnswers} />
+          </Row>
           <Row id={`${ids}-folder`} title={strings.meetingsFolder} help={strings.meetingsFolderHelp}>
             <Folder path={settings.data_dir} onOpenFolder={onOpenFolder} />
           </Row>
@@ -109,6 +114,35 @@ export function SettingsView({
           </Row>
         </ol>
       </div>
+    </div>
+  );
+}
+
+// A real switch: a button with aria-checked, reachable by keyboard, filled when on.
+function WebAnswersSwitch({ labelledBy, on, onChange }: { labelledBy: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <div className="flex items-center gap-3">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-labelledby={labelledBy}
+        onClick={() => onChange(!on)}
+        className={
+          "relative h-6 w-11 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rule " +
+          (on ? "bg-ink" : "bg-band-deep")
+        }
+      >
+        <span
+          aria-hidden="true"
+          className={
+            "absolute top-0.5 left-0.5 size-5 rounded-full bg-pad transition-transform " + (on ? "translate-x-5" : "")
+          }
+        />
+      </button>
+      <span aria-hidden="true" className="font-semibold">
+        {on ? strings.webAnswersOn : strings.webAnswersOff}
+      </span>
     </div>
   );
 }

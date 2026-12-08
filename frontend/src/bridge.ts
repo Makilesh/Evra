@@ -444,6 +444,8 @@ export interface SettingsInfo {
   setup_profile: string;
   /** What Evra calls the owner ("" for no name): asked on the welcome card, changed in Settings. */
   owner_name: string;
+  /** General may look things up on the allowed web sources (off until the owner turns it on). */
+  web_answers: boolean;
   data_dir: string;
   version: string;
   /** The owner's own Ollama is installed, and the settings use it: Evra can start it. */
@@ -651,6 +653,7 @@ export interface EvraApi {
   skip_setup(): Promise<OkReply>;
   /** What Evra calls the owner; "" for no name. */
   set_owner_name(name: string): Promise<OwnerNameReply>;
+  set_web_answers(on: boolean): Promise<OkReply>;
   /** The name Windows has for the owner, for the welcome's name box to start from. */
   guess_owner_name(): Promise<OwnerNameGuess>;
   /** The microphone the next recording uses, by name ("" = Windows default), as the rail keeps it. */

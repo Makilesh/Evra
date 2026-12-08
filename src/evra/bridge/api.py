@@ -145,6 +145,8 @@ class Control(Protocol):
 
     def set_owner_name(self, name: str) -> bool: ...
 
+    def set_web_answers(self, on: bool) -> bool: ...
+
     def choose_mic(self, mic_name: str) -> bool: ...
 
     def check_mic(self, mic_name: str) -> dict[str, Any]: ...
@@ -529,6 +531,7 @@ class BridgeApi:
             "engine": settings.llm.engine,
             "setup_profile": settings.setup.profile,
             "owner_name": settings.owner_name,
+            "web_answers": settings.web_answers,
             "data_dir": str(self._db_path.parent),
             "version": self._version,
             # the owner's own Ollama is installed, so Evra can start it when it isn't running
@@ -549,6 +552,14 @@ class BridgeApi:
         if chosen is None:
             return {"ok": False}
         return {"ok": self._control.set_theme(chosen)}
+
+    def set_web_answers(self, on: bool) -> dict[str, Any]:
+        """Let General look things up on the allowed web sources, or not: {"ok"}."""
+        if not isinstance(on, bool):
+            return {"ok": False}
+        saved = self._control.set_web_answers(on)
+        log.info("web_answers_set", on=on, saved=saved)
+        return {"ok": saved}
 
     def set_title_bar(self, dark: bool) -> dict[str, Any]:
         """The page turned dark (or light): the window's title bar takes its colours."""

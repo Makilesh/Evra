@@ -210,6 +210,11 @@ export const strings = {
   checkAgain: "Check again",
   modelMissing: (model: string) => `${model} isn't installed in Ollama. Run:`,
   pullCommand: (model: string) => `ollama pull ${model}`,
+  webAnswers: "Web answers",
+  webAnswersHelp:
+    "General can look things up on Wikipedia, Open-Meteo (weather) and Frankfurter (exchange rates), and read links you paste. Only the search words leave this PC, never your meetings.",
+  webAnswersOn: "On",
+  webAnswersOff: "Off",
   meetingsFolder: "Meetings folder",
   meetingsFolderHelp: "Your meetings are kept here, and only here.",
   openFolder: "Open folder",
