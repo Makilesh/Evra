@@ -40,3 +40,17 @@ def test_drops_short_fragments() -> None:
         b"<body><p>Too short</p><p>This one is long enough.</p></body>", "text/html"
     )
     assert text == "This one is long enough."
+
+
+def test_never_raises_on_odd_input() -> None:
+    for body in (
+        b"",
+        b"\x00\xff garbage <<<",
+        b"<nav>Menu items here now</nav>",
+        b"<form>x</form>",
+        b"<script>var a = 1;</script>",
+        b"<!-- c -->",
+    ):
+        title, text = page_text(body, "text/html")
+        assert isinstance(title, str) and isinstance(text, str)
+    assert page_text(b"<nav>Menu items here now please</nav>", "text/html") == ("", "")

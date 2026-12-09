@@ -1,10 +1,13 @@
+import http.client
+import io
 import socket
 import urllib.error
 import urllib.request
+from email.message import Message
 
 import pytest
 
-from evra.web.http import HttpReply, WebError, WebHttp, public_url
+from evra.web.http import HttpReply, WebError, WebHttp, _opener, guarded_connect, public_url
 
 PUBLIC = "93.184.216.34"
 
@@ -172,3 +175,112 @@ def test_url_error_is_offline() -> None:
     with pytest.raises(WebError) as err:
         http.get_page("http://example.com/")
     assert err.value.code == "offline"
+
+
+class FakeSocket:
+    def __init__(self, peer: str) -> None:
+        self.peer = peer
+        self.closed = False
+
+    def getpeername(self) -> tuple[str, int]:
+        return (self.peer, 80)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_connect_guard_closes_a_socket_that_reached_a_private_peer() -> None:
+    sock = FakeSocket("127.0.0.1")
+    with pytest.raises(WebError) as err:
+        guarded_connect(("rebind.example", 80), 5.0, None, create=lambda *a: sock)
+    assert err.value.code == "blocked"
+    assert sock.closed
+
+
+def test_connect_guard_passes_a_public_peer() -> None:
+    sock = FakeSocket(PUBLIC)
+    got = guarded_connect(("example.com", 80), 5.0, None, create=lambda *a: sock)
+    assert got is sock
+    assert not sock.closed
+
+
+def test_connect_guard_unwraps_a_mapped_peer() -> None:
+    sock = FakeSocket("::ffff:10.0.0.1")
+    with pytest.raises(WebError):
+        guarded_connect(("x.example", 80), 5.0, None, create=lambda *a: sock)
+    assert sock.closed
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "2002:7f00:1::1",
+        "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+        "::127.0.0.1",
+        "64:ff9b::7f00:1",
+        "64:ff9b:1::1",
+    ],
+)
+def test_ipv6_forms_that_embed_ipv4_are_refused(address: str) -> None:
+    assert not public_url(f"http://[{address}]/", resolve)
+    http, opener = make(ok())
+    with pytest.raises(WebError) as err:
+        http.get_page(f"http://[{address}]/")
+    assert err.value.code == "blocked"
+    assert opener.requests == []
+
+
+def test_ordinary_global_ipv6_passes() -> None:
+    assert public_url("http://[2606:4700:4700::1111]/", resolve)
+
+
+def test_http_exceptions_become_bad_reply() -> None:
+    for exc in (
+        http.client.IncompleteRead(b"x"),
+        http.client.BadStatusLine("x"),
+        http.client.RemoteDisconnected("x"),
+    ):
+        web, _ = make(exc)
+        with pytest.raises(WebError) as err:
+            web.get_page("http://example.com/")
+        assert err.value.code == "bad_reply"
+
+
+def test_unicode_error_in_resolve_is_blocked() -> None:
+    def bad(host: str) -> list[str]:
+        raise UnicodeError("label empty or too long")
+
+    web = WebHttp(resolve=bad, open_url=Opener())
+    with pytest.raises(WebError) as err:
+        web.get_page("http://a..example/")
+    assert err.value.code == "blocked"
+    assert not public_url("http://a..example/", bad)
+
+
+def test_value_error_from_the_opener_is_blocked() -> None:
+    web, _ = make(ValueError("bad url"))
+    with pytest.raises(WebError) as err:
+        web.get_page("http://example.com/")
+    assert err.value.code == "blocked"
+
+
+@pytest.mark.parametrize("host", ["localhost.", "a.localhost", "a.localhost.", "LOCALHOST"])
+def test_localhost_names_are_refused_even_with_a_trailing_dot(host: str) -> None:
+    assert not public_url(f"http://{host}/", resolve)
+
+
+def test_http_error_replies_are_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed: list[bool] = []
+
+    class Body(io.BytesIO):
+        def close(self) -> None:
+            closed.append(True)
+            super().close()
+
+    def raise_404(self: object, request: object, timeout: float = 0) -> None:
+        raise urllib.error.HTTPError("http://example.com/", 404, "x", Message(), Body(b""))
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", raise_404)
+    reply = _opener(1000)(urllib.request.Request("http://example.com/"), 1.0)
+    assert reply.status == 404
+    assert closed

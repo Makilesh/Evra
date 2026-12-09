@@ -26,15 +26,20 @@ def page_text(body: bytes, content_type: str, *, max_words: int = 1500) -> tuple
     if kind == "text/plain":
         return "", _capped(_clean(body.decode("utf-8", errors="replace")), max_words)
     try:
-        root = lxml_html.fromstring(body)
-    except (ValueError, lxml_html.etree.ParserError):
+        return _html_text(body, max_words)
+    except Exception:  # lxml raises several types on odd input; a page never breaks the answer
         return "", ""
+
+
+def _html_text(body: bytes, max_words: int) -> tuple[str, str]:
+    root = lxml_html.fromstring(body)
     title = _clean(root.findtext(".//title") or "")
     h1 = root.find(".//h1")
     if not title and h1 is not None:
         title = _clean(h1.text_content())
     for element in list(root.iter(*_DROP.split())):
-        element.drop_tree()
+        if element is not root:  # a root has no parent to drop it from
+            element.drop_tree()
     scope = root
     for xpath in ("//article", "//main", "//*[@role='main']", "//body"):
         found = root.xpath(xpath)

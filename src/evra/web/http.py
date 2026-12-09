@@ -7,9 +7,11 @@ address. Bodies are capped; nothing here logs a URL or page text.
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import socket
+import ssl
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -50,13 +52,23 @@ def default_resolve(host: str) -> list[str]:
     return [str(info[4][0]) for info in infos]
 
 
+# IPv6 ranges that carry an IPv4 address inside: refused outright rather than unwrapped.
+_EMBEDDED_V4 = tuple(
+    ipaddress.ip_network(n)
+    for n in ("::/96", "64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "2001::/32")
+)
+
+
 def _is_public(address: str) -> bool:
     try:
         ip = ipaddress.ip_address(address.split("%", 1)[0])
     except ValueError:
         return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif any(ip in net for net in _EMBEDDED_V4):
+            return False
     return ip.is_global
 
 
@@ -70,6 +82,7 @@ def _check(url: str, resolve: Resolve) -> bool:
         return False
     if parts.scheme not in ("http", "https") or not host:
         return False
+    host = host.rstrip(".")  # "localhost." is the same host
     if host == "localhost" or host.endswith(".localhost"):
         return False
     try:
@@ -78,7 +91,10 @@ def _check(url: str, resolve: Resolve) -> bool:
         pass
     else:
         return _is_public(host)
-    addresses = resolve(host)
+    try:
+        addresses = resolve(host)
+    except UnicodeError:  # a host label getaddrinfo cannot encode
+        return False
     return bool(addresses) and all(_is_public(a) for a in addresses)
 
 
@@ -95,8 +111,55 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None  # urllib then raises HTTPError for the 3xx
 
 
+def guarded_connect(
+    address: tuple[str, int],
+    timeout: float,
+    source_address: tuple[str, int] | None,
+    *,
+    create: Callable[..., Any] = socket.create_connection,
+) -> Any:
+    """Connect, then check the address actually reached (the host may have been re-resolved
+    since `public_url` looked, or be rebinding). Runs before anything is sent, TLS included."""
+    sock = create(address, timeout, source_address)
+    if not _is_public(str(sock.getpeername()[0])):
+        sock.close()
+        raise WebError("blocked")
+    return sock
+
+
+class _GuardedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = guarded_connect
+
+
+class _GuardedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = guarded_connect
+
+
+class _GuardedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req: urllib.request.Request) -> Any:
+        return self.do_open(_GuardedHTTPConnection, req)
+
+
+class _GuardedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self) -> None:
+        self._tls = ssl.create_default_context()
+        super().__init__(context=self._tls)
+
+    def https_open(self, req: urllib.request.Request) -> Any:
+        return self.do_open(_GuardedHTTPSConnection, req, context=self._tls)
+
+
 def _opener(max_bytes: int) -> Open:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirects())
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _NoRedirects(),
+        _GuardedHTTPHandler(),
+        _GuardedHTTPSHandler(),
+    )
 
     def open_url(request: urllib.request.Request, timeout: float) -> HttpReply:
         try:
@@ -108,6 +171,7 @@ def _opener(max_bytes: int) -> Open:
                     response.read(max_bytes + 1),
                 )
         except urllib.error.HTTPError as err:
+            err.close()  # frees the socket
             if 300 <= err.code < 400:
                 location = err.headers.get("Location", "")
                 return HttpReply(err.code, location, "", b"")
@@ -156,19 +220,27 @@ class WebHttp:
                 raise WebError("offline") from err
             if not allowed:
                 raise WebError("blocked")
-            request = urllib.request.Request(
-                current, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
-            )
             try:
+                request = urllib.request.Request(
+                    current, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
+                )
                 reply = self._open(request, self._timeout)
+            except WebError:
+                raise
             except TimeoutError as err:
                 raise WebError("timeout") from err
             except urllib.error.URLError as err:
                 if isinstance(err.reason, TimeoutError):
                     raise WebError("timeout") from err
                 raise WebError("offline") from err
+            except http.client.InvalidURL as err:
+                raise WebError("blocked") from err
+            except http.client.HTTPException as err:  # before OSError: RemoteDisconnected is both
+                raise WebError("bad_reply") from err
             except OSError as err:
                 raise WebError("offline") from err
+            except ValueError as err:
+                raise WebError("blocked") from err
             if 300 <= reply.status < 400:
                 if not reply.url:
                     raise WebError("http")
