@@ -8,11 +8,13 @@ import pytest
 from structlog.testing import capture_logs
 
 from evra.assistant.reply import Request
+from evra.assistant.views import message_view
 from evra.llm.cancel import Cancel
 from evra.llm.provider import LlmUnavailable
+from evra.store.db import connect
 from evra.web.gather import Gathered, Source
 from evra.web.plan import WebPlan
-from tests.unit.assistant.reply_harness import Db, fixture_db, plan_reply, run
+from tests.unit.assistant.reply_harness import Db, fixture_db, plan_reply, run, stored
 from tests.unit.notes.fakes import FakeProvider
 
 GENERAL = Request(mode="general", text="What is an okapi, and what is it worth in rupees?")
@@ -168,3 +170,19 @@ def test_the_log_has_no_lookup_content(db: Db) -> None:
     blob = json.dumps(logs, default=str)
     for secret in ("okapi", "Okapi", "rupees", "wikipedia.org", "Answer text"):
         assert secret not in blob
+
+
+def test_the_meetings_general_command_never_looks_up(db: Db) -> None:
+    """`/general` in a meetings chat answers by A16 with no plan call, no lookup, no sources."""
+    web = FakeWeb()
+    provider = FakeProvider([], streams=["An okapi is a forest giraffe."])  # no chat_json reply
+    request = Request(mode="meetings", text="/general What is an okapi?")
+    outcome, seen = run(provider, db[0], request, web=web)  # type: ignore[arg-type]
+    assert provider.calls == [] and web.plans == []  # no A22 plan call, no gather
+    assert [s for s, _ in seen.stages] == ["writing"]
+    assert (outcome.state, outcome.kind) == ("answered", "answer")
+    assert outcome.prompt_version == "a16-v1"
+    assert "You have no internet" in provider.stream_calls[0][0][0].content
+    assert outcome.answer is None or "sources" not in outcome.answer
+    view = message_view(connect(db[0]), stored(1, outcome))
+    assert view["sources"] == []
