@@ -389,6 +389,39 @@ it("lists an answer's sources and opens one", async () => {
   expect(api.open_link).toHaveBeenCalledWith("https://en.wikipedia.org/wiki/Okapi");
 });
 
+it("a General answer with sources is labelled as from the web, one without as not", async () => {
+  const web = chatMessage({
+    id: "a1",
+    kind: "answer",
+    state: "answered",
+    text: "Yes [1].",
+    sources: [{ n: 1, tool: "wikipedia", title: "Okapi", url: "https://en.wikipedia.org/wiki/Okapi", site: "en.wikipedia.org", date: "" }],
+  });
+  await openChat({ chat: CHAT, messages: [QUESTION, web], meter: null });
+  expect(exchange(QUESTION.text)).toHaveTextContent(strings.generalWebLabel);
+  expect(exchange(QUESTION.text)).not.toHaveTextContent(strings.generalLabel);
+});
+
+it("a General answer with no sources keeps the not-from-the-web label", async () => {
+  const plain = chatMessage({ id: "a1", kind: "answer", state: "answered", text: "Yes." });
+  await openChat({ chat: CHAT, messages: [QUESTION, plain], meter: null });
+  expect(exchange(QUESTION.text)).toHaveTextContent(strings.generalLabel);
+  expect(exchange(QUESTION.text)).not.toHaveTextContent(strings.generalWebLabel);
+});
+
+it("a live General answer that looked things up is labelled as from the web", async () => {
+  const live = chatMessage({
+    id: "a1",
+    state: "streaming",
+    stage: "writing",
+    stages: [{ stage: "searching", count: 2 }, { stage: "writing", count: null }],
+    text: "Partly",
+    seq: 2,
+  });
+  await openChat({ chat: { ...CHAT, replying: true }, messages: [QUESTION, live], meter: null });
+  expect(exchange(QUESTION.text)).toHaveTextContent(strings.generalWebLabel);
+});
+
 it("a source with a date shows it after the site", async () => {
   const news = chatMessage({
     id: "a1",

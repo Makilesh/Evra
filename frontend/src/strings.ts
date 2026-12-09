@@ -243,6 +243,8 @@ export const strings = {
   /** The switch between My meetings and General, for screen readers. */
   askIn: "Ask in",
   generalLabel: "General · not from your meetings or the web",
+  /** The label of a General answer that looked things up. */
+  generalWebLabel: "General · from the web, not your meetings",
   assistantLabel: "Ask about your meetings, or anything",
   assistantPlaceholder: "Ask about your meetings, or anything…",
   send: "Send",

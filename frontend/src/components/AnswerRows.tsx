@@ -162,7 +162,9 @@ function Live({ message, source }: { message: ChatMessage; source: Source }) {
   return (
     <div className="sheet-row">
       <div className="sheet-point pt-0 pb-3">
-        {general && <p className={META}>{strings.generalLabel}</p>}
+        {general && (
+          <p className={META}>{message.stages.some((s) => s.stage === "searching") ? strings.generalWebLabel : strings.generalLabel}</p>
+        )}
         {general && message.text ? (
           <div className="pt-1">
             <Markdown text={message.text} />
@@ -262,7 +264,7 @@ function General({ message, question, last, actions }: AnswerRowsProps) {
   ];
   return (
     <>
-      <Lead text={strings.generalLabel} stages={message.stages} source="notes" />
+      <Lead text={message.sources.length > 0 ? strings.generalWebLabel : strings.generalLabel} stages={message.stages} source="notes" />
       <Line className="pt-1">
         <Markdown text={message.text} />
       </Line>

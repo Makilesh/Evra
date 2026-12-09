@@ -204,7 +204,7 @@ export default function App() {
               onOpenMeeting={openMeeting}
               onSetUp={noModel ? openSetup : undefined}
               ollamaApp={state.settings?.ollama_app === true}
-              webAnswers={state.settings?.web_answers === true}
+              webAnswers={state.settings?.web_answers}
             />
           ) : page === "promises" ? (
             <PromisesView

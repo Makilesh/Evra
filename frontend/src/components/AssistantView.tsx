@@ -26,7 +26,7 @@ interface AssistantViewProps {
   onSetUp?: () => void;
   /** The owner's own Ollama is installed and used: the page starts it when it isn't running. */
   ollamaApp?: boolean;
-  /** Web answers is on: General looks things up, so its empty state needs no hint. */
+  /** Whether Web answers is on; undefined until settings load, when no hint shows either way. */
   webAnswers?: boolean;
   now?: () => number;
 }
@@ -49,7 +49,7 @@ export function AssistantView({
   onOpenMeeting,
   onSetUp,
   ollamaApp = false,
-  webAnswers = false,
+  webAnswers,
   now = Date.now,
 }: AssistantViewProps) {
   const { open, prepare } = assistant;
@@ -170,7 +170,7 @@ export function AssistantView({
           empty={
             onSetUp ? null : (
               <>
-                {mode === "general" && !webAnswers && <p className="measure pb-3 text-[13px] leading-5 text-muted">{strings.webAnswersOffHint}</p>}
+                {mode === "general" && webAnswers === false && <p className="measure pb-3 text-[13px] leading-5 text-muted">{strings.webAnswersOffHint}</p>}
                 <StarterButtons mode={mode} starters={assistant.starters} onAsk={(text, asking) => void ask(text, asking)} />
               </>
             )
