@@ -4,9 +4,10 @@ sinks the rest. Logs carry counts and seconds, never a query, link, title or pag
 
 from __future__ import annotations
 
+import queue
+import threading
 import time
 from collections.abc import Callable, Mapping
-from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import date
 from functools import partial
@@ -79,7 +80,9 @@ def _cut(text: str, limit: int) -> str:
         return text
     head = text[:limit]
     if not text[limit].isspace():
-        head = head.rpartition(" ")[0] or head
+        words = head.split()
+        if len(words) > 1:
+            head = head[: head.rindex(words[-1])]
     return head.rstrip()
 
 
@@ -147,33 +150,55 @@ class WebSources:
             return Gathered((), 0, 0)
         start = time.monotonic()
         deadline = start + self._budget_s
-        # Not a `with` block: its exit would wait for lookups the deadline gave up on.
-        pool = ThreadPoolExecutor(max_workers=self._workers)
+        # Daemon workers, so a lookup the deadline gave up on can never hold the app open. Every
+        # gather has its own queues and stop flag: a late worker only ever writes into its own.
+        todo: queue.SimpleQueue[int] = queue.SimpleQueue()
+        done: queue.SimpleQueue[tuple[int, list[Found] | BaseException]] = queue.SimpleQueue()
+        closed = threading.Event()
+        for index in range(len(jobs)):
+            todo.put(index)
+
+        def work() -> None:
+            while not closed.is_set():
+                try:
+                    index = todo.get_nowait()
+                except queue.Empty:
+                    return
+                try:
+                    done.put((index, jobs[index][1]()))
+                except BaseException as err:  # one bad source never sinks the rest
+                    done.put((index, err))
+
+        results: dict[int, list[Found] | BaseException] = {}
         try:
-            futures: list[Future[list[Found]]] = [pool.submit(job) for _, job in jobs]
-            while True:
+            for _ in range(min(self._workers, len(jobs))):
+                threading.Thread(target=work, daemon=True, name="web-lookup").start()
+            while len(results) < len(jobs):
                 if cancel.is_set():
                     raise LlmCancelled(cancel.reason or "stopped")
                 remaining = deadline - time.monotonic()
-                if remaining <= 0 or all(f.done() for f in futures):
+                if remaining <= 0:
                     break
-                wait(futures, timeout=min(_POLL_S, remaining))
+                try:
+                    index, outcome = done.get(timeout=min(_POLL_S, remaining))
+                    results[index] = outcome
+                except queue.Empty:
+                    pass
         finally:
-            pool.shutdown(wait=False, cancel_futures=True)
+            closed.set()
 
         failed = 0
         found: list[Found] = []
-        for (tool, _), future in zip(jobs, futures, strict=True):
-            if not future.done() or future.cancelled():
-                failed += 1  # "timeout"
-                continue
-            err = future.exception()
-            if err is None:
-                found.extend(future.result())
-                continue
-            failed += 1
-            if not isinstance(err, WebError):
-                log.warning("web_lookup_crashed", tool=tool, error=type(err).__name__)
+        for index, (tool, _) in enumerate(jobs):
+            got = results.get(index)
+            if got is None:
+                failed += 1  # "timeout": still running or never started
+            elif isinstance(got, BaseException):
+                failed += 1
+                if not isinstance(got, WebError):
+                    log.warning("web_lookup_crashed", tool=tool, error=type(got).__name__)
+            else:
+                found.extend(got)
         sources = self._number(found)
         seconds = round(time.monotonic() - start, 2)
         log.info(

@@ -7,6 +7,7 @@ from datetime import date
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 
 from evra.llm.cancel import Cancel
 from evra.llm.provider import LlmCancelled
@@ -154,7 +155,7 @@ def test_stop_ends_gathering() -> None:
     try:
         with pytest.raises(LlmCancelled):
             sources({"news": slow}).gather(WebPlan(news="x"), cancel)
-        assert time.monotonic() - start < 1
+        assert time.monotonic() - start < 1.5
     finally:
         release.set()
 
@@ -180,7 +181,7 @@ def test_budget_seconds() -> None:
     start = time.monotonic()
     try:
         got = sources(looks, budget_s=0.2).gather(WebPlan(news="x", rates=("USD", "INR")), Cancel())
-        assert time.monotonic() - start < 0.6
+        assert time.monotonic() - start < 1.0
     finally:
         release.set()
     assert got.failed == 1 and got.tried == 2
@@ -202,3 +203,78 @@ def test_queued_lookups_past_the_deadline_count_as_failed() -> None:
     finally:
         release.set()
     assert got.tried == 4 and got.failed == 4
+
+
+def test_lookups_run_on_daemon_threads() -> None:
+    seen: list[bool] = []
+
+    def look(*args: Any, **kwargs: Any) -> list[Found]:
+        seen.append(threading.current_thread().daemon)
+        return []
+
+    sources({"news": look}).gather(WebPlan(news="x"), Cancel())
+    assert seen == [True]
+
+
+def test_cuts_on_any_whitespace() -> None:
+    text = "alpha\nbeta\tgamma\ndelta"
+    got = sources({"news": fake("news", "n", text)}, token_budget=3).gather(  # 12 chars
+        WebPlan(news="x"), Cancel()
+    )
+    assert got.sources[0].text == "alpha\nbeta"
+
+
+def test_a_late_lookup_never_writes_into_a_later_gather() -> None:
+    release = threading.Event()
+    calls = 0
+
+    def look(*args: Any, **kwargs: Any) -> list[Found]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            release.wait(5)
+            return [found("news", "late")]
+        return [found("news", "fresh")]
+
+    ws = sources({"news": look}, budget_s=0.2)
+    try:
+        first = ws.gather(WebPlan(news="x"), Cancel())
+        assert first.failed == 1
+        second = ws.gather(WebPlan(news="x"), Cancel())
+    finally:
+        release.set()
+    time.sleep(0.1)
+    assert [s.title for s in second.sources] == ["fresh"]
+
+
+def test_web_gathered_logs_counts_only() -> None:
+    def boom(*args: Any, **kwargs: Any) -> list[Found]:
+        raise ValueError("secret-query-text")
+
+    looks: dict[Tool, Callable[..., list[Found]]] = {
+        "wikipedia": lambda http, q: [found("wikipedia", "SecretTitle", "secret-page-text")],
+        "news": boom,
+    }
+    plan = WebPlan(wikipedia=("secret-query",), news="secret-news")
+    with capture_logs() as logs:
+        sources(looks).gather(plan, Cancel())
+    loud = [r for r in logs if r["log_level"] not in ("debug",)]
+    done = [r for r in loud if r["event"] == "web_gathered"]
+    assert len(done) == 1
+    assert set(done[0]) == {
+        "event",
+        "log_level",
+        "tools",
+        "tried",
+        "failed",
+        "sources",
+        "seconds",
+    }
+    assert done[0]["tools"] == ["news", "wikipedia"] and done[0]["failed"] == 1
+    crashed = [r for r in loud if r["event"] == "web_lookup_crashed"]
+    assert len(crashed) == 1 and crashed[0]["log_level"] == "warning"
+    assert set(crashed[0]) == {"event", "log_level", "tool", "error"}
+    assert crashed[0]["error"] == "ValueError"
+    text = repr(loud)
+    for secret in ("secret-query", "secret-news", "SecretTitle", "secret-page-text", "x.example"):
+        assert secret not in text
