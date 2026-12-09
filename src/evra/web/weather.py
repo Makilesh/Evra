@@ -63,22 +63,35 @@ def look_up(http: WebHttp, place: str, days: int) -> list[Found]:
     )
     lines = [_now(reply.get("current")), *_daily(as_dict(reply.get("daily")))]
     text = "\n".join(line for line in lines if line)
+    if not text:
+        return []
     return [Found("weather", title, _PAGE, _SITE, text)]
 
 
-def _num(value: Any) -> str:
-    return f"{as_number(value):.0f}"
+def _num(value: float) -> str:
+    return f"{round(value) + 0}"  # + 0 turns -0 into 0
+
+
+def _opt(value: Any) -> float | None:
+    """A number, or None when the service sent null for it."""
+    return None if value is None else as_number(value)
 
 
 def _now(current: Any) -> str:
     if current is None:
         return ""
     data = as_dict(current)
-    code = int(as_number(data.get("weather_code")))
-    return (
-        f"Now: {_num(data.get('temperature_2m'))} °C, {describe(code)}, "
-        f"wind {_num(data.get('wind_speed_10m'))} km/h"
+    temp, code, wind = (
+        _opt(data.get(k)) for k in ("temperature_2m", "weather_code", "wind_speed_10m")
     )
+    parts = []
+    if temp is not None:
+        parts.append(f"{_num(temp)} °C")
+    if code is not None:
+        parts.append(describe(int(code)))
+    if wind is not None:
+        parts.append(f"wind {_num(wind)} km/h")
+    return f"Now: {', '.join(parts)}" if parts else ""
 
 
 def _daily(daily: dict[str, Any]) -> list[str]:
@@ -96,8 +109,14 @@ def _daily(daily: dict[str, Any]) -> list[str]:
         raise WebError("bad_reply")
     lines = []
     for i, day in enumerate(times):
-        low, high, rain, code = (column[i] for column in columns)
-        chance = f", rain chance {_num(rain)}%" if rain is not None else ""
-        words = describe(int(as_number(code)))
-        lines.append(f"{as_str(day)}: {_num(low)}–{_num(high)} °C{chance}, {words}")  # noqa: RUF001
+        low, high, rain, code = (_opt(column[i]) for column in columns)
+        if low is None and high is None:
+            continue
+        temps = [_num(t) for t in (low, high) if t is not None]
+        parts = ["–".join(temps) + " °C"]  # noqa: RUF001
+        if rain is not None:
+            parts.append(f"rain chance {_num(rain)}%")
+        if code is not None:
+            parts.append(describe(int(code)))
+        lines.append(f"{as_str(day)}: {', '.join(parts)}")
     return lines

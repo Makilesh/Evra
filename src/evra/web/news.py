@@ -84,9 +84,16 @@ def _items(body: str) -> list[str]:
         raise WebError("bad_reply") from err
     items: list[str] = []
     for li in root.iter("li"):
-        if li.find(".//li") is not None:
-            continue  # a heading item; its children carry the news
-        text = _SPACE.sub(" ", li.text_content()).strip()
+        nested = li.xpath("./ul|./ol")
+        if nested:  # the parent's own sentence comes before its first sub-list
+            parts = [li.text or ""]
+            for child in li:
+                if child in nested:
+                    break
+                parts.append(child.text_content() + (child.tail or ""))
+            text = _SPACE.sub(" ", "".join(parts)).strip()
+        else:
+            text = _SPACE.sub(" ", li.text_content()).strip()
         if len(text.split()) >= _MIN_ITEM_WORDS:
             items.append(text)
     return items

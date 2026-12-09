@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -42,7 +43,13 @@ def as_str(value: Any) -> str:
 def as_number(value: Any) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise WebError("bad_reply")
-    return float(value)
+    try:
+        number = float(value)  # a 400-digit integer overflows
+    except OverflowError as err:
+        raise WebError("bad_reply") from err
+    if not math.isfinite(number):  # json.loads accepts NaN and Infinity
+        raise WebError("bad_reply")
+    return number
 
 
 def cap_words(text: str, max_words: int) -> str:

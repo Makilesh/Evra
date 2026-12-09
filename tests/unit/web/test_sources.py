@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001
 from __future__ import annotations
 
 from datetime import date
@@ -204,25 +205,84 @@ def test_weather_unknown_place_and_wrong_shape() -> None:
         assert info.value.code == "bad_reply"
 
 
-def test_weather_ragged_forecast_is_a_bad_reply() -> None:
+def _forecast_http(forecast: Any) -> FakeHttp:
     geo = {"results": [{"name": "X", "latitude": 1.0, "longitude": 2.0}]}
-    http = FakeHttp(
+    return FakeHttp(
         {
             key(GEO, name="x", count=1): geo,
             key(
                 FORECAST,
                 latitude="1.0",
                 longitude="2.0",
-                daily="temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code",
+                daily="temperature_2m_max,temperature_2m_min,"
+                "precipitation_probability_max,weather_code",
                 current="temperature_2m,weather_code,wind_speed_10m",
                 timezone="auto",
                 forecast_days=1,
-            ): {"daily": {"time": ["2026-12-09"]}},
+            ): forecast,
         }
     )
+
+
+def _daily_block(**columns: list[Any]) -> dict[str, Any]:
+    base: dict[str, list[Any]] = {
+        "time": ["2026-12-09"],
+        "temperature_2m_min": [24.2],
+        "temperature_2m_max": [29.1],
+        "precipitation_probability_max": [40],
+        "weather_code": [61],
+    }
+    base.update(columns)
+    return {"daily": base}
+
+
+def test_weather_ragged_forecast_is_a_bad_reply() -> None:
+    forecast = _daily_block(weather_code=[61, 0])  # every column present, one is longer
     with pytest.raises(WebError) as info:
-        weather.look_up(http, "x", 0)
+        weather.look_up(_forecast_http(forecast), "x", 0)
     assert info.value.code == "bad_reply"
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"), 10**400])
+def test_non_finite_numbers_are_a_bad_reply(bad: Any) -> None:
+    for forecast in (
+        _daily_block(temperature_2m_max=[bad]),
+        _daily_block(weather_code=[bad]),
+        {**_daily_block(), "current": {"temperature_2m": bad, "weather_code": 1}},
+    ):
+        with pytest.raises(WebError) as info:
+            weather.look_up(_forecast_http(forecast), "x", 1)
+        assert info.value.code == "bad_reply"
+    with pytest.raises(WebError) as info:
+        rates.look_up(
+            FakeHttp(
+                {key(LATEST, base="USD", symbols="INR"): {"date": "d", "rates": {"INR": bad}}}
+            ),
+            "USD",
+            "INR",
+        )
+    assert info.value.code == "bad_reply"
+
+
+def test_weather_nulls_drop_only_the_missing_part() -> None:
+    forecast = {
+        **_daily_block(precipitation_probability_max=[None]),
+        "current": {"temperature_2m": None, "weather_code": None, "wind_speed_10m": 9.0},
+    }
+    [found] = weather.look_up(_forecast_http(forecast), "x", 1)
+    assert found.text.splitlines() == ["Now: wind 9 km/h", "2026-12-09: 24–29 °C, rain"]
+    no_code = _daily_block(weather_code=[None])
+    [found] = weather.look_up(_forecast_http(no_code), "x", 1)
+    assert found.text == "2026-12-09: 24–29 °C, rain chance 40%"
+
+
+def test_weather_negative_zero_and_empty_result() -> None:
+    cold = _daily_block(temperature_2m_min=[-0.3], temperature_2m_max=[0.2])
+    [found] = weather.look_up(_forecast_http(cold), "x", 1)
+    assert "0–0 °C" in found.text
+    assert ": -0" not in found.text and "–-0" not in found.text
+    nothing = _daily_block(temperature_2m_min=[None], temperature_2m_max=[None])
+    assert weather.look_up(_forecast_http(nothing), "x", 1) == []
 
 
 LATEST = "https://api.frankfurter.dev/v1/latest"
@@ -260,3 +320,34 @@ def test_page_reads_a_link() -> None:
     assert found == Found(
         "page", "Hello", "https://example.org/a", "example.org", "One two three four five six."
     )
+
+
+def test_page_with_no_text_gives_nothing() -> None:
+    http = FakeHttp({}, HttpReply(200, "https://example.org/a", "text/html", b"<html></html>"))
+    assert pages.read(http, "https://example.org/a") == []
+
+
+@pytest.mark.parametrize(
+    ("rate", "shown"),
+    [(92.54, "92.54"), (21034.37, "21034.37"), (1000000, "1000000"), (0.0123, "0.0123")],
+)
+def test_rates_show_plain_numbers(rate: float, shown: str) -> None:
+    reply = {"date": "2026-12-08", "rates": {"INR": rate}}
+    [found] = rates.look_up(FakeHttp({key(LATEST, base="USD", symbols="INR"): reply}), "USD", "INR")
+    assert found.text.startswith(f"1 USD = {shown} INR (")
+
+
+def test_news_keeps_a_parent_item_and_its_children() -> None:
+    today = date(2026, 12, 8)
+    names = [f"2026 December {d}" for d in range(8, 1, -1)]
+    replies: dict[Any, Any] = {_day(n): _parse("<ul></ul>") for n in names}
+    replies[_day(names[0])] = _parse(
+        "<ul><li>The storm closed the main airport and cancelled many flights today."
+        "<ul><li>Officials said the storm would pass by Wednesday evening at the latest.</li>"
+        "<li>Short note</li></ul></li></ul>"
+    )
+    found = news.look_up(FakeHttp(replies), "storm", today)
+    assert [f.text for f in found] == [
+        "The storm closed the main airport and cancelled many flights today.",
+        "Officials said the storm would pass by Wednesday evening at the latest.",
+    ]
