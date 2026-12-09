@@ -54,7 +54,7 @@ strict = true
 files = ["src", "tools"]
 
 [[tool.mypy.overrides]]
-module = ["webview", "webview.*"]
+module = ["webview", "webview.*", "lxml", "lxml.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

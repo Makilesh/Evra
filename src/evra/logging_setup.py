@@ -37,6 +37,10 @@ CONTENT_KEYS = frozenset(
         "answer",
         "prompt",
         "response",
+        "query",
+        "url",
+        "place",
+        "source",
     }
 )
 # Last line of a formatted traceback: "ValueError: message" -> keep only the type.

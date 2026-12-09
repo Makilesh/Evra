@@ -108,3 +108,13 @@ def test_pywebview_traceback_text_is_scrubbed(tmp_path: Path) -> None:
     assert "transcript secret" not in log_file.read_text(encoding="utf-8")
     assert "ValueError" in line["event"]
     assert 'File "api.py", line 9' in line["event"]
+
+
+def test_web_keys_are_content(tmp_path: Path) -> None:
+    log_file = configure_logging(tmp_path, debug=False)
+    structlog.get_logger("t").info(
+        "looked_up", query="who is x", url="http://a.example/p", place="Oslo", source="wikipedia"
+    )
+    [line] = _lines(log_file)
+    for key in ("query", "url", "place", "source"):
+        assert line[key] == "[redacted]"
