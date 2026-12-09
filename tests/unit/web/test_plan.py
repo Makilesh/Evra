@@ -139,3 +139,31 @@ def test_unparsable_plan_is_empty() -> None:
     )
     assert plan.empty
     assert result.content == "nope"
+
+
+def test_deeply_nested_json_is_an_empty_plan() -> None:
+    for content in ("[" * 100000, '{"a":' * 100000, "[1]", '"text"', "5", "null"):
+        plan, _ = plan_web(
+            FakeProvider(content),  # type: ignore[arg-type]
+            model="m",
+            question="q",
+            now=datetime(2026, 12, 9),
+            cancel=Cancel(),
+        )
+        assert plan.empty
+
+
+def test_a_link_must_be_a_whole_token_in_the_question() -> None:
+    link = "https://a.example/x"
+    assert checked(raw(pages=[link]), "see https://a.example/xyz").pages == ()
+    for question in (link, f"({link})", f"read {link}, then {link}.", f'"{link}"', f"{link}\nok"):
+        assert checked(raw(pages=[link]), question).pages == (link,)
+
+
+def test_prompt_is_a22_v2_and_names_the_empty_cases() -> None:
+    from evra.llm.prompt_files import load_part
+
+    part = load_part("a22_web_plan")
+    assert part.version == "a22-v2"
+    for word in ("greetings", "thanks", "maths", "coding", "general knowledge"):
+        assert word in part.text

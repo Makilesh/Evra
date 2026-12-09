@@ -6,6 +6,7 @@ currency pair only if both are 3-letter codes. Logs carry counts and seconds, ne
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,6 +25,7 @@ PLAN_OUTPUT_TOKENS = 300
 MAX_WIKIPEDIA = 2
 MAX_PAGES = 3
 MAX_DAYS = 7
+_LINK_END = r"(?=$|[\s)\]}>\"',.;!?])"
 
 _STRINGS = {"type": "array", "items": {"type": "string"}}
 PLAN_SCHEMA: dict[str, Any] = {
@@ -100,6 +102,11 @@ def _days(value: Any) -> int:
         return 0
 
 
+def _typed(link: str, question: str) -> bool:
+    """The link is in the question whole, not just the front of a longer one."""
+    return re.search(re.escape(link) + _LINK_END, question) is not None
+
+
 def checked(raw: Mapping[str, Any], question: str) -> WebPlan:
     """The model's form as a plan code can trust. Never raises."""
     try:
@@ -110,7 +117,11 @@ def checked(raw: Mapping[str, Any], question: str) -> WebPlan:
         source, target = _code(pair.get("from")), _code(pair.get("to"))
         links: list[str] = []
         for link in _strings(raw.get("pages")):
-            if link.startswith(("http://", "https://")) and link in question and link not in links:
+            if (
+                link.startswith(("http://", "https://"))
+                and link not in links
+                and _typed(link, question)
+            ):
                 links.append(link)
         return WebPlan(
             wikipedia=tuple(_strings(raw.get("wikipedia"))[:MAX_WIKIPEDIA]),
@@ -140,7 +151,7 @@ def plan_web(
     )
     try:
         data = json.loads(result.content)
-    except ValueError:
+    except (ValueError, RecursionError):  # not JSON, or nested too deep
         data = None
     plan = checked(data, question) if isinstance(data, Mapping) else WebPlan()
     log.info("web_planned", lookups=plan.count, seconds=round(result.seconds, 2))
