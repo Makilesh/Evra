@@ -41,6 +41,7 @@ from evra.services.slot import JobSlot
 from evra.services.views import clean_title
 from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message
 from evra.store.db import connect
+from evra.web.gather import WebSources
 
 log = structlog.get_logger(__name__)
 
@@ -106,6 +107,7 @@ class AssistantService:
         provider_factory: Callable[[LlmSettings], LlmProvider] = OllamaProvider,
         now: Callable[[], datetime] = datetime.now,
         clock: Callable[[], float] = time.monotonic,
+        web: Callable[[], WebSources | None] = lambda: None,
     ) -> None:
         self._paths = paths
         self._llm = llm
@@ -116,6 +118,7 @@ class AssistantService:
         self._provider_factory = provider_factory
         self._now = now
         self._clock = clock
+        self._web = web  # the lookups General may use, or None while Web answers is off
         self._memory = MemoryChats()  # "Don't save this chat"
         self._lock = threading.Lock()
         self._running: Reply | None = None
@@ -488,6 +491,7 @@ class AssistantService:
             emit=self._emit,
             recording_busy=self._recording_busy,
             ended=self._ended,
+            web=self._web,
         )
 
     def _ended(self, reply: Reply) -> None:

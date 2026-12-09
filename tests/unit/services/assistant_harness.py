@@ -42,7 +42,7 @@ LLM = LlmSettings(model="fake:1b")
 VIEW_KEYS = {
     "id", "chat_id", "role", "mode", "kind", "state", "text", "created_at", "reason", "stage",
     "stages", "coverage", "points", "lists", "ask", "choices", "chips", "offer", "dropped",
-    "cpu", "model", "seq",
+    "cpu", "model", "seq", "sources",
 }  # fmt: skip
 CHAT_KEYS = {"id", "title", "updated_at", "mode", "saved", "replying"}
 INVALID = {"ok": False, "reason": "invalid"}

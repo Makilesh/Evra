@@ -15,6 +15,7 @@ from evra.notes.semantic import Embedder
 from evra.store.chats import Chat, ChatMode, Message
 from evra.store.db import connect
 from evra.store.migrate import migrate
+from evra.web.gather import WebSources
 from tests.unit.notes.fakes import FakeProvider
 from tools.assistant_fixture import FIXTURE, NOW, load_fixture
 
@@ -53,6 +54,7 @@ def run(
     chat: Chat | None = None,
     cancel: Cancel | None = None,
     embedder: Embedder | None = None,
+    web: WebSources | None = None,
 ) -> tuple[Outcome, Seen]:
     seen = Seen()
     deps = Deps(
@@ -61,6 +63,7 @@ def run(
         llm=LLM,
         embedder=embedder,
         now=lambda: NOW,
+        web=web,
     )
     outcome = run_reply(
         deps,

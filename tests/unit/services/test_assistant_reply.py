@@ -570,3 +570,24 @@ def test_the_log_has_no_text(h: Harness) -> None:
     dumped = json.dumps(logs).lower()
     for word in ("paris", "france", "capital", "french", "priya", "okafor", "overdue promises"):
         assert word not in dumped, word
+
+
+def test_the_service_passes_web_into_each_reply(h: Harness) -> None:
+    from evra.web.gather import Gathered, Source
+    from tests.unit.assistant.test_reply_web import FakeWeb, web_plan
+
+    source = Source(
+        1, "wikipedia", "Okapi", "https://en.wikipedia.org/w", "en.wikipedia.org", "", "t"
+    )
+    web = FakeWeb(Gathered((source,), 1, 0))
+    on = [True]
+    service = h.service(
+        Fake([web_plan(wikipedia=["Okapi"])], streams=["Okapi [1]."]),
+        web=lambda: web if on[0] else None,
+    )
+    reply = service.ask(None, "general", "What is an okapi?")
+    h.ended()
+    final = h.last(reply["answer"]["id"])
+    assert final["state"] == "answered"
+    assert [s["n"] for s in final["sources"]] == [1]
+    assert [p.wikipedia for p in web.plans] == [("Okapi",)]

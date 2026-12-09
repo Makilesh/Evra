@@ -286,3 +286,16 @@ def test_closing_the_window_shuts_the_assistant_down(
         dev=False, debug=False, paths=paths, web_dir=_built_ui(tmp_path), opener=fake_opener
     )
     assert (code, closed) == (0, [True])
+
+
+def test_web_sources_reach_the_assistant_only_while_web_answers_is_on(tmp_path: Path) -> None:
+    from evra.config import Settings
+    from evra.web.gather import WebSources
+
+    app = build_app(AppPaths.under(tmp_path), debug=False)
+    web = app.assistant._web
+    assert web() is None  # off by default
+    app.service._settings = Settings(web_answers=True)
+    assert isinstance(web(), WebSources)
+    app.service._settings = Settings(web_answers=False)
+    assert web() is None

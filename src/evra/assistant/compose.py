@@ -78,6 +78,16 @@ def general_system(*, today: date, instructions: Sequence[str] = (), summary: st
     )
 
 
+def general_web_system(*, today: date, summary: str = "") -> str:
+    """A23, filled: General's system message when sources were looked up."""
+    return load_part("a23_general_web").render(
+        name=APP_NAME,
+        today=long_date(today),
+        instructions="(none)",
+        summary=as_data(summary) if summary.strip() else "(none)",
+    )
+
+
 def compose(system: str, turns: Sequence[Turn], last_user: str) -> Composed:
     """The system message, each turn as a user and an assistant message (inert data), then
     `last_user`, which the caller builds. `system` and `last_user` are used exactly as given."""

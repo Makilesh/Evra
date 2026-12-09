@@ -24,6 +24,7 @@ from evra.assistant.compose import (
     Turn,
     fold,
     general_system,
+    general_web_system,
     history_turns,
     needs_fold,
     positioned_turns,
@@ -42,7 +43,8 @@ from evra.assistant.lookups import list_answer, list_promises, meetings_in, scop
 from evra.assistant.plan import CheckedPlan, make_plan, meetings_system, plan_lists
 from evra.config import LlmSettings
 from evra.llm.cancel import Cancel
-from evra.llm.provider import LlmCancelled, LlmError, LlmProvider
+from evra.llm.prompt_files import load_part
+from evra.llm.provider import ChatResult, LlmCancelled, LlmError, LlmProvider
 from evra.llm.schemas import PlanKind
 from evra.notes.errors import NoteError
 from evra.notes.job import failure_reason
@@ -50,10 +52,12 @@ from evra.notes.semantic import Embedder
 from evra.store.chats import Chat, ChatMode, Message, MessageState
 from evra.store.people import Person, PersonStore
 from evra.store.speakers import SpeakerStore
+from evra.web.gather import Source, WebSources
+from evra.web.plan import plan_web
 
 log = structlog.get_logger(__name__)
 
-Stage = Literal["loading", "folding", "planning", "reading", "checking", "writing"]
+Stage = Literal["loading", "folding", "planning", "searching", "reading", "checking", "writing"]
 AnswerKind = Literal[
     "list", "topic", "detail", "catchup", "general", "ask_back", "decline", "answer"
 ]  # "general": My meetings' "This isn't in your meetings"; "answer": a General-mode answer
@@ -102,9 +106,21 @@ class Deps:
     llm: LlmSettings
     embedder: Embedder | None
     now: Callable[[], datetime]
+    web: WebSources | None = None  # General looks things up when set (Web answers is on)
 
 
-_Call = CheckedPlan | GroundedResult | GeneralResult  # each says what its call cost
+@dataclass(frozen=True)
+class _WebPlanCall:
+    """What the web plan call (A22) cost, as `_outcome` sums it."""
+
+    tokens_in: int
+    tokens_out: int
+    cached_tokens: int
+    seconds: float
+    prompt_version: str
+
+
+_Call = CheckedPlan | GroundedResult | GeneralResult | _WebPlanCall  # each says what it cost
 
 
 def run_reply(
@@ -219,9 +235,28 @@ class _Reply:
         on_delta: Callable[[str, str], None],
     ) -> Outcome:
         """General (A16), streamed, with "writing" at the first piece; "Ask My meetings instead"
-        when the question sounds like the meetings (RULING 16)."""
+        when the question sounds like the meetings (RULING 16). With Web answers on (General mode
+        only, never My meetings), the question is planned (A22) and looked up first, and the
+        answer is written from the sources (A23)."""
         self.kind = self.planned = "answer"
         writing = False
+        sources: tuple[Source, ...] = ()
+        web_failed = False
+        web = self.deps.web
+        if web is not None and self.request.mode == "general":
+            self.on_stage("planning", None)
+            plan, planned = plan_web(
+                self.deps.provider,
+                model=self.deps.llm.model,
+                question=question,
+                now=self.now,
+                cancel=self.cancel,
+            )  # a stop or a provider error ends the reply in `run`, as the answer call's does
+            self.calls.append(_plan_call(planned))
+            if plan.count:
+                self.on_stage("searching", plan.count)
+                gathered = web.gather(plan, self.cancel)
+                sources, web_failed = gathered.sources, gathered.all_failed
 
         def delta(text: str, thinking: str) -> None:
             nonlocal writing
@@ -230,22 +265,28 @@ class _Reply:
                 self.on_stage("writing", None)
             on_delta(text, thinking)
 
+        build = general_web_system if sources else general_system
         result = answer_general(
             self.deps.provider,
             model=self.deps.llm.model,
-            system=general_system(today=self.now.date(), summary=summary),
+            system=build(today=self.now.date(), summary=summary),
             turns=turns,
             question=question,
             now=self.now,
             on_delta=delta,
             cancel=self.cancel,
             steer=self.request.steer,
+            sources=sources,
         )
         self.calls.append(result)
         offer = {"offer": "meetings"} if sounds_like_meetings(question, names) else None
         reason = (self.cancel.reason or "stopped") if result.state == "stopped" else None
         reason = "cut_off" if result.cut else reason  # kept, with a line saying it was cut
-        return self._outcome(result.state, "answer", offer, text=result.text, reason=reason)
+        if reason is None and web_failed:  # every lookup failed: answered from the model alone
+            reason = "web_failed"
+        shown = {"sources": [s.view() for s in sources]} if sources else {}
+        answer = {**(offer or {}), **shown} or None
+        return self._outcome(result.state, "answer", answer, text=result.text, reason=reason)
 
     def _meetings(
         self,
@@ -488,6 +529,16 @@ class _Reply:
             seconds=sum(c.seconds for c in self.calls),
             dropped=dropped,
         )
+
+
+def _plan_call(result: ChatResult) -> _WebPlanCall:
+    return _WebPlanCall(
+        tokens_in=result.tokens_in,
+        tokens_out=result.tokens_out,
+        cached_tokens=result.cached_tokens,
+        seconds=result.seconds,
+        prompt_version=load_part("a22_web_plan").version,
+    )
 
 
 def _versions(versions: Iterable[str]) -> str:

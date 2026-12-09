@@ -36,6 +36,7 @@ from evra.notes.job import failure_reason
 from evra.notes.semantic import Embedder
 from evra.services.meetings import Emit
 from evra.store.chats import Chat, Chats, ChatStore, MemoryChats, Message, MessageState
+from evra.web.gather import WebSources
 
 log = structlog.get_logger(__name__)
 
@@ -78,6 +79,7 @@ class Env:
     emit: Emit
     recording_busy: Callable[[], bool]
     ended: Callable[[Reply], None]  # the service lets go of the reply and frees the slot
+    web: Callable[[], WebSources | None] = lambda: None  # asked per reply: Web answers on or off
 
 
 @dataclass(frozen=True)
@@ -228,6 +230,7 @@ class Reply:
                 llm=settings,
                 embedder=self._env.embedder(provider, settings.embedding_model),
                 now=self._env.now,
+                web=self._env.web(),
             )
             outcome = run_reply(
                 deps,
