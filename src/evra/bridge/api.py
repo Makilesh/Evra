@@ -69,8 +69,11 @@ def open_web_link(url: str) -> None:
 
 
 def is_web_link(url: object) -> bool:
-    """http(s) with a host, and no space or control character anywhere."""
-    if not isinstance(url, str) or any(ord(c) < 33 or ord(c) == 127 for c in url):
+    """http(s) with a host, and no space, control character or backslash anywhere (a Windows
+    browser reads a backslash as a slash, so the host shown could differ from the one opened)."""
+    if not isinstance(url, str) or any(
+        c.isspace() or ord(c) < 33 or ord(c) == 127 or c == chr(92) for c in url
+    ):
         return False
     try:
         parts = urllib.parse.urlsplit(url)

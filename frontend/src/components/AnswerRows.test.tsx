@@ -422,6 +422,24 @@ it("a live General answer that looked things up is labelled as from the web", as
   expect(exchange(QUESTION.text)).toHaveTextContent(strings.generalWebLabel);
 });
 
+it("a source whose link the bridge fails to open raises nothing", async () => {
+  const sourced = chatMessage({
+    id: "a1",
+    kind: "answer",
+    state: "answered",
+    text: "Yes [1].",
+    sources: [{ n: 1, tool: "wikipedia", title: "Okapi", url: "https://en.wikipedia.org/wiki/Okapi", site: "en.wikipedia.org", date: "" }],
+  });
+  const unhandled = vi.fn();
+  process.on("unhandledRejection", unhandled);
+  const api = await openChat({ chat: CHAT, messages: [QUESTION, sourced], meter: null }, { open_link: vi.fn(async () => Promise.reject(new Error("bridge"))) });
+  await userEvent.click(within(exchange(QUESTION.text)).getByRole("button", { name: "1. Okapi — en.wikipedia.org" }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(api.open_link).toHaveBeenCalledTimes(1);
+  expect(unhandled).not.toHaveBeenCalled();
+  process.off("unhandledRejection", unhandled);
+});
+
 it("a source with a date shows it after the site", async () => {
   const news = chatMessage({
     id: "a1",

@@ -226,6 +226,14 @@ it("General's off-hint waits for settings, so it never flashes while they load",
   expect(screen.getByText(strings.webAnswersOffHint)).toBeInTheDocument();
 });
 
+it("the claim holds for either setting until settings load, then follows Web answers", async () => {
+  let loaded: (s: typeof SETTINGS) => void = () => {};
+  await openAssistant({ get_settings: vi.fn(() => new Promise<typeof SETTINGS>((resolve) => (loaded = resolve))) });
+  expect(screen.getByText("Your meetings stay on this PC")).toBeInTheDocument();
+  await act(async () => loaded({ ...SETTINGS, web_answers: false }));
+  expect(screen.getByText("Everything stays on this PC")).toBeInTheDocument();
+});
+
 it("with Web answers on, General's empty state has no hint and the claim says only meetings stay here", async () => {
   await openAssistant({ get_settings: vi.fn(async () => ({ ...SETTINGS, web_answers: true })) });
   await userEvent.click(screen.getByRole("radio", { name: "General" }));

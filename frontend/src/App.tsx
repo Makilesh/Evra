@@ -181,7 +181,7 @@ export default function App() {
           onOpenPage={openPage}
           promiseCount={openPromises}
           settingsButtonRef={settingsButton}
-          webAnswers={state.settings?.web_answers === true}
+          webAnswers={state.settings?.web_answers}
         >
           <MeetingList
             meetings={state.meetings}

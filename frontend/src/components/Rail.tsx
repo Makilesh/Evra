@@ -27,7 +27,8 @@ interface RailProps {
   /** How many promises are open; null until Python has listed them. */
   promiseCount: number | null;
   settingsButtonRef?: Ref<HTMLButtonElement>;
-  /** Web answers is on: only the meetings are promised to stay on this PC. */
+  /** Whether Web answers is on; undefined until settings load, when the claim that holds either
+   *  way ("Your meetings stay on this PC") shows. */
   webAnswers?: boolean;
   now?: () => number;
   /** The meetings list, placed between the record block and the microphone. */
@@ -70,7 +71,7 @@ export function Rail({
   onOpenPage,
   promiseCount,
   settingsButtonRef,
-  webAnswers = false,
+  webAnswers,
   now = Date.now,
   children,
 }: RailProps) {
@@ -85,7 +86,7 @@ export function Rail({
     <aside className="flex h-full min-h-0 flex-col bg-chip shadow-[inset_-1px_0_0_var(--chip-edge)]">
       <div className="px-[18px] pt-[22px] short:pt-3.5">
         <Wordmark label={appName} />
-        <p className="mt-[9px] text-[13px] leading-[18px] text-chip-ink short:sr-only">{webAnswers ? strings.claimWeb : strings.claim}</p>
+        <p className="mt-[9px] text-[13px] leading-[18px] text-chip-ink short:sr-only">{webAnswers === false ? strings.claim : strings.claimWeb}</p>
       </div>
 
       <div className="px-[18px] pt-5 short:pt-3.5">

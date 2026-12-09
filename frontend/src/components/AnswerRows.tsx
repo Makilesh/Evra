@@ -317,7 +317,7 @@ function SourceList({ sources }: { sources: WebSource[] }) {
           <li key={s.n}>
             <button
               type="button"
-              onClick={() => void getApi().then((api) => api.open_link(s.url))}
+              onClick={() => void getApi().then((api) => api.open_link(s.url)).catch(() => {})}
               className="rounded-sm text-left text-[13px] leading-5 underline decoration-rule underline-offset-[3px] hover:decoration-2"
             >
               {sourceLabel(s)}

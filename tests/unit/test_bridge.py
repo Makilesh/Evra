@@ -764,10 +764,15 @@ def test_open_link_opens_only_web_links(tmp_path: Path) -> None:
         "https://a.b/ x",
         "https://a.b/\x00x",
         "https://a.b/\nx",
+        "https://a.b/\u00a0x",
+        "https://a.b/\u2003x",
+        "https://evil.com\\@good.com",
+        "https://a.b/\\x",
         42,
     ):
         assert api.open_link(bad) == {"ok": False}  # type: ignore[arg-type]
     assert opened == []
+    assert api.open_link("https://user@host.com/x") == {"ok": True}
 
 
 def test_a_link_that_cannot_open_says_so(tmp_path: Path) -> None:
