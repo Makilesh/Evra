@@ -284,3 +284,19 @@ def test_http_error_replies_are_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     reply = _opener(1000)(urllib.request.Request("http://example.com/"), 1.0)
     assert reply.status == 404
     assert closed
+
+
+@pytest.mark.parametrize("location", ["http://[", "//[::1"])
+def test_malformed_redirect_location_is_blocked(location: str) -> None:
+    web, opener = make(HttpReply(302, location, "", b""))
+    with pytest.raises(WebError) as err:
+        web.get_page("http://example.com/")
+    assert err.value.code == "blocked"
+    assert len(opener.requests) == 1
+
+
+def test_get_json_deeply_nested_body_is_bad_reply() -> None:
+    web, _ = make(ok(b"[" * 100000, "application/json"))
+    with pytest.raises(WebError) as err:
+        web.get_json("https://api.example.com/x", {})
+    assert err.value.code == "bad_reply"

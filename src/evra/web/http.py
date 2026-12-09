@@ -201,7 +201,7 @@ class WebHttp:
         reply = self._fetch(full)
         try:
             return json.loads(reply.body)
-        except ValueError as err:
+        except (ValueError, RecursionError) as err:
             raise WebError("bad_reply") from err
 
     def get_page(self, url: str) -> HttpReply:
@@ -244,7 +244,10 @@ class WebHttp:
             if 300 <= reply.status < 400:
                 if not reply.url:
                     raise WebError("http")
-                current = urljoin(current, reply.url)
+                try:
+                    current = urljoin(current, reply.url)
+                except ValueError as err:  # e.g. "http://[" is an invalid IPv6 URL
+                    raise WebError("blocked") from err
                 continue
             if reply.status >= 400 or reply.status < 200:
                 raise WebError("http")
