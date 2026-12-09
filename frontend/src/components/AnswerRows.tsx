@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import type { AnswerPoint, AskFailureReason, ChatMessage, ChatMode, Chip, Choice, ItemStatus, Steer } from "@/bridge";
+import { getApi, type AnswerPoint, type AskFailureReason, type ChatMessage, type ChatMode, type Chip, type Choice, type ItemStatus, type Steer, type WebSource } from "@/bridge";
 import { copyText } from "@/clipboard";
 import { AlertIcon, CheckIcon, ChevronIcon, CopyIcon, RegenerateIcon } from "@/components/icons";
 import { Line, ListRows, META, MeetingRow, TimeTab } from "@/components/ListRows";
@@ -266,7 +266,9 @@ function General({ message, question, last, actions }: AnswerRowsProps) {
       <Line className="pt-1">
         <Markdown text={message.text} />
       </Line>
+      {message.sources.length > 0 && <SourceList sources={message.sources} />}
       {message.state === "answered" && message.reason === "cut_off" && <Line className={cn(META, "pt-1")}>{strings.cutOff}</Line>}
+      {message.state === "answered" && message.reason === "web_failed" && <Line className={cn(META, "pt-1")}>{strings.webFailed}</Line>}
       {message.state === "stopped" && (
         <div className="sheet-row mt-2 bg-band">
           <p className="sheet-point pt-[11px] pb-3">{stoppedText(message)}</p>
@@ -297,6 +299,32 @@ function General({ message, question, last, actions }: AnswerRowsProps) {
           ))}
       </Line>
     </>
+  );
+}
+
+/** "1. Title — site, date": what a source button reads. */
+const sourceLabel = (s: WebSource) => `${s.n}. ${s.title} — ${s.site}${s.date ? `, ${s.date}` : ""}`;
+
+/** The web sources an answer drew on, numbered as its [n] citations are; one opens in the browser. */
+function SourceList({ sources }: { sources: WebSource[] }) {
+  return (
+    <Line className="pt-2">
+      <p className={META}>{strings.sources}</p>
+      <ul className="mt-0.5">
+        {sources.map((s) => (
+          <li key={s.n}>
+            <button
+              type="button"
+              onClick={() => void getApi().then((api) => api.open_link(s.url))}
+              className="rounded-sm text-left text-[13px] leading-5 underline decoration-rule underline-offset-[3px] hover:decoration-2"
+            >
+              {sourceLabel(s)}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {sources.some((s) => s.tool === "weather") && <p className={META}>{strings.weatherCredit}</p>}
+    </Line>
   );
 }
 

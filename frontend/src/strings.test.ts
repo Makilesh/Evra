@@ -147,6 +147,9 @@ describe("the Assistant's counts", () => {
     expect(step("folding", null)).toBe("Folding earlier turns");
     expect(step("writing", null)).toBe("Writing");
     expect(step("loading", null)).toBe("Loading the model…");
+    expect(step("searching", 1)).toBe("Looking up 1 source");
+    expect(step("searching", 3)).toBe("Looking up 3 sources");
+    expect(step("searching", null)).toBe("Looking it up");
   });
 });
 

@@ -47,6 +47,8 @@ function assistantStage(stage: Stage, count: number | null, source: Source): str
       return "Folding earlier turns";
     case "planning":
       return "Planning";
+    case "searching":
+      return count === null ? "Looking it up" : `Looking up ${counted(count, "source")}`;
     case "reading":
       if (count === null) return "Reading notes";
       return source === "lines" ? `Reading lines from ${counted(count, "meeting")}` : `Reading ${counted(count, "note")}`;
@@ -59,6 +61,8 @@ function assistantStage(stage: Stage, count: number | null, source: Source): str
 
 export const strings = {
   claim: "Everything stays on this PC",
+  /** The claim while Web answers is on: the search words leave, the meetings never do. */
+  claimWeb: "Your meetings stay on this PC",
   record: "Record",
   stop: "Stop",
   loading: "Loading…",
@@ -292,6 +296,12 @@ export const strings = {
   doneSince: (n: number) => `${n} done or set aside since`,
   /** Under a General answer stored as `answered` with the reason `cut_off`. */
   cutOff: "Cut off at the answer's length limit.",
+  /** Under a General answer stored as `answered` with the reason `web_failed`. */
+  webFailed: "Couldn't reach the web, so this answer is from the model's own knowledge.",
+  sources: "Sources",
+  /** Open-Meteo's licence (CC BY 4.0) asks for this beside weather. */
+  weatherCredit: "Weather data by Open-Meteo.com",
+  webAnswersOffHint: "Web answers are off. Turn them on in Settings.",
   chipOnlyOverdue: "Only overdue",
   chipTheirsOnly: "Theirs only",
   chipMineOnly: "Mine only",

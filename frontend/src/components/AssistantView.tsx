@@ -26,6 +26,8 @@ interface AssistantViewProps {
   onSetUp?: () => void;
   /** The owner's own Ollama is installed and used: the page starts it when it isn't running. */
   ollamaApp?: boolean;
+  /** Web answers is on: General looks things up, so its empty state needs no hint. */
+  webAnswers?: boolean;
   now?: () => number;
 }
 
@@ -47,6 +49,7 @@ export function AssistantView({
   onOpenMeeting,
   onSetUp,
   ollamaApp = false,
+  webAnswers = false,
   now = Date.now,
 }: AssistantViewProps) {
   const { open, prepare } = assistant;
@@ -164,7 +167,14 @@ export function AssistantView({
           chatId={chatId}
           answers={answers}
           onJumped={() => field.current?.focus()}
-          empty={onSetUp ? null : <StarterButtons mode={mode} starters={assistant.starters} onAsk={(text, asking) => void ask(text, asking)} />}
+          empty={
+            onSetUp ? null : (
+              <>
+                {mode === "general" && !webAnswers && <p className="measure pb-3 text-[13px] leading-5 text-muted">{strings.webAnswersOffHint}</p>}
+                <StarterButtons mode={mode} starters={assistant.starters} onAsk={(text, asking) => void ask(text, asking)} />
+              </>
+            )
+          }
         />
         {ollamaStarting && (
           <p role="status" className="shrink-0 px-[var(--gutter)] pt-2 text-[13px] leading-5 text-muted">

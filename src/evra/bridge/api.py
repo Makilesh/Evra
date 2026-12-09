@@ -12,6 +12,7 @@ import os
 import re
 import sqlite3
 import sys
+import urllib.parse
 from collections.abc import Callable, Iterator
 from dataclasses import asdict
 from pathlib import Path
@@ -58,6 +59,24 @@ def open_windows_settings(page: str) -> None:
     if sys.platform != "win32":
         raise OSError("Windows Settings opens only on Windows")
     os.startfile(page)
+
+
+def open_web_link(url: str) -> None:
+    """Open a link in the default browser: a local program, Evra fetches nothing itself."""
+    if sys.platform != "win32":
+        raise OSError("links open only on Windows")
+    os.startfile(url)
+
+
+def is_web_link(url: object) -> bool:
+    """http(s) with a host, and no space or control character anywhere."""
+    if not isinstance(url, str) or any(ord(c) < 33 or ord(c) == 127 for c in url):
+        return False
+    try:
+        parts = urllib.parse.urlsplit(url)
+        return parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        return False
 
 
 _NAME_DISPLAY = 3  # GetUserNameExW's NameDisplay: "a friendly display name", such as Sam Rivera
@@ -233,6 +252,7 @@ class BridgeApi:
         mic_lister: Callable[[], MicList] = list_mics,
         folder_opener: Callable[[Path], None] = open_folder,
         settings_opener: Callable[[str], None] = open_windows_settings,
+        open_url: Callable[[str], None] = open_web_link,
         name_guesser: Callable[[], str] = windows_display_name,
     ) -> None:
         self._app_name = app_name
@@ -248,6 +268,7 @@ class BridgeApi:
         self._mic_lister = mic_lister
         self._open_folder = folder_opener
         self._open_settings = settings_opener
+        self._open_url = open_url
         self._guess_name = name_guesser
 
     def ping(self, message: str) -> PingReply:
@@ -643,6 +664,17 @@ class BridgeApi:
             self._open_folder(self._db_path.parent)
         except OSError as exc:
             log.warning("data_folder_not_opened", error=type(exc).__name__)
+            return {"ok": False}
+        return {"ok": True}
+
+    def open_link(self, url: str) -> dict[str, Any]:
+        """A source's link, in the default browser: only http:// and https:// with a host."""
+        if not is_web_link(url):
+            return {"ok": False}
+        try:
+            self._open_url(url)
+        except OSError as exc:
+            log.warning("link_not_opened", error=type(exc).__name__)
             return {"ok": False}
         return {"ok": True}
 

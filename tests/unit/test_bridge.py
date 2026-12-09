@@ -147,6 +147,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "list_promises",
         "open_chat",
         "open_data_folder",
+        "open_link",
         "open_mic_settings",
         "ping",
         "prepare_ask",
@@ -747,6 +748,34 @@ def test_a_blocked_microphone_opens_windows_microphone_settings(tmp_path: Path) 
 
     api, _ = _api(tmp_path / "b", settings_opener=refuse)
     assert api.open_mic_settings() == {"ok": False}
+
+
+def test_open_link_opens_only_web_links(tmp_path: Path) -> None:
+    opened: list[str] = []
+    api, _ = _api(tmp_path, open_url=opened.append)
+    assert api.open_link("https://en.wikipedia.org/wiki/Okapi") == {"ok": True}
+    assert opened == ["https://en.wikipedia.org/wiki/Okapi"]
+    opened.clear()
+    for bad in (
+        "file:///C:/Windows",
+        "javascript:alert(1)",
+        "ms-settings:",
+        "https://",
+        "https://a.b/ x",
+        "https://a.b/\x00x",
+        "https://a.b/\nx",
+        42,
+    ):
+        assert api.open_link(bad) == {"ok": False}  # type: ignore[arg-type]
+    assert opened == []
+
+
+def test_a_link_that_cannot_open_says_so(tmp_path: Path) -> None:
+    def refuse(url: str) -> None:
+        raise OSError("no browser")
+
+    api, _ = _api(tmp_path, open_url=refuse)
+    assert api.open_link("https://a.b/c") == {"ok": False}
 
 
 def test_the_page_colours_the_windows_title_bar(tmp_path: Path) -> None:

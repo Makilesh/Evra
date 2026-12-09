@@ -277,9 +277,19 @@ export type AnswerKind = "list" | "topic" | "detail" | "catchup" | "general" | "
  *  reply (`busy_chat` names its chat; none when the Ask tab's question holds the slot), no such
  *  chat or message. */
 export type AssistantRefusal = "invalid" | "recording" | "note" | "busy" | "unknown";
-export type Stage = "loading" | "folding" | "planning" | "reading" | "checking" | "writing";
+export type Stage = "loading" | "folding" | "planning" | "searching" | "reading" | "checking" | "writing";
 export type Preset = "promised_this_week" | "overdue" | "decided_last_week" | "catch_up" | "open_from_last";
 export type Steer = "again" | "shorter" | "longer";
+
+/** One web source behind a General answer, numbered as its [n] citations are. */
+export interface WebSource {
+  n: number;
+  tool: string;
+  title: string;
+  url: string;
+  site: string;
+  date: string;
+}
 
 /** A chat as the Chats list shows it; `replying` while its answer is being written. */
 export interface ChatSummary {
@@ -343,6 +353,8 @@ export interface ChatMessage {
   text: string;
   created_at: number;
   reason: string | null;
+  /** The web sources of a General answer, [] when it used none. */
+  sources: WebSource[];
   stage: Stage | null;
   stages: { stage: Stage; count: number | null }[];
   coverage: { searched: number; read: number; from: string | null; to: string | null; source: "notes" | "lines" } | null;
@@ -642,6 +654,8 @@ export interface EvraApi {
   set_note_model(model: string): Promise<OkReply>;
   list_note_models(): Promise<NoteModels>;
   open_data_folder(): Promise<OkReply>;
+  /** A source's link, in the default browser; only http:// and https:// are opened. */
+  open_link(url: string): Promise<OkReply>;
   /** Whether setup is behind the owner, the run in progress, and the last look at the PC. */
   setup_state(): Promise<SetupState>;
   /** Looks at the PC and suggests a setup. Downloads nothing. */

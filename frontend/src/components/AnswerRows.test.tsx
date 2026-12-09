@@ -12,6 +12,7 @@ import {
   type OpenPromise,
   type RecordRow,
 } from "@/bridge";
+import { strings } from "@/strings";
 import { dayLabel } from "@/format";
 import { CHAT, MEETING, SETTINGS, TODAY, chatMessage } from "@/test/fakeApi";
 import { QUESTION, exchange, openChat, updated } from "@/test/assistantPage";
@@ -365,6 +366,52 @@ it("a General answer cut at its length limit keeps its text and says it was cut"
   const answer = exchange(QUESTION.text);
   expect(answer).toHaveTextContent("def f():");
   expect(answer).toHaveTextContent("Cut off at the answer's length limit.");
+});
+
+it("lists an answer's sources and opens one", async () => {
+  const sourced = chatMessage({
+    id: "a1",
+    kind: "answer",
+    state: "answered",
+    text: "The okapi is a giraffe relative [1].",
+    sources: [
+      { n: 1, tool: "wikipedia", title: "Okapi", url: "https://en.wikipedia.org/wiki/Okapi", site: "en.wikipedia.org", date: "" },
+      { n: 2, tool: "weather", title: "Weather for Chennai, India", url: "https://open-meteo.com/", site: "open-meteo.com", date: "" },
+    ],
+  });
+  const api = await openChat({ chat: CHAT, messages: [QUESTION, sourced], meter: null });
+  const answer = exchange(QUESTION.text);
+  expect(within(answer).getByText(strings.sources)).toBeInTheDocument();
+  const first = within(answer).getByRole("button", { name: "1. Okapi — en.wikipedia.org" });
+  expect(within(answer).getByRole("button", { name: "2. Weather for Chennai, India — open-meteo.com" })).toBeInTheDocument();
+  expect(answer).toHaveTextContent("Weather data by Open-Meteo.com");
+  await userEvent.click(first);
+  expect(api.open_link).toHaveBeenCalledWith("https://en.wikipedia.org/wiki/Okapi");
+});
+
+it("a source with a date shows it after the site", async () => {
+  const news = chatMessage({
+    id: "a1",
+    kind: "answer",
+    state: "answered",
+    text: "Rates moved [1].",
+    sources: [{ n: 1, tool: "rates", title: "Euro rates", url: "https://frankfurter.dev/", site: "frankfurter.dev", date: "2026-12-08" }],
+  });
+  await openChat({ chat: CHAT, messages: [QUESTION, news], meter: null });
+  expect(within(exchange(QUESTION.text)).getByRole("button", { name: "1. Euro rates — frankfurter.dev, 2026-12-08" })).toBeInTheDocument();
+  expect(exchange(QUESTION.text)).not.toHaveTextContent("Open-Meteo");
+});
+
+it("says when the web could not be reached", async () => {
+  const offline = chatMessage({ id: "a1", kind: "answer", state: "answered", text: "From memory.", reason: "web_failed" });
+  await openChat({ chat: CHAT, messages: [QUESTION, offline], meter: null });
+  expect(exchange(QUESTION.text)).toHaveTextContent(strings.webFailed);
+});
+
+it("shows the lookup step while sources are fetched", async () => {
+  const looking = chatMessage({ id: "a1", state: "streaming", stage: "searching", stages: [{ stage: "searching", count: 3 }], seq: 1 });
+  await openChat({ chat: { ...CHAT, replying: true }, messages: [QUESTION, looking], meter: null });
+  expect(exchange(QUESTION.text)).toHaveTextContent("Looking up 3 sources");
 });
 
 it("a whole General answer says nothing about a limit", async () => {

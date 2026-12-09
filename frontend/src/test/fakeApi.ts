@@ -74,6 +74,7 @@ export function chatMessage(fields: Partial<ChatMessage> & { id: string }): Chat
     text: "",
     created_at: CHAT.updated_at,
     reason: null,
+    sources: [],
     stage: null,
     stages: [],
     coverage: null,
@@ -152,6 +153,7 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     set_note_model: vi.fn(async () => ({ ok: true })),
     list_note_models: vi.fn(async () => ({ ok: true, models: ["gemma4:12b", "qwen3.5:9b"] })),
     open_data_folder: vi.fn(async () => ({ ok: true })),
+    open_link: vi.fn(async () => ({ ok: true })),
     ask_meeting: vi.fn(async (_meetingId: string, question: string) => ({
       ok: true,
       question: { id: "q1", text: question, asked_at: 1, state: "asking" as const, points: [], excerpt: false },

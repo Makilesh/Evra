@@ -181,6 +181,7 @@ export default function App() {
           onOpenPage={openPage}
           promiseCount={openPromises}
           settingsButtonRef={settingsButton}
+          webAnswers={state.settings?.web_answers === true}
         >
           <MeetingList
             meetings={state.meetings}
@@ -203,6 +204,7 @@ export default function App() {
               onOpenMeeting={openMeeting}
               onSetUp={noModel ? openSetup : undefined}
               ollamaApp={state.settings?.ollama_app === true}
+              webAnswers={state.settings?.web_answers === true}
             />
           ) : page === "promises" ? (
             <PromisesView
