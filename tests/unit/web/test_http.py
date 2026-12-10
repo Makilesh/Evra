@@ -114,10 +114,17 @@ def test_stops_after_three_redirects() -> None:
     assert len(opener.requests) == 4
 
 
-def test_caps_the_body() -> None:
-    http, _ = make(ok(b"x" * 2_000_001))
+def test_long_page_is_read_up_to_the_cap() -> None:
+    http, _ = make(ok(b"<p>start</p>" + b"x" * 2_000_001))
+    reply = http.get_page("http://example.com/")
+    assert reply.body.startswith(b"<p>start</p>")
+    assert len(reply.body) == 2_000_000
+
+
+def test_json_over_the_cap_is_still_too_big() -> None:
+    http, _ = make(ok(b"[" + b"1," * 1_000_001 + b"1]", "application/json"))
     with pytest.raises(WebError) as err:
-        http.get_page("http://example.com/")
+        http.get_json("https://api.example.com/x", {})
     assert err.value.code == "too_big"
 
 

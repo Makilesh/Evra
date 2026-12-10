@@ -205,13 +205,13 @@ class WebHttp:
             raise WebError("bad_reply") from err
 
     def get_page(self, url: str) -> HttpReply:
-        reply = self._fetch(url)
+        reply = self._fetch(url, cut_ok=True)
         kind = reply.content_type.split(";", 1)[0].strip().lower()
         if not (kind.startswith("text/") or kind == "application/xhtml+xml"):
             raise WebError("not_text")
         return reply
 
-    def _fetch(self, url: str) -> HttpReply:
+    def _fetch(self, url: str, *, cut_ok: bool = False) -> HttpReply:
         current = url
         for _ in range(self._max_redirects + 1):
             try:
@@ -252,6 +252,11 @@ class WebHttp:
             if reply.status >= 400 or reply.status < 200:
                 raise WebError("http")
             if len(reply.body) > self._max_bytes:
-                raise WebError("too_big")
+                if not cut_ok:
+                    raise WebError("too_big")
+                # a long page is read up to the cap; cut JSON is not JSON, so it refuses
+                reply = HttpReply(
+                    reply.status, reply.url, reply.content_type, reply.body[: self._max_bytes]
+                )
             return reply
         raise WebError("http")

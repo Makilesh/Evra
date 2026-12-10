@@ -61,7 +61,7 @@ environment *(my call: as the Ollama client)*, 10 s a request, at most 3 request
 | `news` | Wikipedia "Portal:Current events/YYYY Month D" (same API, `action=parse`) | the last 7 days, newest first | the day's items that share a word with the plan's keywords (up to 15), each with its date |
 | `weather` | Open-Meteo (free, no key, CC BY 4.0; free API for non-commercial use) | geocoding (1 place), then daily forecast (up to 7 days) and current conditions | place, country, dates, min/max °C, rain chance, wind, weather code in words |
 | `rates` | Frankfurter (ECB reference rates, open source, no key) | `/v1/latest?base=X&symbols=Y` | the rate and its date |
-| `page` | the link the owner typed | GET, HTML or plain text only, 2 MB cap, up to 3 redirects | main text up to 1,500 words (`lxml`: drop script/style/nav/header/footer/aside/form; prefer `article`/`main`) |
+| `page` | the link the owner typed | GET, HTML or plain text only, a longer page is read up to a 2 MB cap, up to 3 redirects | main text up to 1,500 words (`lxml`: drop script/style/nav/header/footer/aside/form; prefer `article`/`main`) |
 
 Tested 2026-12-08 (`spikes/keyless_sources.py`): Wikipedia 0.5–0.9 s a call, Open-Meteo 0.6–0.8 s,
 Frankfurter 1.1 s, Current events 0.5 s a day. `lxml` (BSD-3-Clause, already allowed) is the one
