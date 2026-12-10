@@ -37,6 +37,7 @@ def _words(text: str) -> set[str]:
 
 
 def look_up(http: WebHttp, keywords: str, today: date, *, days: int = 7) -> list[Found]:
+    headlines = keywords.strip().lower() == "headlines"  # no topic: the newest items
     wanted = _words(keywords)
     found: list[Found] = []
     last_error: WebError | None = None
@@ -66,7 +67,7 @@ def look_up(http: WebHttp, keywords: str, today: date, *, days: int = 7) -> list
         reached += 1
         url = "https://en.wikipedia.org/wiki/" + page.replace(" ", "_")
         for item in items:
-            if wanted & _words(item):
+            if headlines or wanted & _words(item):
                 found.append(
                     Found("news", f"Current events, {name}", url, SITE, item, day.isoformat())
                 )

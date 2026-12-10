@@ -160,10 +160,11 @@ def test_a_link_must_be_a_whole_token_in_the_question() -> None:
         assert checked(raw(pages=[link]), question).pages == (link,)
 
 
-def test_prompt_is_a22_v2_and_names_the_empty_cases() -> None:
+def test_prompt_is_a22_v3_and_names_the_empty_cases() -> None:
     from evra.llm.prompt_files import load_part
 
     part = load_part("a22_web_plan")
-    assert part.version == "a22-v2"
+    assert part.version == "a22-v3"
+    assert "headlines" in part.text
     for word in ("greetings", "thanks", "maths", "coding", "general knowledge"):
         assert word in part.text

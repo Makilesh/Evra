@@ -134,6 +134,22 @@ def test_news_keeps_matching_items_newest_first() -> None:
     assert "central bank" in found[0].text
 
 
+def test_news_headlines_skips_the_word_filter() -> None:
+    today = date(2026, 12, 8)
+    names = [f"2026 December {d}" for d in range(8, 1, -1)]
+    replies: dict[Any, Any] = {_day(n): _parse("<ul></ul>") for n in names}
+    replies[_day(names[0])] = _parse(
+        "<ul><li>Rain flooded several towns along the river on Monday morning.</li></ul>"
+    )
+    replies[_day(names[1])] = _parse(
+        "<ul><li>The central bank raised interest rates by a quarter point.</li></ul>"
+    )
+    found = news.look_up(FakeHttp(replies), "  Headlines ", today)
+    assert [f.date for f in found] == ["2026-12-08", "2026-12-07"]
+    only = news.look_up(FakeHttp(replies), "central bank", today)
+    assert [f.date for f in only] == ["2026-12-07"]
+
+
 def test_news_caps_at_fifteen_and_survives_failed_days() -> None:
     today = date(2026, 12, 8)
     items = "".join(

@@ -10,6 +10,7 @@ from structlog.testing import capture_logs
 from evra.assistant.reply import Request
 from evra.assistant.views import message_view
 from evra.llm.cancel import Cancel
+from evra.llm.prompt_files import load_part
 from evra.llm.provider import LlmUnavailable
 from evra.store.db import connect
 from evra.web.gather import Gathered, Source
@@ -73,7 +74,7 @@ def test_empty_plan_answers_without_lookup(db: Db) -> None:
     assert [s for s, _ in seen.stages] == ["planning", "writing"]
     assert web.plans == []
     assert outcome.answer is None and outcome.state == "answered"
-    assert outcome.prompt_version == "a22-v2+a16-v1"
+    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a16-v1"
     assert outcome.tokens_in == 200 and outcome.tokens_out == 100
     assert "You have no internet" in provider.stream_calls[0][0][0].content
 
@@ -101,7 +102,7 @@ def test_plan_then_lookup_then_answer(db: Db) -> None:
     messages = provider.stream_calls[0][0]
     assert "You have no internet" not in messages[0].content
     assert '<source n="1" title="Okapi"' in messages[-1].content
-    assert outcome.prompt_version == "a22-v2+a23-v1"
+    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a23-v1"
     assert outcome.reason is None
 
 
