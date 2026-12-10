@@ -53,13 +53,13 @@ def _case(id: str, question: str, *tools: str) -> Case:
 
 
 CASES: tuple[Case, ...] = (
-    _case("w1", "Who wrote the novel Dune?", "wikipedia"),
-    _case("w2", "What is the boiling point of liquid nitrogen?", "wikipedia"),
+    _case("w1", "Who is the current Prime Minister of Japan?", "wikipedia"),
+    _case("w2", "What is the population of Lagos?", "wikipedia"),
     _case("w3", "When was the Eiffel Tower completed?", "wikipedia"),
     _case("w4", "Explain what the Treaty of Westphalia was.", "wikipedia"),
     _case("n1", "What is in the news today?", "news"),
     _case("n2", "What happened in the world this week?", "news"),
-    _case("n3", "Any big headlines about space exploration lately?", "news", "wikipedia"),
+    _case("n3", "Any big headlines about space exploration lately?", "news"),
     _case("e1", "What is the weather in Oslo tomorrow?", "weather"),
     _case("e2", "Will it rain in Chennai this weekend?", "weather"),
     _case("e3", "How hot is it in Lisbon today?", "weather"),
