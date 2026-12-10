@@ -1339,3 +1339,23 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - Like the icon, the wordmark is a drawing of the name: renaming the app means redrawing both.
   - `tools/artwork.yaml` lists both files that carry the Yellowtail outlines, the register's attribution names both, and a test checks that every listed file exists.
   - DESIGN.md: the wordmark leaves the type tokens, since no face sets it, and gets its own entry under Components.
+
+## General may read the web when the owner turns it on (2026-12-09)
+- **Context:** the owner wants General to work like their own ChatGPT: fresh and checkable facts, for anyone who installs Evra, on whichever model the PC runs. C11a (2026-12-01) said nothing leaves the PC from the Assistant, and spec section 8's step 4 kept web search out (S18). On 2026-12-08 the owner chose W2: off until switched on, no keys, and "the best result we can give".
+- **Evidence:**
+  - Spike `spikes/general_plan.py` (20 questions, search or not): gemma4:12b 20/20, qwen3.5:9b 19/20, llama3.1:8b 19/20, under 1 s a plan. Ollama's `format` constrains decoding, so any model returns a valid plan.
+  - Spike `spikes/keyless_sources.py` (2026-12-08): Wikipedia 0.5-0.9 s a call, Open-Meteo 0.6-0.8 s, Frankfurter 1.1 s, Current events 0.5 s a day. `lxml` loads under Smart App Control.
+  - Rejected for lack of a keyless, allowed general engine: DuckDuckGo's `/html` is disallowed in its robots.txt, and the `ddgs` library's compiled part (`primp`) is blocked by Smart App Control; Bing's search API closed 2025-08-11; Google's Programmable Search takes no new customers; GDELT's news API answered only 429. Rejected as the design: the model's own tool calls (they vary by model and template, and small models misuse them) and always searching (slower, and it sends words out for nothing).
+  - Bake-off `tools/bakeoff_web.py`, 24 questions (16 need a source across the five tools, 8 need none), plan accuracy: TBD (controller runs the bake-off). Target on gemma4:12b: at least 22/24 right plans, first word within 6 s with web, every `[n]` pointing at a listed source.
+- **Decision:**
+  - **Web answers** is a Settings switch, off by default. While off, nothing touches the network. My meetings never calls the web, and a meeting's words never go into a web request.
+  - **Evra plans, then answers (A22, A23):** one `chat_json` call says which lookups the question needs; Evra runs them; the answer is streamed from numbered sources with `[n]` after each fact. A pasted link is kept only if the owner typed it; a currency pair only if both codes are three letters.
+  - **Sources, all keyless:** Wikipedia (MediaWiki API, with a descriptive User-Agent, as its guidance asks), Wikipedia's Current events pages for the last 7 days, Open-Meteo for weather (geocoding and forecast; its free tier is for non-commercial use and CC BY 4.0, so the answer shows "Weather data by Open-Meteo.com"), Frankfurter for exchange rates (ECB reference rates), and links the owner pastes (public addresses only; every redirect re-checked).
+  - **Limits:** 10 s a request, 3 at once, 20 s for the whole lookup, 2 MB a page, 6,000 tokens of sources.
+  - **C11a now applies to My meetings only.**
+- **Consequences:**
+  - Open-Meteo's free tier is non-commercial. Any distribution that charges for Evra needs its paid plan, or another weather source, before it ships (BACKLOG).
+  - Stock, crypto and product prices and live sports scores have no keyless allowed source; the answer says so (BACKLOG).
+  - `query`, `url`, `place` and `source` join the redacted log keys. Logs hold tool names, counts, seconds and error codes only.
+  - The README's privacy section lists what leaves the PC when the switch is on.
+  - A keyed engine such as Brave can come later without changing the plan's shape (BACKLOG).

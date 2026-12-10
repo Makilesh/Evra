@@ -49,7 +49,10 @@ no network listener of its own, and its copy of Ollama listens on this PC only.
     lines. "Catch me up on Priya" reads the notes of your three newest 1:1s with them. When a
     question is unclear it asks you back; when your meetings have nothing on it, it says so and
     offers General.
-  - **General** is a plain chat with the same local model.
+  - **General** is a plain chat with the same local model. With **Web answers** switched on in
+    Settings (off by default), it also looks up Wikipedia, Wikipedia's Current events pages,
+    Open-Meteo weather and Frankfurter exchange rates, and reads links you paste, then answers
+    with numbered sources you can open. My meetings never looks anything up.
   - Also: starters, `/` commands (`/promises`, `/week`, `/catchup`, `/general`), Stop,
     Regenerate, Shorter and More detail, and a Chats list with rename, delete with Undo, and
     Don't save.
@@ -76,6 +79,12 @@ the other person, until echo cancellation lands.
   the Ollama library.
 - Logs hold counts, timings and error codes. Transcript, note and audio content and exception
   messages are redacted; `--debug` turns that off for local debugging.
+- **Web answers** (Settings, off by default) are the one thing that leaves this PC, and only for
+  General questions. When it is on, Evra sends the search words its local model picks, a place
+  name, two currency codes, and links you typed to Wikipedia (wikipedia.org), Open-Meteo
+  (open-meteo.com), Frankfurter (frankfurter.dev) and the sites of links you pasted. No meeting,
+  note, transcript or earlier chat text is sent. There is no account or key. Nothing is looked up
+  while the switch is off, and My meetings never looks anything up.
 - Tell the other person the call is being recorded.
 
 ## Requirements
@@ -154,6 +163,7 @@ window only for now.
 | `uv run evra note [MEETING_ID] [--model NAME]` | Write the note for the latest recording (or `MEETING_ID`); needs the AI engine (your Ollama running, or Evra's own, which it starts) |
 | `uv run evra titles` | Name meetings that have a note but still a "Recording …" title; needs the AI engine |
 | `uv run evra ask "QUESTION" [--meeting-id ID]` | Ask the latest meeting (or `--meeting-id`) a question; needs the AI engine |
+| `uv run python tools/bakeoff_web.py --models NAME [--answers]` | Score a model's Web answers plans on 24 questions; `--answers` also looks up and answers (needs the AI engine, and the internet for `--answers`) |
 
 ## How it works
 

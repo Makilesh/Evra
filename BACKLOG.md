@@ -266,6 +266,13 @@ The decision is DECISIONS 2026-12-06, "The welcome moves inside the main window"
 ## Fix-now follow-ups (2026-12-06)
 - **Coarser date groups in the rail:** day headings for the last week, then "Previous 30 days", then one heading per month ("October 2026"), as Apple Notes does. Every date outside the current year shows its year since 2026-12-06, so no two days share a heading, but a long list still has one heading per day.
 
+## Web answers, later (2026-12-09)
+- **A keyed search engine (Brave)** as an extra source for any open question, once the owner wants keys; the plan's shape (`wikipedia`, `news`, `weather`, `rates`, `pages`) would gain one field.
+- **Prices and scores:** stock, crypto and product prices and live sports scores have no keyless, allowed source; the answer says so for now.
+- **Open-Meteo's paid plan** (or another weather source) before any distribution that charges: the free tier is non-commercial.
+- **A source cache** so Regenerate, Shorter and More detail do not look the same things up again (today each plans and looks up afresh).
+- **Pasted PDFs** (a link ending in `.pdf` is skipped with a note today).
+
 ## From the competitor review (2026-11-10)
 The full list (100 features, with links) is in `private/research/reports/`.
 - **Switch the microphone during a recording.** The picker is locked while recording, so a headset that drops can't be swapped mid-call.

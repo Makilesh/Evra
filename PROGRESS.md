@@ -2,6 +2,13 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-09 - Web answers for General (branch `web-search`, from `main`)
+
+- **Asked for:** General answers from the web when the owner turns it on, with no key or account and nothing looked up while it is off (DECISIONS "General may read the web when the owner turns it on").
+- **Built** (spec `docs/superpowers/specs/2026-12-09-general-web-sources-design.md`): the five keyless sources under `src/evra/web/` (Wikipedia, Current events, Open-Meteo, Frankfurter, pasted links) behind a safe fetcher; the plan call (A22) and the sourced answer (A23); the Settings switch; the "Looking it up" step; the numbered Sources list under an answer, opened in the browser; the `web_failed` line. My meetings never calls the web.
+- **Measured:** `uv run python tools/bakeoff_web.py --models gemma4:12b qwen3.5:9b llama3.1:8b [--answers]`, 24 questions (16 that need a source, 8 that need none). Plans right, seconds to the first word and `[n]` marks that name a listed source: TBD (controller runs the bake-off). Target on gemma4:12b: 22/24 plans, first word within 6 s, every `[n]` listed.
+- **Documented:** README (what works, privacy, command line), BUILD.md section 7.12, the Assistant spec's C11a note, DECISIONS, BACKLOG, CLAUDE.md's commands.
+
 ## 2026-12-07 — The Assistant page fixes the owner found (branch `assistant-fixes`, from `main`)
 
 - **Asked for:** the owner ran the app and saw the title bar stay Windows grey, New chat and Chats twice beside the Chats column, a chat left named after its first question when that answer failed, an odd split failure row, and no way to start Ollama from Evra.
