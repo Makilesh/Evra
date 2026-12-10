@@ -106,59 +106,118 @@ def unlisted(text: str, listed: int) -> set[int]:
     return {n for n in cited_numbers(text) if not 1 <= n <= listed}
 
 
+@dataclass(frozen=True)
+class Phases:
+    """Seconds from pressing Send to the first word, split in three. The target is the total."""
+
+    plan: float
+    lookup: float
+    answer: float  # from the answer call's start to its first word
+
+    @property
+    def total(self) -> float:
+        return self.plan + self.lookup + self.answer
+
+
+def phases(sent: float, planned: float, gathered: float, first_word: float) -> Phases:
+    """The split from four clock readings (Send, plan done, lookup done, first word)."""
+    return Phases(planned - sent, gathered - planned, first_word - gathered)
+
+
+def first_word_met(timing: Phases) -> bool:
+    """The 6 s target counts the whole wait from Send, not the time after the lookup."""
+    return timing.total <= TARGET_FIRST_WORD_S
+
+
+@dataclass(frozen=True)
+class Answered:
+    line: str
+    cited_ok: bool
+    timing: Phases | None
+
+
+def _answer(
+    provider: OllamaProvider,
+    http: WebHttp,
+    model: str,
+    case: Case,
+    plan: WebPlan,
+    now: datetime,
+    cancel: Cancel,
+    sent: float,
+    planned_at: float,
+) -> Answered:
+    """Look the plan up and answer it. May raise LlmError; the caller counts that."""
+    sources = WebSources(http, today=partial(now.date)).gather(plan, cancel).sources
+    gathered_at = time.perf_counter()
+    first: list[float] = []
+
+    def delta(text: str, _thinking: str) -> None:
+        if text and not first:
+            first.append(time.perf_counter())
+
+    result = answer_general(
+        provider,
+        model=model,
+        system=(general_web_system if sources else general_system)(today=now.date()),
+        turns=(),
+        question=case.question,
+        now=now,
+        on_delta=delta,
+        cancel=cancel,
+        sources=sources,
+    )
+    bad = unlisted(result.text, len(sources))
+    timing = phases(sent, planned_at, gathered_at, first[0]) if first else None
+    line = f"  sources {len(sources)}"
+    if timing is not None:
+        line += f"  plan {timing.plan:.1f} lookup {timing.lookup:.1f} word {timing.answer:.1f}"
+        line += f" = {timing.total:.1f} s"
+    line += f"  unlisted {sorted(bad)}" if bad else ""
+    ok = not bad and (not sources or bool(cited_numbers(result.text)))
+    return Answered(line, ok, timing)
+
+
 def run_model(model: str, *, answers: bool, show: bool, base: LlmSettings) -> None:
     llm = assistant_settings(base.model_copy(update={"model": model}))
     provider = OllamaProvider(llm)
     cancel = Cancel()
     http = WebHttp()
     right = 0
-    firsts: list[float] = []
+    totals: list[float] = []
+    failed = 0
     cited_ok = cited_total = 0
     print(f"== {model}: {len(CASES)} web cases")
     try:
         for case in CASES:
             now = datetime.now()
+            sent = time.perf_counter()
             try:
                 plan, planned = plan_web(
                     provider, model=model, question=case.question, now=now, cancel=cancel
                 )
             except LlmError as exc:
+                failed += 1
                 print(f"{case.id} {type(exc).__name__}")
                 continue
+            planned_at = time.perf_counter()
             ok = score(case, plan)
             right += ok
             line = f"{case.id:<3} want {','.join(sorted(case.tools)) or '-':<16}"
             line += f" got {','.join(sorted(tools_of(plan))) or '-':<16} {planned.seconds:5.2f} s"
             line += "  ok" if ok else "  MISS"
             if answers and plan.count:
-                sources = WebSources(http, today=partial(now.date)).gather(plan, cancel).sources
-                first: list[float] = []
-                started = time.perf_counter()
-
-                def delta(
-                    text: str, _thinking: str, first: list[float] = first, t0: float = started
-                ) -> None:
-                    if text and not first:
-                        first.append(time.perf_counter() - t0)
-
-                result = answer_general(
-                    provider,
-                    model=model,
-                    system=(general_web_system if sources else general_system)(today=now.date()),
-                    turns=(),
-                    question=case.question,
-                    now=now,
-                    on_delta=delta,
-                    cancel=cancel,
-                    sources=sources,
-                )
-                bad = unlisted(result.text, len(sources))
-                cited_total += 1
-                cited_ok += not bad and (not sources or bool(cited_numbers(result.text)))
-                if first:
-                    firsts.append(first[0])
-                line += f"  sources {len(sources)}  first word {first[0] if first else 0:.1f} s"
-                line += f"  unlisted {sorted(bad)}" if bad else ""
+                try:
+                    done = _answer(provider, http, model, case, plan, now, cancel, sent, planned_at)
+                except LlmError as exc:  # includes a cancelled call: keep the run going
+                    failed += 1
+                    line += f"  ANSWER FAILED {type(exc).__name__}"
+                else:
+                    cited_total += 1
+                    cited_ok += done.cited_ok
+                    if done.timing is not None:
+                        totals.append(done.timing.total)
+                    line += done.line
             print(line)
             if show:
                 print(f"     {plan}")
@@ -171,9 +230,13 @@ def run_model(model: str, *, answers: bool, show: bool, base: LlmSettings) -> No
         f"{'met' if right >= TARGET_PLANS else 'MISSED'}"
     )
     if answers:
-        median = statistics.median(firsts) if firsts else 0.0
+        median = statistics.median(totals) if totals else 0.0
         print(f"answers with every [n] listed and some cited: {cited_ok}/{cited_total}")
-        print(f"first word, median {median:.1f} s (target {TARGET_FIRST_WORD_S:.0f} s)")
+        met = first_word_met(Phases(median, 0.0, 0.0))
+        print(
+            f"Send to first word, median {median:.1f} s (target {TARGET_FIRST_WORD_S:.0f} s) "
+            f"{'met' if met else 'MISSED'}; failed cases {failed}"
+        )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
