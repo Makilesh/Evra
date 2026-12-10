@@ -54,3 +54,21 @@ def test_never_raises_on_odd_input() -> None:
         title, text = page_text(body, "text/html")
         assert isinstance(title, str) and isinstance(text, str)
     assert page_text(b"<nav>Menu items here now please</nav>", "text/html") == ("", "")
+
+
+def test_footnote_marks_are_dropped_from_html() -> None:
+    body = b'<body><p>Moon<sup class="reference">[2]</sup> orbits Earth[13] every month.</p></body>'
+    _, text = page_text(body, "text/html")
+    assert "[" not in text and "orbits Earth" in text
+
+
+def test_footnote_marks_are_dropped_from_plain_text() -> None:
+    _, text = page_text(b"Moon [2] orbits Earth[13] often.", "text/plain")
+    assert "[" not in text and text.startswith("Moon orbits Earth")
+
+
+def test_exponents_survive() -> None:
+    _, text = page_text(
+        b"<body><p>It weighs 10<sup>6</sup> tonnes in total.</p></body>", "text/html"
+    )
+    assert "10" in text and "6" in text and "[" not in text

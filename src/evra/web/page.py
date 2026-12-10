@@ -10,10 +10,11 @@ _DROP = "script style noscript nav header footer aside form svg iframe button te
 _BLOCKS = {"p", "h1", "h2", "h3", "h4", "li", "pre", "blockquote", "td"}
 _MIN_WORDS = 4
 _SPACE = re.compile(r"\s+")
+_MARK = re.compile(r"\[\d{1,3}\]")  # footnote marks like [2] clash with Evra's own numbers
 
 
 def _clean(text: str) -> str:
-    return _SPACE.sub(" ", text).strip()
+    return _SPACE.sub(" ", _MARK.sub("", text)).strip()
 
 
 def _capped(text: str, max_words: int) -> str:
