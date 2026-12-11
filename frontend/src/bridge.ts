@@ -355,6 +355,8 @@ export interface ChatMessage {
   reason: string | null;
   /** The web sources of a General answer, [] when it used none. */
   sources: WebSource[];
+  /** Pasted links that could not be read: the site and why (an error code), [] for none. */
+  skipped: { site: string; why: string }[];
   stage: Stage | null;
   stages: { stage: Stage; count: number | null }[];
   coverage: { searched: number; read: number; from: string | null; to: string | null; source: "notes" | "lines" } | null;

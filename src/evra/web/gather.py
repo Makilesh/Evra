@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 from functools import partial
 from typing import Any
+from urllib.parse import urlsplit
 
 import structlog
 
@@ -51,17 +52,46 @@ class Source:
 
 
 @dataclass(frozen=True)
+class Failure:
+    """One lookup that gave nothing: its tool, the link for a page (else None) and why: a
+    WebError code, "timeout" for a lookup unfinished at the deadline, "crashed" for the rest."""
+
+    tool: Tool
+    url: str | None
+    code: str
+
+
+NETWORK_CODES = frozenset({"offline", "timeout"})
+
+
+@dataclass(frozen=True)
 class Gathered:
     sources: tuple[Source, ...]
     tried: int
     failed: int
+    failures: tuple[Failure, ...] = ()
 
     @property
     def all_failed(self) -> bool:
         return self.tried > 0 and self.failed == self.tried
 
+    @property
+    def web_down(self) -> bool:
+        """Every lookup failed and at least one for want of a connection (not a refused link)."""
+        return self.all_failed and any(f.code in NETWORK_CODES for f in self.failures)
+
+    @property
+    def skipped_links(self) -> list[dict[str, str]]:
+        """The pasted links that could not be read: [{"site", "why"}], in plan order."""
+        return [
+            {"site": urlsplit(f.url).hostname or "", "why": f.code}
+            for f in self.failures
+            if f.tool == "page" and f.url
+        ]
+
 
 Look = Callable[..., list[Found]]
+Job = tuple[Tool, str | None, Callable[[], list[Found]]]
 
 
 def _real_looks() -> dict[Tool, Look]:
@@ -126,20 +156,24 @@ class WebSources:
         self._token_budget = token_budget
         self._looks: Mapping[Tool, Look] = looks if looks is not None else _real_looks()
 
-    def _jobs(self, plan: WebPlan) -> list[tuple[Tool, Callable[[], list[Found]]]]:
+    def _jobs(self, plan: WebPlan) -> list[Job]:
         lk, http = self._looks, self._http
-        jobs: list[tuple[Tool, Callable[[], list[Found]]]] = [
-            ("wikipedia", partial(lk["wikipedia"], http, query)) for query in plan.wikipedia
+        jobs: list[Job] = [
+            ("wikipedia", None, partial(lk["wikipedia"], http, query)) for query in plan.wikipedia
         ]
         if plan.news:
-            jobs.append(("news", partial(lk["news"], http, plan.news, self._today())))
+            jobs.append(("news", None, partial(lk["news"], http, plan.news, self._today())))
         if plan.weather_place:
             jobs.append(
-                ("weather", partial(lk["weather"], http, plan.weather_place, plan.weather_days))
+                (
+                    "weather",
+                    None,
+                    partial(lk["weather"], http, plan.weather_place, plan.weather_days),
+                )
             )
         if plan.rates is not None:
-            jobs.append(("rates", partial(lk["rates"], http, plan.rates[0], plan.rates[1])))
-        jobs.extend(("page", partial(lk["page"], http, url)) for url in plan.pages)
+            jobs.append(("rates", None, partial(lk["rates"], http, plan.rates[0], plan.rates[1])))
+        jobs.extend(("page", url, partial(lk["page"], http, url)) for url in plan.pages)
         return jobs
 
     def gather(self, plan: WebPlan, cancel: Cancel) -> Gathered:
@@ -165,7 +199,7 @@ class WebSources:
                 except queue.Empty:
                     return
                 try:
-                    done.put((index, jobs[index][1]()))
+                    done.put((index, jobs[index][2]()))
                 except BaseException as err:  # one bad source never sinks the rest
                     done.put((index, err))
 
@@ -187,29 +221,31 @@ class WebSources:
         finally:
             closed.set()
 
-        failed = 0
+        failures: list[Failure] = []
         found: list[Found] = []
-        for index, (tool, _) in enumerate(jobs):
+        for index, (tool, url, _) in enumerate(jobs):
             got = results.get(index)
-            if got is None:
-                failed += 1  # "timeout": still running or never started
+            if got is None:  # still running or never started
+                failures.append(Failure(tool, url, "timeout"))
+            elif isinstance(got, WebError):
+                failures.append(Failure(tool, url, got.code))
             elif isinstance(got, BaseException):
-                failed += 1
-                if not isinstance(got, WebError):
-                    log.warning("web_lookup_crashed", tool=tool, error=type(got).__name__)
+                failures.append(Failure(tool, url, "crashed"))
+                log.warning("web_lookup_crashed", tool=tool, error=type(got).__name__)
             else:
                 found.extend(got)
+        failed = len(failures)
         sources = self._number(found)
         seconds = round(time.monotonic() - start, 2)
         log.info(
             "web_gathered",
-            tools=sorted({tool for tool, _ in jobs}),
+            tools=sorted({tool for tool, _, _ in jobs}),
             tried=len(jobs),
             failed=failed,
             sources=len(sources),
             seconds=seconds,
         )
-        return Gathered(sources, len(jobs), failed)
+        return Gathered(sources, len(jobs), failed, tuple(failures))
 
     def _number(self, found: list[Found]) -> tuple[Source, ...]:
         seen: set[tuple[str, ...]] = set()

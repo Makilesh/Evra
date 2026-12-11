@@ -23,6 +23,7 @@ from evra.assistant.commands import Preset, code_plan, parse_command, preset_pla
 from evra.assistant.compose import (
     Turn,
     fold,
+    general_no_lookup_system,
     general_system,
     general_web_system,
     history_turns,
@@ -242,8 +243,10 @@ class _Reply:
         writing = False
         sources: tuple[Source, ...] = ()
         web_failed = False
+        skipped: list[dict[str, str]] = []
         web = self.deps.web
-        if web is not None and self.request.mode == "general":
+        looking = web is not None and self.request.mode == "general"
+        if web is not None and looking:
             self.on_stage("planning", None)
             plan, planned = plan_web(
                 self.deps.provider,
@@ -256,7 +259,8 @@ class _Reply:
             if plan.count:
                 self.on_stage("searching", plan.count)
                 gathered = web.gather(plan, self.cancel)
-                sources, web_failed = gathered.sources, gathered.all_failed
+                sources, web_failed = gathered.sources, gathered.web_down
+                skipped = gathered.skipped_links
 
         def delta(text: str, thinking: str) -> None:
             nonlocal writing
@@ -265,7 +269,13 @@ class _Reply:
                 self.on_stage("writing", None)
             on_delta(text, thinking)
 
-        build = general_web_system if sources else general_system
+        build = (
+            general_web_system
+            if sources
+            else general_no_lookup_system
+            if looking
+            else general_system
+        )
         result = answer_general(
             self.deps.provider,
             model=self.deps.llm.model,
@@ -277,6 +287,7 @@ class _Reply:
             cancel=self.cancel,
             steer=self.request.steer,
             sources=sources,
+            web_on=looking,
         )
         self.calls.append(result)
         offer = {"offer": "meetings"} if sounds_like_meetings(question, names) else None
@@ -285,6 +296,7 @@ class _Reply:
         if reason is None and web_failed:  # every lookup failed: answered from the model alone
             reason = "web_failed"
         shown = {"sources": [s.view() for s in sources]} if sources else {}
+        shown = {**shown, "skipped": skipped} if skipped else shown
         answer = {**(offer or {}), **shown} or None
         return self._outcome(result.state, "answer", answer, text=result.text, reason=reason)
 

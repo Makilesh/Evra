@@ -115,6 +115,32 @@ def test_all_failed() -> None:
     assert got.all_failed and got.sources == () and got.tried == 6 and got.failed == 6
 
 
+def test_failures_keep_tool_url_and_code() -> None:
+    def blocked(*args: Any, **kwargs: Any) -> list[Found]:
+        raise WebError("blocked")
+
+    def boom(*args: Any, **kwargs: Any) -> list[Found]:
+        raise ValueError("x")
+
+    def slow(*args: Any, **kwargs: Any) -> list[Found]:
+        time.sleep(1)
+        return []
+
+    looks: dict[Tool, Callable[..., list[Found]]] = {
+        "page": blocked, "news": boom, "rates": slow, "weather": fake("weather", "w")
+    }  # fmt: skip
+    plan = WebPlan(
+        news="x", rates=("USD", "INR"), weather_place="Paris", weather_days=1,
+        pages=("https://p.example/1",),
+    )  # fmt: skip
+    got = sources(looks, budget_s=0.2).gather(plan, Cancel())
+    by_tool = {f.tool: f for f in got.failures}
+    assert by_tool["page"].url == "https://p.example/1" and by_tool["page"].code == "blocked"
+    assert by_tool["news"].url is None and by_tool["news"].code == "crashed"
+    assert by_tool["rates"].code == "timeout"
+    assert got.failed == 3 and not got.all_failed
+
+
 def test_empty_plan_is_not_all_failed() -> None:
     got = sources({}).gather(WebPlan(), Cancel())
     assert got == Gathered((), 0, 0) and not got.all_failed

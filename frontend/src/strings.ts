@@ -24,6 +24,17 @@ const STAGES: Record<string, string> = {
 };
 
 /** A count and its noun, which agrees with it: "1 note", "3 notes". */
+const SKIP_REASONS: Record<string, string> = {
+  blocked: "it points inside this PC or network",
+  not_text: "it isn't a web page or plain text",
+  http: "the site returned an error",
+  too_big: "it's too large",
+  bad_reply: "its reply couldn't be read",
+  offline: "couldn't connect",
+  timeout: "it didn't answer in time",
+};
+const skipReason = (why: string) => SKIP_REASONS[why] ?? "something went wrong reading it";
+
 const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** What an Assistant answer read: meetings' notes, or their lines (a detail). */
@@ -300,6 +311,8 @@ export const strings = {
   cutOff: "Cut off at the answer's length limit.",
   /** Under a General answer stored as `answered` with the reason `web_failed`. */
   webFailed: "Couldn't reach the web, so this answer is from the model's own knowledge.",
+  /** Under a General answer, one line per pasted link that could not be read. */
+  skippedLink: (site: string, why: string) => `Couldn't read ${site}: ${skipReason(why)}.`,
   sources: "Sources",
   /** Open-Meteo's licence (CC BY 4.0) asks for this beside weather. */
   weatherCredit: "Weather data by Open-Meteo.com",

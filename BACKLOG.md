@@ -269,7 +269,8 @@ The decision is DECISIONS 2026-12-06, "The welcome moves inside the main window"
 ## Web answers, later (2026-12-09)
 - **A keyed search engine (Brave)** as an extra source for any open question, once the owner wants keys; the plan's shape (`wikipedia`, `news`, `weather`, `rates`, `pages`) would gain one field.
 - **Prices and scores:** stock, crypto and product prices and live sports scores have no keyless, allowed source; the answer says so for now.
-- **Open-Meteo's paid plan** (or another weather source) before any distribution that charges: the free tier is non-commercial.
+- **Open-Meteo:** Open-Meteo's free tier is for non-commercial use; commercial use needs its paid plan or another weather source.
+- **Follow-up questions for the web plan:** the plan sees only the latest question, so "what about next week?" plans nothing. Give it the owner's previous one or two General questions as context (and change the README wording when built).
 - **A source cache** so Regenerate, Shorter and More detail do not look the same things up again (today each plans and looks up afresh).
 - **Pasted PDFs** (a link ending in `.pdf` is skipped with a note today).
 

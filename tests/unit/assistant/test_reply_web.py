@@ -13,7 +13,7 @@ from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_part
 from evra.llm.provider import LlmUnavailable
 from evra.store.db import connect
-from evra.web.gather import Gathered, Source
+from evra.web.gather import Failure, Gathered, Source
 from evra.web.plan import WebPlan
 from tests.unit.assistant.reply_harness import Db, fixture_db, plan_reply, run, stored
 from tests.unit.notes.fakes import FakeProvider
@@ -74,8 +74,19 @@ def test_empty_plan_answers_without_lookup(db: Db) -> None:
     assert [s for s, _ in seen.stages] == ["planning", "writing"]
     assert web.plans == []
     assert outcome.answer is None and outcome.state == "answered"
-    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a16-v1"
+    assert (
+        outcome.prompt_version
+        == f"{load_part('a22_web_plan').version}+{load_part('a24_general_no_lookup').version}"
+    )
     assert outcome.tokens_in == 200 and outcome.tokens_out == 100
+    system = provider.stream_calls[0][0][0].content
+    assert "no internet" not in system.lower() and "No web lookup was made" in system
+    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a24-v1"
+
+
+def test_web_off_keeps_the_no_internet_prompt(db: Db) -> None:
+    provider = FakeProvider([], streams=["An okapi."])
+    run(provider, db[0], GENERAL, web=None)
     assert "You have no internet" in provider.stream_calls[0][0][0].content
 
 
@@ -106,13 +117,42 @@ def test_plan_then_lookup_then_answer(db: Db) -> None:
     assert outcome.reason is None
 
 
+OFFLINE = Gathered((), 1, 1, (Failure("wikipedia", None, "offline"),))
+
+
+@pytest.mark.parametrize("code", ["blocked", "not_text", "http", "too_big", "bad_reply", "crashed"])
+def test_a_refused_link_is_not_web_failed_and_is_listed_as_skipped(db: Db, code: str) -> None:
+    provider = FakeProvider([web_plan(wikipedia=["Okapi"])], streams=["Hm."])
+    gathered = Gathered((), 1, 1, (Failure("page", "https://intra.example/a.pdf", code),))
+    outcome, _ = run(provider, db[0], GENERAL, web=FakeWeb(gathered))  # type: ignore[arg-type]
+    assert outcome.reason is None
+    assert outcome.answer == {"skipped": [{"site": "intra.example", "why": code}]}
+    view = message_view(connect(db[0]), stored(1, outcome))
+    assert view["skipped"] == [{"site": "intra.example", "why": code}] and view["sources"] == []
+
+
+def test_a_timed_out_lookup_with_all_failed_is_web_failed_and_still_lists_the_link(db: Db) -> None:
+    provider = FakeProvider([web_plan(wikipedia=["Okapi"])], streams=["Hm."])
+    failures = (Failure("page", "https://a.example/x", "timeout"),)
+    outcome, _ = run(provider, db[0], GENERAL, web=FakeWeb(Gathered((), 1, 1, failures)))  # type: ignore[arg-type]
+    assert outcome.reason == "web_failed"
+    assert outcome.answer == {"skipped": [{"site": "a.example", "why": "timeout"}]}
+
+
+def test_some_failed_offline_is_not_web_failed(db: Db) -> None:
+    provider = FakeProvider([web_plan(wikipedia=["Okapi"], news="x")], streams=["Ok [1]."])
+    gathered = Gathered((SOURCE,), 2, 1, (Failure("news", None, "offline"),))
+    outcome, _ = run(provider, db[0], GENERAL, web=FakeWeb(gathered))  # type: ignore[arg-type]
+    assert outcome.reason is None
+
+
 def test_all_sources_failed_answers_with_web_failed(db: Db) -> None:
     provider = FakeProvider([web_plan(wikipedia=["Okapi"])], streams=["From memory."])
-    outcome, seen = run(provider, db[0], GENERAL, web=FakeWeb(Gathered((), 1, 1)))  # type: ignore[arg-type]
+    outcome, seen = run(provider, db[0], GENERAL, web=FakeWeb(OFFLINE))  # type: ignore[arg-type]
     assert outcome.reason == "web_failed" and outcome.text == "From memory."
     assert outcome.answer is None or "sources" not in outcome.answer
     assert len(provider.stream_calls) == 1
-    assert "You have no internet" in provider.stream_calls[0][0][0].content
+    assert "no internet" not in provider.stream_calls[0][0][0].content.lower()
     assert seen.stages == [("planning", None), ("searching", 1), ("writing", None)]
 
 

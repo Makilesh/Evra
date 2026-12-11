@@ -271,6 +271,11 @@ function General({ message, question, last, actions }: AnswerRowsProps) {
       {message.sources.length > 0 && <SourceList sources={message.sources} />}
       {message.state === "answered" && message.reason === "cut_off" && <Line className={cn(META, "pt-1")}>{strings.cutOff}</Line>}
       {message.state === "answered" && message.reason === "web_failed" && <Line className={cn(META, "pt-1")}>{strings.webFailed}</Line>}
+      {message.skipped.map((link) => (
+        <Line key={link.site + link.why} className={cn(META, "pt-1")}>
+          {strings.skippedLink(link.site, link.why)}
+        </Line>
+      ))}
       {message.state === "stopped" && (
         <div className="sheet-row mt-2 bg-band">
           <p className="sheet-point pt-[11px] pb-3">{stoppedText(message)}</p>

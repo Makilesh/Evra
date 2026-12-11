@@ -75,6 +75,7 @@ export function chatMessage(fields: Partial<ChatMessage> & { id: string }): Chat
     created_at: CHAT.updated_at,
     reason: null,
     sources: [],
+    skipped: [],
     stage: null,
     stages: [],
     coverage: null,

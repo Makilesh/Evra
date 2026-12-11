@@ -77,6 +77,7 @@ def message_view(
         "choices": list(answer.get("choices") or []),
         "chips": list(answer.get("chips") or []),
         "sources": [dict(s) for s in answer.get("sources") or []],
+        "skipped": [dict(s) for s in answer.get("skipped") or []],
         "offer": answer.get("offer"),  # RULING 16: "general" | "meetings", absent for none
         "dropped": message.dropped,
         "cpu": cpu,

@@ -84,7 +84,7 @@ the other person, until echo cancellation lands.
   name, two currency codes, and links you typed to Wikipedia (wikipedia.org), Open-Meteo
   (open-meteo.com), Frankfurter (frankfurter.dev) and the sites of links you pasted. No meeting,
   note, transcript or earlier chat text is sent. Like any web request, it shows those sites this
-  PC's IP address and Evra's name and version in the request header (User-Agent). There is no
+  PC's IP address and Evra's name, version and project web address in the request header (User-Agent). There is no
   account or key. Nothing is looked up
   while the switch is off, and My meetings never looks anything up.
 - Tell the other person the call is being recorded.

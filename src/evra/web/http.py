@@ -44,7 +44,8 @@ class HttpReply:
 
 
 Resolve = Callable[[str], list[str]]
-Open = Callable[[urllib.request.Request, float], HttpReply]
+# (request, timeout, text_only): text_only refuses a non-text Content-Type before the body is read
+Open = Callable[..., HttpReply]
 
 
 def default_resolve(host: str) -> list[str]:
@@ -153,6 +154,11 @@ class _GuardedHTTPSHandler(urllib.request.HTTPSHandler):
         return self.do_open(_GuardedHTTPSConnection, req, context=self._tls)
 
 
+def _is_text(content_type: str) -> bool:
+    kind = content_type.split(";", 1)[0].strip().lower()
+    return kind.startswith("text/") or kind == "application/xhtml+xml"
+
+
 def _opener(max_bytes: int) -> Open:
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({}),
@@ -161,13 +167,18 @@ def _opener(max_bytes: int) -> Open:
         _GuardedHTTPSHandler(),
     )
 
-    def open_url(request: urllib.request.Request, timeout: float) -> HttpReply:
+    def open_url(
+        request: urllib.request.Request, timeout: float, text_only: bool = False
+    ) -> HttpReply:
         try:
             with opener.open(request, timeout=timeout) as response:
+                content_type = response.headers.get("Content-Type", "")
+                if text_only and not _is_text(content_type):
+                    raise WebError("not_text")  # the body is never read
                 return HttpReply(
                     response.status,
                     request.full_url,
-                    response.headers.get("Content-Type", ""),
+                    content_type,
                     response.read(max_bytes + 1),
                 )
         except urllib.error.HTTPError as err:
@@ -205,13 +216,12 @@ class WebHttp:
             raise WebError("bad_reply") from err
 
     def get_page(self, url: str) -> HttpReply:
-        reply = self._fetch(url, cut_ok=True)
-        kind = reply.content_type.split(";", 1)[0].strip().lower()
-        if not (kind.startswith("text/") or kind == "application/xhtml+xml"):
+        reply = self._fetch(url, cut_ok=True, text_only=True)
+        if not _is_text(reply.content_type):
             raise WebError("not_text")
         return reply
 
-    def _fetch(self, url: str, *, cut_ok: bool = False) -> HttpReply:
+    def _fetch(self, url: str, *, cut_ok: bool = False, text_only: bool = False) -> HttpReply:
         current = url
         for _ in range(self._max_redirects + 1):
             try:
@@ -224,7 +234,7 @@ class WebHttp:
                 request = urllib.request.Request(
                     current, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
                 )
-                reply = self._open(request, self._timeout)
+                reply = self._open(request, self._timeout, text_only)
             except WebError:
                 raise
             except TimeoutError as err:

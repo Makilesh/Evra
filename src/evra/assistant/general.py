@@ -93,12 +93,15 @@ def answer_general(
     cancel: Cancel,
     steer: Steer | None = None,
     sources: Sequence[Source] = (),
+    web_on: bool = False,
 ) -> GeneralResult:
     """Stream the answer, calling `on_delta(text, thinking)` for each chunk that carries any. A
     stop gives the text so far (state "stopped", zero counts); an answer cut at its length limit
     is `cut`. Other LlmErrors propagate. `sources` (numbered, looked up by the caller) go in the
-    last message; the caller then passes A23's `general_web_system`."""
-    version = load_part("a23_general_web" if sources else "a16_general").version
+    last message; the caller then passes A23's `general_web_system` (or, with `web_on` and no
+    sources, A24's `general_no_lookup_system`)."""
+    part = "a23_general_web" if sources else "a24_general_no_lookup" if web_on else "a16_general"
+    version = load_part(part).version
     messages = compose(system, turns, general_user(question, now, steer, sources)).messages
     started = time.perf_counter()
     written: list[str] = []

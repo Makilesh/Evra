@@ -20,9 +20,13 @@ class Opener:
     def __init__(self, *replies: HttpReply | Exception) -> None:
         self.replies = list(replies)
         self.requests: list[urllib.request.Request] = []
+        self.text_only = False
 
-    def __call__(self, request: urllib.request.Request, timeout: float) -> HttpReply:
+    def __call__(
+        self, request: urllib.request.Request, timeout: float, text_only: bool = False
+    ) -> HttpReply:
         self.requests.append(request)
+        self.text_only = text_only
         item = self.replies.pop(0)
         if isinstance(item, Exception):
             raise item
@@ -138,6 +142,38 @@ def test_get_page_skips_non_text() -> None:
     with pytest.raises(WebError) as err:
         http.get_page("http://example.com/")
     assert err.value.code == "not_text"
+
+
+def test_real_opener_refuses_a_pdf_before_reading_the_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads: list[int] = []
+
+    class Response(io.BytesIO):
+        status = 200
+        headers = {"Content-Type": "application/pdf"}  # noqa: RUF012
+
+        def read(self, size: int = -1) -> bytes:
+            reads.append(size)
+            return super().read(size)
+
+    def fake_open(self: object, request: object, timeout: float = 0) -> Response:
+        return Response(b"%PDF-1.7 " + b"x" * 5000)
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", fake_open)
+    request = urllib.request.Request("http://example.com/a.pdf")
+    with pytest.raises(WebError) as err:
+        _opener(1000)(request, 1.0, True)
+    assert err.value.code == "not_text" and reads == []
+    assert _opener(1000)(request, 1.0, False).body  # other callers still read it
+    assert reads == [1001]
+
+
+def test_get_page_asks_the_opener_for_text_only() -> None:
+    http, opener = make(ok())
+    http.get_page("http://example.com/")
+    assert opener.text_only is True
+    http, opener = make(ok(b"{}", "application/json"))
+    http.get_json("https://api.example.com/x", {})
+    assert opener.text_only is False
 
 
 def test_http_error_status() -> None:

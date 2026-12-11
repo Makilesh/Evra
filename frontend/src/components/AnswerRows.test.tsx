@@ -459,6 +459,23 @@ it("says when the web could not be reached", async () => {
   expect(exchange(QUESTION.text)).toHaveTextContent(strings.webFailed);
 });
 
+it("says which pasted link could not be read and why", async () => {
+  const skipped = chatMessage({
+    id: "a1",
+    kind: "answer",
+    state: "answered",
+    text: "From memory.",
+    skipped: [
+      { site: "example.com", why: "not_text" },
+      { site: "intra.example", why: "weird" },
+    ],
+  });
+  await openChat({ chat: CHAT, messages: [QUESTION, skipped], meter: null });
+  expect(exchange(QUESTION.text)).toHaveTextContent("Couldn't read example.com: it isn't a web page or plain text");
+  expect(exchange(QUESTION.text)).toHaveTextContent("Couldn't read intra.example: something went wrong reading it");
+  expect(exchange(QUESTION.text)).not.toHaveTextContent(strings.webFailed);
+});
+
 it("shows the lookup step while sources are fetched", async () => {
   const looking = chatMessage({ id: "a1", state: "streaming", stage: "searching", stages: [{ stage: "searching", count: 3 }], seq: 1 });
   await openChat({ chat: { ...CHAT, replying: true }, messages: [QUESTION, looking], meter: null });

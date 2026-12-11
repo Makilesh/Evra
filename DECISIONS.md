@@ -1354,8 +1354,8 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - **Limits:** 10 s a request, 3 at once, 20 s for the whole lookup, 2 MB a page (a longer page is read up to 2 MB, not refused), 6,000 tokens of sources.
   - **C11a now applies to My meetings only.**
 - **Consequences:**
-  - Open-Meteo's free tier is non-commercial. Any distribution that charges for Evra needs its paid plan, or another weather source, before it ships (BACKLOG).
+  - Open-Meteo's free tier is for non-commercial use; commercial use needs its paid plan or another weather source. (BACKLOG).
   - Stock, crypto and product prices and live sports scores have no keyless allowed source; the answer says so (BACKLOG).
   - `query`, `url`, `place` and `source` join the redacted log keys. Logs hold tool names, counts, seconds and error codes only.
-  - The README's privacy section lists what leaves the PC when the switch is on, including that each site sees the PC's IP address and Evra's name and version (User-Agent), as with any web request.
+  - The README's privacy section lists what leaves the PC when the switch is on, including that each site sees the PC's IP address and Evra's name, version and project web address (User-Agent), as with any web request.
   - A keyed engine such as Brave can come later without changing the plan's shape (BACKLOG).
