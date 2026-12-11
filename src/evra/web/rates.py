@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 
 from evra.web.found import Found, as_dict, as_number, as_str
@@ -12,8 +13,12 @@ _CODE = re.compile(r"[A-Z]{3}")
 
 
 def _plain(rate: float) -> str:
-    """Up to four decimals, no exponent, trailing zeros trimmed."""
-    return f"{rate:.4f}".rstrip("0").rstrip(".")
+    """No exponent, trailing zeros trimmed: four decimals from 1 up; below 1, four significant
+    figures, so a tiny rate never prints as 0."""
+    if rate >= 1 or rate <= 0:
+        return f"{rate:.4f}".rstrip("0").rstrip(".")
+    places = 3 - math.floor(math.log10(rate))
+    return f"{rate:.{places}f}".rstrip("0").rstrip(".")
 
 
 def look_up(http: WebHttp, base: str, to: str) -> list[Found]:

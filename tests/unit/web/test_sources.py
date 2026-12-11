@@ -313,6 +313,21 @@ def test_rates_reads_frankfurter() -> None:
     assert found.tool == "rates"
 
 
+@pytest.mark.parametrize(
+    ("rate", "shown"),
+    [
+        (0.0000625, "0.0000625"),
+        (0.92123, "0.9212"),
+        (0.000048123, "0.00004812"),
+        (83.12345, "83.1235"),
+        (1.0, "1"),
+        (92.54, "92.54"),
+    ],
+)
+def test_rates_print_small_rates_with_four_significant_figures(rate: float, shown: str) -> None:
+    assert rates._plain(rate) == shown
+
+
 def test_rates_wrong_shape_and_bad_codes() -> None:
     for bad in (
         [],
