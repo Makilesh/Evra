@@ -12,7 +12,7 @@ from structlog.testing import capture_logs
 from evra.llm.cancel import Cancel
 from evra.llm.provider import LlmCancelled
 from evra.web.found import Found, Tool
-from evra.web.gather import Gathered, Source, WebSources
+from evra.web.gather import Failure, Gathered, Source, WebSources
 from evra.web.http import WebError
 from evra.web.plan import WebPlan
 
@@ -139,6 +139,11 @@ def test_failures_keep_tool_url_and_code() -> None:
     assert by_tool["news"].url is None and by_tool["news"].code == "crashed"
     assert by_tool["rates"].code == "timeout"
     assert got.failed == 3 and not got.all_failed
+
+
+def test_a_malformed_link_that_failed_is_still_listed() -> None:
+    got = Gathered((), 1, 1, (Failure("page", "http://[::1", "blocked"),))
+    assert got.skipped_links == [{"site": "", "why": "blocked"}]
 
 
 def test_empty_plan_is_not_all_failed() -> None:

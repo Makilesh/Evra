@@ -468,11 +468,13 @@ it("says which pasted link could not be read and why", async () => {
     skipped: [
       { site: "example.com", why: "not_text" },
       { site: "intra.example", why: "weird" },
+      { site: "", why: "blocked" },
     ],
   });
   await openChat({ chat: CHAT, messages: [QUESTION, skipped], meter: null });
   expect(exchange(QUESTION.text)).toHaveTextContent("Couldn't read example.com: it isn't a web page or plain text");
   expect(exchange(QUESTION.text)).toHaveTextContent("Couldn't read intra.example: something went wrong reading it");
+  expect(exchange(QUESTION.text)).toHaveTextContent("Couldn't read a link: it points inside this PC or network");
   expect(exchange(QUESTION.text)).not.toHaveTextContent(strings.webFailed);
 });
 

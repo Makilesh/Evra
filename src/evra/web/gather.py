@@ -51,6 +51,13 @@ class Source:
         }
 
 
+def _site(url: str) -> str:
+    try:
+        return urlsplit(url).hostname or ""
+    except ValueError:  # a typed link like "http://[::1" is not a URL
+        return ""
+
+
 @dataclass(frozen=True)
 class Failure:
     """One lookup that gave nothing: its tool, the link for a page (else None) and why: a
@@ -84,7 +91,7 @@ class Gathered:
     def skipped_links(self) -> list[dict[str, str]]:
         """The pasted links that could not be read: [{"site", "why"}], in plan order."""
         return [
-            {"site": urlsplit(f.url).hostname or "", "why": f.code}
+            {"site": _site(f.url), "why": f.code}
             for f in self.failures
             if f.tool == "page" and f.url
         ]

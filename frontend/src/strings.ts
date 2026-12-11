@@ -312,7 +312,7 @@ export const strings = {
   /** Under a General answer stored as `answered` with the reason `web_failed`. */
   webFailed: "Couldn't reach the web, so this answer is from the model's own knowledge.",
   /** Under a General answer, one line per pasted link that could not be read. */
-  skippedLink: (site: string, why: string) => `Couldn't read ${site}: ${skipReason(why)}.`,
+  skippedLink: (site: string, why: string) => `Couldn't read ${site || "a link"}: ${skipReason(why)}.`,
   sources: "Sources",
   /** Open-Meteo's licence (CC BY 4.0) asks for this beside weather. */
   weatherCredit: "Weather data by Open-Meteo.com",
