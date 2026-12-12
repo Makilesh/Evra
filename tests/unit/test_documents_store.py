@@ -1,0 +1,141 @@
+"""Documents and their passages: stored in SQLite, searchable by words (FTS5) and by vector."""
+
+import sqlite3
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from evra.store.db import connect
+from evra.store.documents import ChunkIn, DocumentStore
+from evra.store.migrate import migrate
+
+
+@pytest.fixture
+def conn(tmp_path: Path) -> Iterator[sqlite3.Connection]:
+    c = connect(tmp_path / "evra.db")
+    migrate(c)
+    yield c
+    c.close()
+
+
+@pytest.fixture
+def store(conn: sqlite3.Connection) -> DocumentStore:
+    return DocumentStore(conn)
+
+
+def _add(store: DocumentStore, name: str = "a.pdf", sha: str = "s1", now: int = 1000):  # type: ignore[no-untyped-def]
+    return store.add(name=name, ext="pdf", sha256=sha, size=10, pages=3, now=now)
+
+
+def _ready_with(store: DocumentStore, texts: list[str], name: str = "a.pdf", sha: str = "s1"):  # type: ignore[no-untyped-def]
+    doc = _add(store, name, sha)
+    ids = store.replace_chunks(
+        doc.id, [ChunkIn(ordinal=i, page=i + 1, heading="H", text=t) for i, t in enumerate(texts)]
+    )
+    store.set_state(doc.id, "ready", read_at=2000)
+    return doc, ids
+
+
+def test_add_then_list_newest_first(store: DocumentStore) -> None:
+    first = _add(store, "a.pdf", "s1", now=1000)
+    second = _add(store, "b.pdf", "s2", now=2000)
+    assert first.state == "waiting" and first.reason is None and first.read_at is None
+    assert (first.bytes, first.pages, first.skipped_pages) == (10, 3, 0)
+    assert [d.id for d in store.list()] == [second.id, first.id]
+    assert store.get(first.id) == first
+    assert store.get("nope") is None
+    assert store.count() == 2 and store.ready_count() == 0
+    assert store.next_waiting() == first
+
+
+def test_by_sha_finds_a_duplicate(store: DocumentStore) -> None:
+    doc = _add(store, sha="abc")
+    assert store.by_sha("abc") == doc
+    assert store.by_sha("other") is None
+
+
+def test_replace_chunks_feeds_fts(store: DocumentStore) -> None:
+    doc, ids = _ready_with(
+        store, ["The notice period is thirty days.", "Several notices were sent.", "Unrelated."]
+    )
+    hits = store.match('"notice"', 30)
+    assert {cid for cid, _ in hits} == {ids[0], ids[1]}
+    chunk = store.chunks([ids[0]])[0]
+    assert chunk.document_id == doc.id and chunk.page == 1 and chunk.heading == "H"
+    # replacing drops the old passages from the index
+    new_ids = store.replace_chunks(doc.id, [ChunkIn(0, None, "", "fresh start")])
+    assert store.match('"notice"', 30) == []
+    assert [cid for cid, _ in store.match('"fresh"', 30)] == new_ids
+
+
+def test_fts_folds_diacritics(store: DocumentStore) -> None:
+    _, ids = _ready_with(store, ["We met at the café."])
+    assert [cid for cid, _ in store.match('"cafe"', 30)] == ids
+
+
+def test_match_skips_documents_not_ready(store: DocumentStore) -> None:
+    doc = _add(store)
+    store.replace_chunks(doc.id, [ChunkIn(0, 1, "", "notice period")])
+    assert store.match('"notice"', 30) == []
+    store.set_state(doc.id, "ready")
+    assert len(store.match('"notice"', 30)) == 1
+    store.set_state(doc.id, "failed", reason="damaged")
+    assert store.match('"notice"', 30) == []
+    assert store.get(doc.id).reason == "damaged"  # type: ignore[union-attr]
+
+
+def test_vectors_round_trip(store: DocumentStore) -> None:
+    _, ids = _ready_with(store, ["one", "two"])
+    dim = 4
+    rows = [
+        (ids[0], np.array([1, 0, 0, 0], dtype="<f4").tobytes()),
+        (ids[1], np.array([0, 1, 0, 0], dtype="<f4").tobytes()),
+    ]
+    store.set_vectors("m1", rows)
+    got_ids, blob = store.vectors("m1")
+    assert got_ids == ids
+    assert np.frombuffer(blob, dtype="<f4").reshape(2, dim).shape == (2, dim)
+    assert store.vectors("other") == ([], b"")
+
+
+def test_stale_chunks_after_model_change(store: DocumentStore) -> None:
+    doc, ids = _ready_with(store, ["one", "two"])
+    assert [(c.id, n) for c, n in store.stale_chunks("m1", 10)] == [
+        (ids[0], "a.pdf"),
+        (ids[1], "a.pdf"),
+    ]
+    vec = np.zeros(4, dtype="<f4").tobytes()
+    store.set_vectors("m1", [(ids[0], vec), (ids[1], vec)])
+    assert store.stale_chunks("m1", 10) == []
+    assert len(store.stale_chunks("m2", 10)) == 2
+    assert len(store.stale_chunks("m2", 1)) == 1
+    # a document that is not ready has no stale chunks to embed
+    store.set_state(doc.id, "reading")
+    assert store.stale_chunks("m2", 10) == []
+    store.set_embed_model(doc.id, "m1")
+    assert store.get(doc.id).embed_model == "m1"  # type: ignore[union-attr]
+
+
+def test_remove_deletes_chunks_and_fts_rows(store: DocumentStore, conn: sqlite3.Connection) -> None:
+    doc, ids = _ready_with(store, ["notice period"])
+    store.remove(doc.id)
+    assert store.get(doc.id) is None
+    assert store.chunks(ids) == []
+    assert store.match('"notice"', 30) == []
+    assert conn.execute("SELECT count(*) FROM chunk").fetchone()[0] == 0
+    assert (
+        conn.execute("SELECT count(*) FROM chunk_fts WHERE chunk_fts MATCH 'notice'").fetchone()[0]
+        == 0
+    )
+
+
+def test_requeue_reading_on_restart(store: DocumentStore) -> None:
+    a = _add(store, "a.pdf", "s1")
+    b = _add(store, "b.pdf", "s2")
+    store.set_state(a.id, "reading")
+    assert store.requeue_reading() == 1
+    assert store.get(a.id).state == "waiting"  # type: ignore[union-attr]
+    assert store.get(b.id).state == "waiting"  # type: ignore[union-attr]
+    assert store.next_waiting().id == a.id  # type: ignore[union-attr]
