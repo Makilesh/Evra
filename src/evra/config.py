@@ -92,6 +92,8 @@ class Settings(BaseModel):
     theme: Theme = "light"
     # what Evra calls the owner: asked on the welcome card, changed in Settings ("" = no name)
     owner_name: str = ""
+    # General may look things up on the allowed web sources (off until the owner turns it on)
+    web_answers: bool = False
     llm: LlmSettings = Field(default_factory=LlmSettings)
     setup: SetupSettings = Field(default_factory=SetupSettings)
 
@@ -100,6 +102,12 @@ class Settings(BaseModel):
     def _known_theme(cls, value: object) -> object:
         """An unknown value means light: one stale value never resets the whole file."""
         return value if value in ("light", "dark", "system") else "light"
+
+    @field_validator("web_answers", mode="before")
+    @classmethod
+    def _real_bool(cls, value: object) -> object:
+        """Only a real true turns it on; anything else in the file means off."""
+        return value if isinstance(value, bool) else False
 
     @field_validator("owner_name", mode="before")
     @classmethod

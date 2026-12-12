@@ -569,3 +569,14 @@ def test_a_list_left_out_is_named_under_any_template(conn: sqlite3.Connection) -
     detail = meeting_detail(conn, mid)
     assert detail is not None and detail["note"] is not None
     assert detail["note"]["missing"] == {"lists": ["Decisions"], "parts": []}
+
+
+def test_message_view_carries_the_answers_sources(conn: sqlite3.Connection) -> None:
+    from evra.assistant.views import message_view
+    from tests.unit.assistant.reply_harness import message
+
+    shown = [{"n": 1, "tool": "news", "title": "T", "url": "https://e.org/", "site": "e.org",
+              "date": "2026-12-08"}]  # fmt: skip
+    with_sources = message(1, "assistant", "Text [1].", answer={"sources": shown})
+    assert message_view(conn, with_sources)["sources"] == shown
+    assert message_view(conn, message(2, "assistant", "Plain."))["sources"] == []

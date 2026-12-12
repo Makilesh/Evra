@@ -1,5 +1,6 @@
-"""General mode (A16), spec §5.4: the owner's question answered by the local model from its own
-knowledge, streamed as it is written. It reads no meeting, runs no search and takes no database
+"""General mode (A16, or A23 with sources), spec §5.4: the owner's question answered by the local
+model from its own knowledge, or from numbered web sources its caller looked up (it fetches
+nothing itself), streamed as it is written. It reads no meeting and takes no database
 connection. Stop keeps what was written. Logs carry the state, counts and seconds, never the
 question or the answer."""
 
@@ -18,6 +19,8 @@ from evra.assistant.compose import ANSWER_TOKENS, Turn, compose, long_date
 from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_part
 from evra.llm.provider import GEMMA_SAMPLING, LlmCancelled, LlmProvider, Sampling
+from evra.notes.context import as_data
+from evra.web.gather import Source
 
 log = structlog.get_logger(__name__)
 
@@ -29,6 +32,7 @@ STEER_LINES: Mapping[Steer, str] = {
 }
 GENERAL_SAMPLING: Sampling = GEMMA_SAMPLING  # spike Q4: no reload, so no JSON sampling needed
 GENERAL_OUTPUT_TOKENS = ANSWER_TOKENS  # spike Q3: Stop frees Ollama, so the full room stays
+SOURCE_TITLE_CHARS = 200  # titles are not word-capped upstream
 MEETING_WORDS = (
     "promise",
     "promises",
@@ -57,14 +61,23 @@ class GeneralResult:
     cut: bool = False  # ended at GENERAL_OUTPUT_TOKENS, mid-answer
 
 
-def general_user(question: str, now: datetime, steer: Steer | None = None) -> str:
+def general_user(
+    question: str, now: datetime, steer: Steer | None = None, sources: Sequence[Source] = ()
+) -> str:
     """The last message: today and the time, the steer line if any, then the question as typed
-    (General's own question is the one thing that is not passed through `as_data`)."""
+    (General's own question is the one thing that is not passed through `as_data`), then each
+    source as `<source n title site>` with its text, all through `as_data`."""
     lines = [f"Now: {long_date(now.date())}, {now:%H:%M}."]
     line = STEER_LINES[steer] if steer else ""
     if line:
         lines.append(line)
     lines.append(question)
+    for source in sources:
+        title = as_data(source.title[:SOURCE_TITLE_CHARS]).replace('"', "'")
+        site = as_data(source.site).replace('"', "'")
+        lines.append(f'<source n="{source.n}" title="{title}" site="{site}">')
+        lines.append(as_data(source.text))
+        lines.append("</source>")
     return "\n".join(lines)
 
 
@@ -79,12 +92,17 @@ def answer_general(
     on_delta: Callable[[str, str], None],
     cancel: Cancel,
     steer: Steer | None = None,
+    sources: Sequence[Source] = (),
+    web_on: bool = False,
 ) -> GeneralResult:
     """Stream the answer, calling `on_delta(text, thinking)` for each chunk that carries any. A
     stop gives the text so far (state "stopped", zero counts); an answer cut at its length limit
-    is `cut`. Other LlmErrors propagate."""
-    version = load_part("a16_general").version
-    messages = compose(system, turns, general_user(question, now, steer)).messages
+    is `cut`. Other LlmErrors propagate. `sources` (numbered, looked up by the caller) go in the
+    last message; the caller then passes A23's `general_web_system` (or, with `web_on` and no
+    sources, A24's `general_no_lookup_system`)."""
+    part = "a23_general_web" if sources else "a24_general_no_lookup" if web_on else "a16_general"
+    version = load_part(part).version
+    messages = compose(system, turns, general_user(question, now, steer, sources)).messages
     started = time.perf_counter()
     written: list[str] = []
     done = None

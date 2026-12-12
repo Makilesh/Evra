@@ -10,6 +10,7 @@ dependencies = [
     "comtypes>=1.4.17 ; sys_platform == 'win32'",
     "cryptography>=50.0.1",
     "keyring>=25.7.0",
+    "lxml>=6.0",
     "numpy>=2.5.3",
     "platformdirs>=4.11.12",
     "pyaudiowpatch>=0.2.12.8 ; sys_platform == 'win32'",
@@ -53,7 +54,7 @@ strict = true
 files = ["src", "tools"]
 
 [[tool.mypy.overrides]]
-module = ["webview", "webview.*"]
+module = ["webview", "webview.*", "lxml", "lxml.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { NoteModels, SetupRun } from "@/bridge";
 import { SettingsView } from "@/components/SettingsView";
+import { strings } from "@/strings";
 import { SETTINGS } from "@/test/fakeApi";
 
 function view(extra: Partial<Parameters<typeof SettingsView>[0]> = {}) {
@@ -13,6 +14,7 @@ function view(extra: Partial<Parameters<typeof SettingsView>[0]> = {}) {
     error: "",
     onTheme: vi.fn(),
     onOwnerName: vi.fn(),
+    onWebAnswers: vi.fn(),
     onNoteModel: vi.fn(),
     onLoadModels: vi.fn(),
     onOpenFolder: vi.fn(async () => true),
@@ -168,4 +170,16 @@ describe("your name", () => {
     expect(field).toHaveValue("");
     expect(props.onClose).not.toHaveBeenCalled();
   });
+});
+
+it("turns web answers on and off", async () => {
+  const { props, rerender } = view();
+  const toggle = screen.getByRole("switch", { name: strings.webAnswers });
+  expect(toggle).toHaveAttribute("aria-checked", "false");
+  await userEvent.click(toggle);
+  expect(props.onWebAnswers).toHaveBeenCalledWith(true);
+  rerender(<SettingsView {...props} settings={{ ...SETTINGS, web_answers: true }} />);
+  expect(screen.getByRole("switch", { name: strings.webAnswers })).toHaveAttribute("aria-checked", "true");
+  await userEvent.click(screen.getByRole("switch", { name: strings.webAnswers }));
+  expect(props.onWebAnswers).toHaveBeenLastCalledWith(false);
 });

@@ -74,6 +74,8 @@ export function chatMessage(fields: Partial<ChatMessage> & { id: string }): Chat
     text: "",
     created_at: CHAT.updated_at,
     reason: null,
+    sources: [],
+    skipped: [],
     stage: null,
     stages: [],
     coverage: null,
@@ -108,6 +110,7 @@ export const SETTINGS: SettingsInfo = {
   engine: "external",
   setup_profile: "",
   owner_name: "",
+  web_answers: false,
   data_dir: "D:\\Evra\\.data\\data",
   version: "0.1.0",
   ollama_app: false,
@@ -151,6 +154,7 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     set_note_model: vi.fn(async () => ({ ok: true })),
     list_note_models: vi.fn(async () => ({ ok: true, models: ["gemma4:12b", "qwen3.5:9b"] })),
     open_data_folder: vi.fn(async () => ({ ok: true })),
+    open_link: vi.fn(async () => ({ ok: true })),
     ask_meeting: vi.fn(async (_meetingId: string, question: string) => ({
       ok: true,
       question: { id: "q1", text: question, asked_at: 1, state: "asking" as const, points: [], excerpt: false },
@@ -190,6 +194,7 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     skip_setup: vi.fn(async () => ({ ok: true })),
     // Python tidies a name as it keeps it.
     set_owner_name: vi.fn(async (name: string) => ({ ok: true, name: name.split(/\s+/).filter(Boolean).join(" ") })),
+    set_web_answers: vi.fn(async () => ({ ok: true })),
     guess_owner_name: vi.fn(async () => ({ name: "" })),
     choose_mic: vi.fn(async () => ({ ok: true })),
     check_mic: vi.fn(async () => ({ ok: true })),

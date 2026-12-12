@@ -78,6 +78,36 @@ def general_system(*, today: date, instructions: Sequence[str] = (), summary: st
     )
 
 
+_NOT_LOOKED_UP = "No web lookup was made for this question, so answer from your own knowledge."
+_READ_NOTHING = (
+    "You tried to look this up on the web but could read nothing; the window shows the reason"
+    " under your answer, so do not repeat it. Start with one short sentence of your own, such as"
+    ' "I couldn\'t read that.", then answer from your own knowledge if you can.'
+)
+
+
+def general_no_lookup_system(*, today: date, summary: str = "", tried: bool = False) -> str:
+    """A24, filled: General's system message when Web answers is on but there is no source:
+    nothing was looked up, or (`tried`) the lookup read nothing."""
+    return load_part("a24_general_no_lookup").render(
+        name=APP_NAME,
+        lookup=_READ_NOTHING if tried else _NOT_LOOKED_UP,
+        today=long_date(today),
+        instructions="(none)",
+        summary=as_data(summary) if summary.strip() else "(none)",
+    )
+
+
+def general_web_system(*, today: date, summary: str = "") -> str:
+    """A23, filled: General's system message when sources were looked up."""
+    return load_part("a23_general_web").render(
+        name=APP_NAME,
+        today=long_date(today),
+        instructions="(none)",
+        summary=as_data(summary) if summary.strip() else "(none)",
+    )
+
+
 def compose(system: str, turns: Sequence[Turn], last_user: str) -> Composed:
     """The system message, each turn as a user and an assistant message (inert data), then
     `last_user`, which the caller builds. `system` and `last_user` are used exactly as given."""

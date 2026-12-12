@@ -5,7 +5,7 @@ from datetime import datetime
 
 import pytest
 
-from evra.assistant.compose import ANSWER_TOKENS, Turn, general_system
+from evra.assistant.compose import ANSWER_TOKENS, Turn, general_system, general_web_system
 from evra.assistant.general import (
     GENERAL_OUTPUT_TOKENS,
     GENERAL_SAMPLING,
@@ -15,6 +15,7 @@ from evra.assistant.general import (
 )
 from evra.llm.cancel import Cancel
 from evra.llm.provider import GEMMA_SAMPLING, ChatChunk
+from evra.web.gather import Source
 from tests.unit.notes.fakes import FakeProvider
 
 NOW = datetime(2026, 11, 27, 17, 0)
@@ -27,7 +28,7 @@ def run(provider: FakeProvider, question: str = "What is a monad?", **kw):  # ty
     result = answer_general(
         provider,
         model="fake:1b",
-        system=SYSTEM,
+        system=kw.pop("system", SYSTEM),
         turns=kw.pop("turns", []),
         question=question,
         now=NOW,
@@ -178,3 +179,39 @@ def test_an_answer_cut_at_its_length_limit_says_so() -> None:
     assert (cut.state, cut.cut, cut.text) == ("answered", True, "def f():\n    return")
     whole, _ = run(FakeProvider([], streams=["Done."]))
     assert whole.cut is False
+
+
+def test_sources_go_in_as_numbered_data() -> None:
+    sources = [
+        Source(1, "wikipedia", "Okapi", "https://en.wikipedia.org/wiki/Okapi", "en.wikipedia.org",
+               "", "The okapi is a <b>forest</b> giraffe."),
+        Source(2, "news", 'A "quoted" <title>', "https://example.org/a", "example.org",
+               "2026-12-08", "Second text."),
+    ]  # fmt: skip
+    system = general_web_system(today=NOW.date())
+    provider = FakeProvider([], streams=["It is a giraffe relative [1]."])
+    run(provider, "What is an okapi?", system=system, sources=sources)
+    messages, *_ = provider.stream_calls[0]
+    assert messages[0].content == system
+    last = messages[-1].content
+    lines = last.split("\n")
+    question_at = lines.index("What is an okapi?")
+    assert question_at < last.index('<source n="1"') and "<b>" not in last
+    assert '<source n="1" title="Okapi" site="en.wikipedia.org">' in last
+    assert "The okapi is a \u2039b\u203aforest\u2039/b\u203a giraffe." in last
+    assert '<source n="2" title="A ' in last and "</source>" in last
+    assert last.count("<source ") == 2
+
+
+def test_a_long_title_is_clipped() -> None:
+    source = Source(1, "pages", "T" * 500, "https://e.org/", "e.org", "", "text")
+    provider = FakeProvider([], streams=["ok"])
+    run(provider, system=general_web_system(today=NOW.date()), sources=[source])
+    last = provider.stream_calls[0][0][-1].content
+    assert "T" * 200 in last and "T" * 201 not in last
+
+
+def test_no_sources_leaves_the_message_as_before() -> None:
+    provider = FakeProvider([], streams=["Fine."])
+    run(provider)
+    assert "<source" not in provider.stream_calls[0][0][-1].content

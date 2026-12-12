@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Protocol
 
@@ -30,6 +31,8 @@ from evra.store.migrate import migrate
 from evra.transcribe.recording import RecordingKit
 from evra.ui.titlebar import TitleBar
 from evra.ui.window import WEB_DIR, UiNotBuiltError, open_main_window, resolve_ui_url
+from evra.web.gather import WebSources
+from evra.web.http import WebHttp
 
 log = structlog.get_logger(__name__)
 
@@ -110,6 +113,8 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         provider_factory=engine.provider,
     )
     asker.recover()
+    http = WebHttp()  # Web answers: one guarded client and its five sources, used while it is on
+    web = WebSources(http, today=date.today)
     assistant = AssistantService(
         paths=paths,
         llm=lambda: service.settings.llm,
@@ -118,6 +123,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         note_busy=note_busy,
         slot=slot,
         provider_factory=engine.provider,
+        web=lambda: web if service.settings.web_answers else None,
     )
     assistant.recover()  # an answer a closed app left being written did not finish
     setup = SetupService(

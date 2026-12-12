@@ -24,6 +24,17 @@ const STAGES: Record<string, string> = {
 };
 
 /** A count and its noun, which agrees with it: "1 note", "3 notes". */
+const SKIP_REASONS: Record<string, string> = {
+  blocked: "it points inside this PC or network",
+  not_text: "it isn't a web page or plain text",
+  http: "the site returned an error",
+  too_big: "it's too large",
+  bad_reply: "its reply couldn't be read",
+  offline: "couldn't connect",
+  timeout: "it didn't answer in time",
+};
+const skipReason = (why: string) => SKIP_REASONS[why] ?? "something went wrong reading it";
+
 const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** What an Assistant answer read: meetings' notes, or their lines (a detail). */
@@ -47,6 +58,8 @@ function assistantStage(stage: Stage, count: number | null, source: Source): str
       return "Folding earlier turns";
     case "planning":
       return "Planning";
+    case "searching":
+      return count === null ? "Looking it up" : `Looking up ${counted(count, "source")}`;
     case "reading":
       if (count === null) return "Reading notes";
       return source === "lines" ? `Reading lines from ${counted(count, "meeting")}` : `Reading ${counted(count, "note")}`;
@@ -59,6 +72,8 @@ function assistantStage(stage: Stage, count: number | null, source: Source): str
 
 export const strings = {
   claim: "Everything stays on this PC",
+  /** The claim while Web answers is on: the search words leave, the meetings never do. */
+  claimWeb: "Your meetings stay on this PC",
   record: "Record",
   stop: "Stop",
   loading: "Loading…",
@@ -210,6 +225,11 @@ export const strings = {
   checkAgain: "Check again",
   modelMissing: (model: string) => `${model} isn't installed in Ollama. Run:`,
   pullCommand: (model: string) => `ollama pull ${model}`,
+  webAnswers: "Web answers",
+  webAnswersHelp:
+    "General can look things up on Wikipedia, Open-Meteo (weather) and Frankfurter (exchange rates), and read links you paste. Only the search words leave this PC, never your meetings.",
+  webAnswersOn: "On",
+  webAnswersOff: "Off",
   meetingsFolder: "Meetings folder",
   meetingsFolderHelp: "Your meetings are kept here, and only here.",
   openFolder: "Open folder",
@@ -234,6 +254,8 @@ export const strings = {
   /** The switch between My meetings and General, for screen readers. */
   askIn: "Ask in",
   generalLabel: "General · not from your meetings or the web",
+  /** The label of a General answer that looked things up. */
+  generalWebLabel: "General · from the web, not your meetings",
   assistantLabel: "Ask about your meetings, or anything",
   assistantPlaceholder: "Ask about your meetings, or anything…",
   send: "Send",
@@ -287,6 +309,14 @@ export const strings = {
   doneSince: (n: number) => `${n} done or set aside since`,
   /** Under a General answer stored as `answered` with the reason `cut_off`. */
   cutOff: "Cut off at the answer's length limit.",
+  /** Under a General answer stored as `answered` with the reason `web_failed`. */
+  webFailed: "Couldn't reach the web, so this answer is from the model's own knowledge.",
+  /** Under a General answer, one line per pasted link that could not be read. */
+  skippedLink: (site: string, why: string) => `Couldn't read ${site || "a link"}: ${skipReason(why)}.`,
+  sources: "Sources",
+  /** Open-Meteo's licence (CC BY 4.0) asks for this beside weather. */
+  weatherCredit: "Weather data by Open-Meteo.com",
+  webAnswersOffHint: "Web answers are off. Turn them on in Settings.",
   chipOnlyOverdue: "Only overdue",
   chipTheirsOnly: "Theirs only",
   chipMineOnly: "Mine only",

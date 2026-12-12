@@ -49,6 +49,7 @@ export default function App() {
     refreshMics,
     setTheme,
     setOwnerName,
+    setWebAnswers,
     setNoteModel,
     loadNoteModels,
     reloadSettings,
@@ -180,6 +181,7 @@ export default function App() {
           onOpenPage={openPage}
           promiseCount={openPromises}
           settingsButtonRef={settingsButton}
+          webAnswers={state.settings?.web_answers}
         >
           <MeetingList
             meetings={state.meetings}
@@ -202,6 +204,7 @@ export default function App() {
               onOpenMeeting={openMeeting}
               onSetUp={noModel ? openSetup : undefined}
               ollamaApp={state.settings?.ollama_app === true}
+              webAnswers={state.settings?.web_answers}
             />
           ) : page === "promises" ? (
             <PromisesView
@@ -230,6 +233,7 @@ export default function App() {
               error={state.settingsError}
               onTheme={(theme) => void setTheme(theme)}
               onOwnerName={(name) => void setOwnerName(name)}
+              onWebAnswers={(on) => void setWebAnswers(on)}
               onNoteModel={(model) => void setNoteModel(model)}
               onLoadModels={loadNoteModels}
               onOpenFolder={openDataFolder}

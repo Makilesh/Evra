@@ -25,6 +25,7 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 
 ## Platforms and distribution
 
+- Speech models from a source that cannot change under us: sherpa-onnx's `asr-models` release tag was overwritten once (DECISIONS 2026-12-12), which stops every fresh setup until the hashes are re-pinned. Options: a Hugging Face repo pinned to a commit, or a release of our own; plus a weekly check that each pinned download still matches.
 - macOS (catap / Core Audio taps, macOS 14.2+) and Linux (PipeWire/PulseAudio monitor).
 - Installer, auto-update (Velopack), code signing, opt-in crash reporting. The recommended approach is in `docs/superpowers/specs/2026-12-05-first-run-setup-design.md` §6: PyInstaller one-folder, Velopack per user, Trusted Signing or OV. Phase 2 of `docs/superpowers/plans/2026-12-05-first-run-setup.md`.
 - The installer's Start menu shortcut carries the taskbar ID (`APP_USER_MODEL_ID`) and `app.ico`, so a pinned Evra and its running window share one taskbar button (D27).
@@ -265,6 +266,14 @@ The decision is DECISIONS 2026-12-06, "The welcome moves inside the main window"
 
 ## Fix-now follow-ups (2026-12-06)
 - **Coarser date groups in the rail:** day headings for the last week, then "Previous 30 days", then one heading per month ("October 2026"), as Apple Notes does. Every date outside the current year shows its year since 2026-12-06, so no two days share a heading, but a long list still has one heading per day.
+
+## Web answers, later (2026-12-09)
+- **A keyed search engine (Brave)** as an extra source for any open question, once the owner wants keys; the plan's shape (`wikipedia`, `news`, `weather`, `rates`, `pages`) would gain one field.
+- **Prices and scores:** stock, crypto and product prices and live sports scores have no keyless, allowed source; the answer says so for now.
+- **Open-Meteo:** Open-Meteo's free tier is for non-commercial use; commercial use needs its paid plan or another weather source.
+- **Follow-up questions for the web plan:** the plan sees only the latest question, so "what about next week?" plans nothing. Give it the owner's previous one or two General questions as context (and change the README wording when built).
+- **A source cache** so Regenerate, Shorter and More detail do not look the same things up again (today each plans and looks up afresh).
+- **Pasted PDFs** (a link ending in `.pdf` is skipped with a note today).
 
 ## From the competitor review (2026-11-10)
 The full list (100 features, with links) is in `private/research/reports/`.

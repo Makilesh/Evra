@@ -151,6 +151,10 @@ class MeetingService:
         """What Evra calls the owner, already cleaned (`config.clean_owner_name`); "" for none."""
         return self._change_settings(lambda s: s.model_copy(update={"owner_name": name}))
 
+    def set_web_answers(self, on: bool) -> bool:
+        """Whether General may look things up on the allowed web sources."""
+        return self._change_settings(lambda s: s.model_copy(update={"web_answers": on}))
+
     def choose_mic(self, mic_name: str) -> bool:
         """The microphone the next recording uses, by name ("" = Windows default), as the
         rail's picker keeps it once a recording starts."""

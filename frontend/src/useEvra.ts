@@ -437,6 +437,11 @@ export function useEvra() {
     [saveSetting],
   );
 
+  const setWebAnswers = useCallback(
+    (on: boolean) => saveSetting({ web_answers: on }, async () => (await getApi()).set_web_answers(on)),
+    [saveSetting],
+  );
+
   const setNoteModel = useCallback(
     (model: string) => saveSetting({ note_model: model }, async () => (await getApi()).set_note_model(model)),
     [saveSetting],
@@ -490,6 +495,7 @@ export function useEvra() {
     refreshMics,
     setTheme,
     setOwnerName,
+    setWebAnswers,
     setNoteModel,
     loadNoteModels,
     reloadSettings,

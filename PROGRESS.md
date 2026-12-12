@@ -2,6 +2,22 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-12 - Fresh setups failed at Speech models (branch `web-search`)
+
+- **Found:** the owner's first run on a fresh data folder stopped at Speech models with "A downloaded file didn't match its checksum", twice. sherpa-onnx re-uploaded the Parakeet archive under the same release address on 2026-11-07, so every fresh setup has failed since; installs made before keep working.
+- **Fixed:** the new files' SHA-256 are pinned in `src/evra/models.yaml`, after checking the archive against GitHub's published digest and transcribing its English sample with Evra's own engine. Evra's real download path then fetched and verified it (DECISIONS "Parakeet's pinned checksums follow sherpa-onnx's re-upload").
+
+- **Checked the owner's test examples** (E1-E17) through the real Assistant on gemma4:12b with the live web (`spikes/web-e-checks/run_e.py`): every lookup, the no-lookup questions, Stop during the lookup, Web answers off and My meetings behaved as specified. One fix: after a link that could not be read, the model was told no lookup was made, so it answered "I cannot browse" above the window's "Couldn't read" line. A24 v2 now tells it a lookup was tried and read nothing, and never to say it is offline (test that failed first: `test_a_lookup_that_read_nothing_tells_the_model_it_was_tried`).
+
+## 2026-12-09 - Web answers for General (branch `web-search`, from `main`)
+
+- **Asked for:** General answers from the web when the owner turns it on, with no key or account and nothing looked up while it is off (DECISIONS "General may read the web when the owner turns it on").
+- **Built** (spec `docs/superpowers/specs/2026-12-09-general-web-sources-design.md`): the five keyless sources under `src/evra/web/` (Wikipedia, Current events, Open-Meteo, Frankfurter, pasted links) behind a safe fetcher; the plan call (A22) and the sourced answer (A23); the Settings switch; the "Looking it up" step; the numbered Sources list under an answer, opened in the browser; the `web_failed` line. My meetings never calls the web.
+- **Measured:** `uv run python tools/bakeoff_web.py --models gemma4:12b qwen3.5:9b llama3.1:8b [--answers]`, 24 questions (16 that need a source, 8 that need none). Target on gemma4:12b: 22/24 plans, first word within 6 s from Send, every `[n]` listed. Results on 2026-12-11 (after the fixes below): gemma4:12b 24/24 plans, median 3.7 s to the first word, 15/16 answers with every `[n]` listed and some cited (the miss cited nothing; no `[n]` named a missing source); qwen3.5:9b 22/24, 2.8 s, 14/16; llama3.1:8b 21/24, 2.8 s, 16/17; no failed cases. The misses: qwen3.5 and llama3.1 add a Wikipedia lookup to a pasted link, and llama3.1 looked up one question that needed none.
+- **The first run found four bugs, fixed with a test that failed first:** a pasted page over 2 MB was refused whole (now read up to 2 MB); "What is in the news today?" could not plan a lookup (A22 v3 plans `headlines`, which returns the newest items); a pasted Wikipedia page kept its own `[1]` footnote marks, which clashed with Evra's source numbers (now dropped); and three test questions broke the spec's own no-lookup rule (rewritten). A Frankfurter outage during one run showed a failed source is answered around, not crashed on.
+- **Final-review fixes** (each with a test that failed first): a failed pasted link is listed under the answer with its reason and "Couldn't reach the web" shows only when every lookup failed for want of a connection; a PDF link is refused before its body is read; tiny exchange rates keep four significant figures; with Web answers on and nothing looked up, the model is no longer told it has no internet (A24); the User-Agent wording in the README and DECISIONS names the project web address.
+- **Documented:** README (what works, privacy, command line), BUILD.md section 7.12, the Assistant spec's C11a note, DECISIONS, BACKLOG, CLAUDE.md's commands.
+
 ## 2026-12-07 — The Assistant page fixes the owner found (branch `assistant-fixes`, from `main`)
 
 - **Asked for:** the owner ran the app and saw the title bar stay Windows grey, New chat and Chats twice beside the Chats column, a chat left named after its first question when that answer failed, an odd split failure row, and no way to start Ollama from Evra.

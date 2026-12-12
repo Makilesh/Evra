@@ -36,6 +36,7 @@ class StubControl:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, object]] = []
+        self.web_answers = False
 
     def start(self, mic_name: str) -> dict[str, Any]:
         self.calls.append(("start", mic_name))
@@ -54,7 +55,12 @@ class StubControl:
 
     @property
     def settings(self) -> Settings:
-        return Settings()
+        return Settings(web_answers=self.web_answers)
+
+    def set_web_answers(self, on: bool) -> bool:
+        self.calls.append(("set_web_answers", on))
+        self.web_answers = on
+        return True
 
     def set_theme(self, theme: str) -> bool:
         self.calls.append(("set_theme", theme))
@@ -141,6 +147,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "list_promises",
         "open_chat",
         "open_data_folder",
+        "open_link",
         "open_mic_settings",
         "ping",
         "prepare_ask",
@@ -159,6 +166,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "set_owner_name",
         "set_theme",
         "set_title_bar",
+        "set_web_answers",
         "setup_state",
         "skip_setup",
         "start_ollama",
@@ -382,6 +390,7 @@ def test_settings_show_the_theme_note_model_folder_and_version(tmp_path: Path) -
         "engine": "external",
         "setup_profile": "",
         "owner_name": "",
+        "web_answers": False,
         "data_dir": str(db.parent),
         "version": "0.1.0",
         "ollama_app": False,
@@ -501,6 +510,17 @@ def test_the_mic_check_and_the_mic_choice_go_to_the_meeting_service(tmp_path: Pa
         ("stop_mic_check", None),
         ("choose_mic", "Headset (realme Buds Air7)"),
     ]
+
+
+def test_set_web_answers_saves_and_reports(tmp_path: Path) -> None:
+    control = StubControl()
+    api, _ = _api(tmp_path, control=control)
+    assert api.get_settings()["web_answers"] is False
+    assert api.set_web_answers(True) == {"ok": True}
+    assert api.get_settings()["web_answers"] is True
+    assert api.set_web_answers("on") == {"ok": False}  # type: ignore[arg-type]
+    assert api.set_web_answers(1) == {"ok": False}  # type: ignore[arg-type]
+    assert control.calls == [("set_web_answers", True)]
 
 
 def test_the_theme_is_light_dark_or_match_windows(tmp_path: Path) -> None:
@@ -728,6 +748,39 @@ def test_a_blocked_microphone_opens_windows_microphone_settings(tmp_path: Path) 
 
     api, _ = _api(tmp_path / "b", settings_opener=refuse)
     assert api.open_mic_settings() == {"ok": False}
+
+
+def test_open_link_opens_only_web_links(tmp_path: Path) -> None:
+    opened: list[str] = []
+    api, _ = _api(tmp_path, open_url=opened.append)
+    assert api.open_link("https://en.wikipedia.org/wiki/Okapi") == {"ok": True}
+    assert opened == ["https://en.wikipedia.org/wiki/Okapi"]
+    opened.clear()
+    for bad in (
+        "file:///C:/Windows",
+        "javascript:alert(1)",
+        "ms-settings:",
+        "https://",
+        "https://a.b/ x",
+        "https://a.b/\x00x",
+        "https://a.b/\nx",
+        "https://a.b/\u00a0x",
+        "https://a.b/\u2003x",
+        "https://evil.com\\@good.com",
+        "https://a.b/\\x",
+        42,
+    ):
+        assert api.open_link(bad) == {"ok": False}  # type: ignore[arg-type]
+    assert opened == []
+    assert api.open_link("https://user@host.com/x") == {"ok": True}
+
+
+def test_a_link_that_cannot_open_says_so(tmp_path: Path) -> None:
+    def refuse(url: str) -> None:
+        raise OSError("no browser")
+
+    api, _ = _api(tmp_path, open_url=refuse)
+    assert api.open_link("https://a.b/c") == {"ok": False}
 
 
 def test_the_page_colours_the_windows_title_bar(tmp_path: Path) -> None:

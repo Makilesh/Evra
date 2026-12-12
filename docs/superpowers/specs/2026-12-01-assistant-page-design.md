@@ -13,7 +13,7 @@ The owner chose (1 December):
 - **C8a:** keep the typed "with" name as a label.
 - **C9a:** a visible switch between "My meetings" and "General".
 - **C10a:** keep conversations.
-- **C11a:** nothing leaves the PC from this page.
+- **C11a:** nothing leaves the PC from this page. *(2026-12-09: now applies to My meetings only. General may read the web when the owner turns Web answers on in Settings; see `2026-12-09-general-web-sources-design.md` and DECISIONS "General may read the web when the owner turns it on".)*
 - **C12a:** the assistant remembers only what the owner writes.
 
 This document is the spec the implementation plans argue from. BUILD.md stays the source of truth: each plan updates the sections it changes, and every change to a §2 decision gets a DECISIONS.md entry. Two research rounds sit behind it, kept outside the repository:
@@ -125,7 +125,7 @@ So most questions across meetings become reads of rows and notes, with the model
    - "Don't save this chat" keeps a conversation in memory only;
    - **deleting a meeting removes every answer that cites it** from its conversation, with the line "An answer that used a deleted meeting was removed". The question stays. This applies to unsaved chats in memory too. A deleted meeting's words don't live on in the chats. *(My call.)*
    - **How answers store their sources.** A stored answer holds its points' text and citation ids, as a question's answer does. Quoted lines come from the transcript at view time.
-4. **Nothing leaves the PC (C11a).** No web search, page fetch, cloud model or online embedding, and no network call of any kind from this page. Phase 3's "web" (§3) stays later and would need a new decision.
+4. **Nothing leaves the PC (C11a).** *(From 2026-12-09 this holds for My meetings only; General's Web answers, off by default, are the exception, per the later spec.)* No web search, page fetch, cloud model or online embedding, and no network call of any kind from this page. Phase 3's "web" (§3) stays later and would need a new decision.
 5. **Memory is what the owner writes (C12a).**
    - "Remember: …" (or `/remember`) adds an entry, shown in a list the owner can edit and delete.
    - Entries go into both modes' system block, up to about 500 tokens.

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "@/App";
 import { setApiForTests, type ChatSummary, type OllamaStartReply, type OpenChat } from "@/bridge";
+import { strings } from "@/strings";
 import { CHAT, SETTINGS, TODAY, chatMessage, makeFakeApi } from "@/test/fakeApi";
 import {
   QUESTION,
@@ -207,4 +208,36 @@ it("never starts an Ollama Evra can't start", async () => {
   const api = await openAssistant();
   await waitFor(() => expect(api.prepare_assistant).toHaveBeenCalledWith("meetings"));
   expect(api.start_ollama).not.toHaveBeenCalled();
+});
+
+it("General's empty state points to Settings while Web answers is off, and says nothing once it is on", async () => {
+  await openAssistant();
+  expect(screen.queryByText(strings.webAnswersOffHint)).toBeNull(); // My meetings never looks anything up
+  await userEvent.click(screen.getByRole("radio", { name: "General" }));
+  expect(screen.getByText(strings.webAnswersOffHint)).toBeInTheDocument();
+});
+
+it("General's off-hint waits for settings, so it never flashes while they load", async () => {
+  let loaded: (s: typeof SETTINGS) => void = () => {};
+  await openAssistant({ get_settings: vi.fn(() => new Promise<typeof SETTINGS>((resolve) => (loaded = resolve))) });
+  await userEvent.click(screen.getByRole("radio", { name: "General" }));
+  expect(screen.queryByText(strings.webAnswersOffHint)).toBeNull();
+  await act(async () => loaded({ ...SETTINGS, web_answers: false }));
+  expect(screen.getByText(strings.webAnswersOffHint)).toBeInTheDocument();
+});
+
+it("the claim holds for either setting until settings load, then follows Web answers", async () => {
+  let loaded: (s: typeof SETTINGS) => void = () => {};
+  await openAssistant({ get_settings: vi.fn(() => new Promise<typeof SETTINGS>((resolve) => (loaded = resolve))) });
+  expect(screen.getByText("Your meetings stay on this PC")).toBeInTheDocument();
+  await act(async () => loaded({ ...SETTINGS, web_answers: false }));
+  expect(screen.getByText("Everything stays on this PC")).toBeInTheDocument();
+});
+
+it("with Web answers on, General's empty state has no hint and the claim says only meetings stay here", async () => {
+  await openAssistant({ get_settings: vi.fn(async () => ({ ...SETTINGS, web_answers: true })) });
+  await userEvent.click(screen.getByRole("radio", { name: "General" }));
+  expect(screen.queryByText(strings.webAnswersOffHint)).toBeNull();
+  expect(await screen.findByText("Your meetings stay on this PC")).toBeInTheDocument();
+  expect(screen.queryByText("Everything stays on this PC")).toBeNull();
 });

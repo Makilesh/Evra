@@ -277,9 +277,19 @@ export type AnswerKind = "list" | "topic" | "detail" | "catchup" | "general" | "
  *  reply (`busy_chat` names its chat; none when the Ask tab's question holds the slot), no such
  *  chat or message. */
 export type AssistantRefusal = "invalid" | "recording" | "note" | "busy" | "unknown";
-export type Stage = "loading" | "folding" | "planning" | "reading" | "checking" | "writing";
+export type Stage = "loading" | "folding" | "planning" | "searching" | "reading" | "checking" | "writing";
 export type Preset = "promised_this_week" | "overdue" | "decided_last_week" | "catch_up" | "open_from_last";
 export type Steer = "again" | "shorter" | "longer";
+
+/** One web source behind a General answer, numbered as its [n] citations are. */
+export interface WebSource {
+  n: number;
+  tool: string;
+  title: string;
+  url: string;
+  site: string;
+  date: string;
+}
 
 /** A chat as the Chats list shows it; `replying` while its answer is being written. */
 export interface ChatSummary {
@@ -343,6 +353,10 @@ export interface ChatMessage {
   text: string;
   created_at: number;
   reason: string | null;
+  /** The web sources of a General answer, [] when it used none. */
+  sources: WebSource[];
+  /** Pasted links that could not be read: the site and why (an error code), [] for none. */
+  skipped: { site: string; why: string }[];
   stage: Stage | null;
   stages: { stage: Stage; count: number | null }[];
   coverage: { searched: number; read: number; from: string | null; to: string | null; source: "notes" | "lines" } | null;
@@ -444,6 +458,8 @@ export interface SettingsInfo {
   setup_profile: string;
   /** What Evra calls the owner ("" for no name): asked on the welcome card, changed in Settings. */
   owner_name: string;
+  /** General may look things up on the allowed web sources (off until the owner turns it on). */
+  web_answers: boolean;
   data_dir: string;
   version: string;
   /** The owner's own Ollama is installed, and the settings use it: Evra can start it. */
@@ -640,6 +656,8 @@ export interface EvraApi {
   set_note_model(model: string): Promise<OkReply>;
   list_note_models(): Promise<NoteModels>;
   open_data_folder(): Promise<OkReply>;
+  /** A source's link, in the default browser; only http:// and https:// are opened. */
+  open_link(url: string): Promise<OkReply>;
   /** Whether setup is behind the owner, the run in progress, and the last look at the PC. */
   setup_state(): Promise<SetupState>;
   /** Looks at the PC and suggests a setup. Downloads nothing. */
@@ -651,6 +669,7 @@ export interface EvraApi {
   skip_setup(): Promise<OkReply>;
   /** What Evra calls the owner; "" for no name. */
   set_owner_name(name: string): Promise<OwnerNameReply>;
+  set_web_answers(on: boolean): Promise<OkReply>;
   /** The name Windows has for the owner, for the welcome's name box to start from. */
   guess_owner_name(): Promise<OwnerNameGuess>;
   /** The microphone the next recording uses, by name ("" = Windows default), as the rail keeps it. */
