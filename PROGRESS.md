@@ -7,6 +7,8 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
 - **Found:** the owner's first run on a fresh data folder stopped at Speech models with "A downloaded file didn't match its checksum", twice. sherpa-onnx re-uploaded the Parakeet archive under the same release address on 2026-11-07, so every fresh setup has failed since; installs made before keep working.
 - **Fixed:** the new files' SHA-256 are pinned in `src/evra/models.yaml`, after checking the archive against GitHub's published digest and transcribing its English sample with Evra's own engine. Evra's real download path then fetched and verified it (DECISIONS "Parakeet's pinned checksums follow sherpa-onnx's re-upload").
 
+- **Checked the owner's test examples** (E1-E17) through the real Assistant on gemma4:12b with the live web (`spikes/web-e-checks/run_e.py`): every lookup, the no-lookup questions, Stop during the lookup, Web answers off and My meetings behaved as specified. One fix: after a link that could not be read, the model was told no lookup was made, so it answered "I cannot browse" above the window's "Couldn't read" line. A24 v2 now tells it a lookup was tried and read nothing, and never to say it is offline (test that failed first: `test_a_lookup_that_read_nothing_tells_the_model_it_was_tried`).
+
 ## 2026-12-09 - Web answers for General (branch `web-search`, from `main`)
 
 - **Asked for:** General answers from the web when the owner turns it on, with no key or account and nothing looked up while it is off (DECISIONS "General may read the web when the owner turns it on").

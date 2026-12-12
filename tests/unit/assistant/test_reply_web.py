@@ -81,7 +81,8 @@ def test_empty_plan_answers_without_lookup(db: Db) -> None:
     assert outcome.tokens_in == 200 and outcome.tokens_out == 100
     system = provider.stream_calls[0][0][0].content
     assert "no internet" not in system.lower() and "No web lookup was made" in system
-    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a24-v1"
+    assert "Never say you are offline or cannot browse" in system
+    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a24-v2"
 
 
 def test_web_off_keeps_the_no_internet_prompt(db: Db) -> None:
@@ -129,6 +130,17 @@ def test_a_refused_link_is_not_web_failed_and_is_listed_as_skipped(db: Db, code:
     assert outcome.answer == {"skipped": [{"site": "intra.example", "why": code}]}
     view = message_view(connect(db[0]), stored(1, outcome))
     assert view["skipped"] == [{"site": "intra.example", "why": code}] and view["sources"] == []
+
+
+def test_a_lookup_that_read_nothing_tells_the_model_it_was_tried(db: Db) -> None:
+    """A link that could not be read: the model hears a lookup was tried, never that none was,
+    so it does not answer "I cannot browse" above the window's "Couldn't read" line."""
+    provider = FakeProvider([web_plan(wikipedia=["Okapi"])], streams=["Hm."])
+    gathered = Gathered((), 1, 1, (Failure("page", "https://intra.example/a.pdf", "not_text"),))
+    run(provider, db[0], GENERAL, web=FakeWeb(gathered))  # type: ignore[arg-type]
+    system = provider.stream_calls[0][0][0].content
+    assert "You tried to look this up" in system and "No web lookup was made" not in system
+    assert "Never say you are offline or cannot browse" in system
 
 
 def test_a_timed_out_lookup_with_all_failed_is_web_failed_and_still_lists_the_link(db: Db) -> None:

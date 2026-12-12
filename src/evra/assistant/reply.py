@@ -242,6 +242,7 @@ class _Reply:
         self.kind = self.planned = "answer"
         writing = False
         sources: tuple[Source, ...] = ()
+        tried = False  # a lookup ran: with no source, A24 says it read nothing (not "none made")
         web_failed = False
         skipped: list[dict[str, str]] = []
         web = self.deps.web
@@ -257,6 +258,7 @@ class _Reply:
             )  # a stop or a provider error ends the reply in `run`, as the answer call's does
             self.calls.append(_plan_call(planned))
             if plan.count:
+                tried = True
                 self.on_stage("searching", plan.count)
                 gathered = web.gather(plan, self.cancel)
                 sources, web_failed = gathered.sources, gathered.web_down
@@ -269,17 +271,17 @@ class _Reply:
                 self.on_stage("writing", None)
             on_delta(text, thinking)
 
-        build = (
-            general_web_system
-            if sources
-            else general_no_lookup_system
-            if looking
-            else general_system
-        )
+        day = self.now.date()
+        if sources:
+            system = general_web_system(today=day, summary=summary)
+        elif looking:
+            system = general_no_lookup_system(today=day, summary=summary, tried=tried)
+        else:
+            system = general_system(today=day, summary=summary)
         result = answer_general(
             self.deps.provider,
             model=self.deps.llm.model,
-            system=build(today=self.now.date(), summary=summary),
+            system=system,
             turns=turns,
             question=question,
             now=self.now,
