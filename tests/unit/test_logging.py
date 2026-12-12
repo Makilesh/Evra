@@ -118,3 +118,11 @@ def test_web_keys_are_content(tmp_path: Path) -> None:
     [line] = _lines(log_file)
     for key in ("query", "url", "place", "source"):
         assert line[key] == "[redacted]"
+
+
+def test_document_keys_are_redacted(tmp_path: Path) -> None:
+    log_file = configure_logging(tmp_path, debug=False)
+    structlog.get_logger("t").info("doc", name="Contract.pdf", heading="Terms", passage="x")
+    [line] = _lines(log_file)
+    for key in ("name", "heading", "passage"):
+        assert line[key] == "[redacted]"

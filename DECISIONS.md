@@ -1367,3 +1367,12 @@ One entry per decision. Format: context · evidence · decision · consequences.
 - **Consequences:**
   - Installs that already verified the old files keep them: `is_ready` checks the marker, not the hashes, so nothing re-downloads.
   - A release tag can be overwritten, so this can happen again; moving the speech models to a source that cannot change under us is in BACKLOG.
+
+## Documents: libraries and the file dialog (2026-12-13)
+- **Context:** Phase 2 lets the owner add documents (PDF, Word, PowerPoint, text) to My meetings. Reading them needs a PDF and a Word reader; adding them needs a file picker.
+- **Decision:**
+  - **Libraries:** `pypdf` 7.3.1 (BSD-3-Clause) and `python-docx` 1.2.0 (MIT). Both are pure Python; python-docx's only extras are `lxml` (already installed) and `typing-extensions`, so no new compiled package. The licence gate passes (254 components, 0 problems) and the register lists both. Smart App Control check: `import pypdf, docx` loads.
+  - **Open dialog (pywebview, read from the installed source):** `window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True, file_types=("Documents (*.pdf;*.docx;*.pptx;*.txt;*.md)",))`. It returns a tuple of full paths, or `None` if cancelled. A filter must match `Description (*.ext;*.ext)`, with word characters and spaces only in the description, or pywebview raises `ValueError`.
+  - **Drag and drop:** on the EdgeChromium backend a dropped file does get a full path (`pywebviewFullPath`), but only after Python registers a DOM handler: `window.dom.document.events.drop += DOMEventHandler(fn, prevent_default=True, stop_propagation=True)`. Without a registered listener the WebView2 "FilesDropped" message is ignored. The handler runs on its own thread and reads `event["dataTransfer"]["files"][i]["pywebviewFullPath"]`; paths are matched to files by name, so two dropped files with one name can mix up. **Drop not used in this step:** it needs that Python-side registration after the page loads and the name matching is fragile; the picker is the way to add documents.
+- **Consequences:**
+  - `name`, `heading` and `passage` join the redacted log keys. The one existing log call that passed `name=` (the bridge's dropped-event debug line) now passes `event_name=`.
