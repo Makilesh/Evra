@@ -1359,3 +1359,11 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - `query`, `url`, `place` and `source` join the redacted log keys. Logs hold tool names, counts, seconds and error codes only.
   - The README's privacy section lists what leaves the PC when the switch is on, including that each site sees the PC's IP address and Evra's name, version and project web address (User-Agent), as with any web request.
   - A keyed engine such as Brave can come later without changing the plan's shape (BACKLOG).
+
+## Parakeet's pinned checksums follow sherpa-onnx's re-upload (2026-12-12)
+- **Context:** first-run setup on a fresh data folder stopped at Speech models with "A downloaded file didn't match its checksum", every time. sherpa-onnx re-uploaded `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2` under the same `asr-models` release tag on 2026-11-07, after Evra pinned its files. The new archive's encoder, decoder and joiner differ; `tokens.txt` is the same.
+- **Evidence:** the archive downloaded on 2026-12-12 matches the SHA-256 GitHub publishes for the asset (`1495e91b…14b0f9`, 487,211,443 bytes). Its README names the same base model (nvidia/parakeet-tdt-0.6b-v3) and licence (CC-BY-4.0). Evra's own `ParakeetEngine` loads the new files and transcribes the archive's English sample word for word (`spikes/parakeet-reupload/`). `ensure_model` then downloaded and verified it in 63 s.
+- **Decision:** `src/evra/models.yaml` pins the new SHA-256 of the encoder, decoder and joiner. The source, licence and attribution are unchanged.
+- **Consequences:**
+  - Installs that already verified the old files keep them: `is_ready` checks the marker, not the hashes, so nothing re-downloads.
+  - A release tag can be overwritten, so this can happen again; moving the speech models to a source that cannot change under us is in BACKLOG.
