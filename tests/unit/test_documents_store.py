@@ -139,3 +139,23 @@ def test_requeue_reading_on_restart(store: DocumentStore) -> None:
     assert store.get(a.id).state == "waiting"  # type: ignore[union-attr]
     assert store.get(b.id).state == "waiting"  # type: ignore[union-attr]
     assert store.next_waiting().id == a.id  # type: ignore[union-attr]
+
+
+def test_document_chunks_in_order(store: DocumentStore) -> None:
+    doc, ids = _ready_with(store, ["one", "two", "three"])
+    _ready_with(store, ["other"], name="b.pdf", sha="s2")
+    assert [c.id for c in store.document_chunks(doc.id)] == ids
+    assert store.document_chunks("nope") == []
+
+
+def test_finish_embedding_sets_only_documents_with_nothing_stale(store: DocumentStore) -> None:
+    done, done_ids = _ready_with(store, ["one", "two"])
+    half, half_ids = _ready_with(store, ["three", "four"], name="b.pdf", sha="s2")
+    waiting = _add(store, "c.pdf", "s3")
+    vec = np.zeros(4, dtype="<f4").tobytes()
+    store.set_vectors("m1", [(done_ids[0], vec), (done_ids[1], vec), (half_ids[0], vec)])
+    assert store.finish_embedding("m1") == 1
+    assert store.get(done.id).embed_model == "m1"  # type: ignore[union-attr]
+    assert store.get(half.id).embed_model is None  # type: ignore[union-attr]
+    assert store.get(waiting.id).embed_model is None  # type: ignore[union-attr]
+    assert store.finish_embedding("m1") == 0  # already set

@@ -1,10 +1,13 @@
 """The owner's documents: add, list, open and remove (BUILD.md §8.2). Evra keeps its own copy of
 each file as `<id>.<ext>`, so the shown name can be anything. A file name is the owner's content:
-it goes to the owner's window only. Logs carry `document_added` (id, ext, pages, bytes) and
-`document_refused` (reason, ext), never a name or a path."""
+it goes to the owner's window only. The service owns the reader (`evra.documents.reader`), which
+reads one document at a time in the background and gives way while a recording or a note is being
+made. Logs carry `document_added` (id, ext, pages, bytes) and `document_refused` (reason, ext),
+never a name or a path."""
 
 from __future__ import annotations
 
+import builtins
 import hashlib
 import os
 import sqlite3
@@ -21,6 +24,7 @@ import structlog
 from evra.config import LlmSettings
 from evra.documents.errors import DocumentError, RefusalCode
 from evra.documents.extract import EXTS, probe
+from evra.documents.reader import Reader
 from evra.llm.provider import LlmProvider
 from evra.paths import AppPaths
 from evra.services.meetings import Emit
@@ -60,14 +64,28 @@ class DocumentService:
         self._now = now
         self._start_reader = start_reader
         self._lock = threading.Lock()  # one add or remove at a time
+        self.reader = Reader(
+            connect=lambda: connect(self._paths.db_path),
+            copy_path=self.copy_path,
+            embed=self._embed,
+            embed_model=lambda: self._llm().embedding_model,
+            busy=lambda: self._recording_busy() or self._note_busy(),
+            on_change=self._changed,
+            on_progress=self._progress,
+            now=now,
+        )
+        if start_reader:
+            self.reader.start()
 
-    # -- seams for the reader (Task 6) and the index (Task 7): no-ops until then -----------------
+    # -- seams for the reader and the index (Task 7) --------------------------------------------
 
     def _wake(self) -> None:
         """Tell the reader there is something waiting."""
+        self.reader.wake()
 
     def _before_remove(self, doc_id: str) -> None:
         """Ask the reader to cancel this document and wait for it to let go."""
+        self.reader.cancel(doc_id)
 
     def _invalidate(self) -> None:
         """Drop the search index's copy of the passages."""
@@ -80,9 +98,10 @@ class DocumentService:
     def recover(self) -> None:
         with closing(connect(self._paths.db_path)) as conn:
             DocumentStore(conn).requeue_reading()
+        self._wake()
 
     def shutdown(self) -> None:
-        pass
+        self.reader.stop()
 
     def ready(self) -> int:
         with closing(connect(self._paths.db_path)) as conn:
@@ -154,6 +173,20 @@ class DocumentService:
 
     def _publish(self) -> None:
         self._emit("documents.updated", {"documents": self.list()})
+
+    def _embed(self, texts: Sequence[str]) -> builtins.list[builtins.list[float]]:
+        settings = self._llm()
+        return self._provider_factory(settings).embed(settings.embedding_model, texts)
+
+    def _changed(self) -> None:
+        """The reader stored passages, vectors or a state: drop the index's copy and tell the UI."""
+        self._invalidate()
+        self._publish()
+
+    def _progress(self, doc_id: str, stage: str, done: int, total: int) -> None:
+        self._emit(
+            "documents.progress", {"id": doc_id, "stage": stage, "done": done, "total": total}
+        )
 
     @staticmethod
     def _view(d: Document, model: str) -> dict[str, Any]:

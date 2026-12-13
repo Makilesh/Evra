@@ -184,6 +184,28 @@ class DocumentStore:
         by_id = {r["id"]: _chunk(r) for r in rows}
         return [by_id[i] for i in ids if i in by_id]
 
+    def document_chunks(self, doc_id: str) -> builtins.list[Chunk]:
+        """All of one document's passages, in order."""
+        rows = self._conn.execute(
+            f"SELECT {_CHUNK_COLUMNS} FROM chunk c WHERE c.document_id = ? ORDER BY c.ordinal",
+            (doc_id,),
+        ).fetchall()
+        return [_chunk(r) for r in rows]
+
+    def finish_embedding(self, model: str) -> int:
+        """Mark this model on every ready document whose passages all carry its vectors and that
+        does not say so yet; returns how many were marked."""
+        with writing(self._conn):
+            cur = self._conn.execute(
+                "UPDATE document SET embed_model = ?"
+                " WHERE state = 'ready' AND (embed_model IS NULL OR embed_model != ?)"
+                " AND EXISTS (SELECT 1 FROM chunk c WHERE c.document_id = document.id)"
+                " AND NOT EXISTS (SELECT 1 FROM chunk c WHERE c.document_id = document.id"
+                " AND (c.embed_model IS NULL OR c.embed_model != ?))",
+                (model, model, model),
+            )
+        return cur.rowcount
+
     def stale_chunks(self, model: str, limit: int) -> builtins.list[tuple[Chunk, str]]:
         """Passages of ready documents not yet embedded by this model, with the document name."""
         rows = self._conn.execute(
