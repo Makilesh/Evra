@@ -1,0 +1,398 @@
+"""Turns a file on disk into sections of text (page, heading, text). No database, no UI.
+
+Logs carry counts and page numbers only, at DEBUG; never file names or document text.
+"""
+
+from __future__ import annotations
+
+import posixpath
+import re
+import unicodedata
+import zipfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import structlog
+from lxml import etree
+
+from evra.documents.errors import DocumentError
+
+log = structlog.get_logger(__name__)
+
+EXTS: tuple[str, ...] = ("pdf", "docx", "pptx", "txt", "md")
+MAX_PAGES = 2000
+MIN_PAGE_CHARS = 20
+_MAX_PART_BYTES = 100 * 1024 * 1024  # one unpacked zip part; guards against zip bombs
+_PATH_JOIN = " › "  # noqa: RUF001
+
+_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+_R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_PKG_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+_NOTES_SKIP = {"sldImg", "sldNum", "hdr", "ftr", "dt"}
+
+
+@dataclass(frozen=True)
+class Section:
+    page: int | None
+    heading: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Extracted:
+    sections: list[Section]
+    pages: int
+    skipped_pages: int
+
+
+def _ignore(done: int, total: int) -> None:
+    return None
+
+
+def _never() -> bool:
+    return False
+
+
+# ---------------------------------------------------------------- PDF
+
+
+def _open_pdf(path: Path) -> Any:
+    """Open a PDF and return the reader; locked and unreadable files raise DocumentError."""
+    import pypdf
+    from pypdf._encryption import PasswordType
+
+    try:
+        reader = pypdf.PdfReader(str(path))
+        if reader.is_encrypted:
+            try:
+                opened = reader.decrypt("")
+            except Exception as exc:  # DependencyError (no crypto package), PdfReadError, ...
+                raise DocumentError("locked") from exc
+            if opened == PasswordType.NOT_DECRYPTED:
+                raise DocumentError("locked")
+        count = len(reader.pages)
+    except DocumentError:
+        raise
+    except Exception as exc:
+        raise DocumentError("damaged") from exc
+    if count > MAX_PAGES:
+        raise DocumentError("too_many_pages")
+    return reader
+
+
+def _clean_pdf_text(text: str) -> str:
+    # NFKC folds ligatures (fi, fl) and width variants into plain letters.
+    text = unicodedata.normalize("NFKC", text)
+    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c)[0] != "C").strip()
+
+
+def _extract_pdf(
+    path: Path, on_page: Callable[[int, int], None], stop: Callable[[], bool]
+) -> Extracted:
+    reader = _open_pdf(path)
+    total = len(reader.pages)
+    sections: list[Section] = []
+    skipped = 0
+    for n in range(1, total + 1):
+        if stop():
+            break
+        text = ""
+        try:
+            raw = reader.pages[n - 1].extract_text()
+            text = _clean_pdf_text(raw) if raw else ""
+        except Exception:
+            log.debug("pdf page unreadable", page=n)
+        if len(text) >= MIN_PAGE_CHARS:
+            sections.append(Section(n, "", text))
+        else:
+            skipped += 1
+        on_page(n, total)
+    return Extracted(sections, total, skipped)
+
+
+# ---------------------------------------------------------------- PPTX
+
+
+def _xml(z: zipfile.ZipFile, name: str) -> Any:
+    parser = etree.XMLParser(resolve_entities=False, no_network=True)
+    with z.open(name) as fh:
+        data = fh.read(_MAX_PART_BYTES + 1)
+    if len(data) > _MAX_PART_BYTES:
+        raise DocumentError("damaged")
+    return etree.fromstring(data, parser)
+
+
+def _rel_map(z: zipfile.ZipFile, rels_name: str, base_dir: str) -> dict[str, tuple[str, str]]:
+    """Relationship id -> (type, target path inside the zip)."""
+    if rels_name not in z.namelist():
+        return {}
+    out: dict[str, tuple[str, str]] = {}
+    for rel in _xml(z, rels_name).iter(f"{_PKG_REL}Relationship"):
+        target = rel.get("Target", "")
+        if rel.get("TargetMode") == "External":
+            continue
+        full = (
+            target.lstrip("/")
+            if target.startswith("/")
+            else posixpath.normpath(posixpath.join(base_dir, target))
+        )
+        out[rel.get("Id", "")] = (rel.get("Type", ""), full)
+    return out
+
+
+def _shape_text(shape: Any) -> str:
+    lines = []
+    for para in shape.iter(f"{_A}p"):
+        line = "".join(t.text or "" for t in para.iter(f"{_A}t"))
+        if line.strip():
+            lines.append(line.strip())
+    return "\n".join(lines)
+
+
+def _ph_type(shape: Any) -> str | None:
+    ph = shape.find(f".//{_P}nvPr/{_P}ph")
+    return None if ph is None else (ph.get("type") or "body")
+
+
+def _slide_paths(z: zipfile.ZipFile) -> list[str]:
+    pres = _xml(z, "ppt/presentation.xml")
+    rels = _rel_map(z, "ppt/_rels/presentation.xml.rels", "ppt")
+    paths = []
+    for sld in pres.iter(f"{_P}sldId"):
+        rel = rels.get(sld.get(f"{_R}id", ""))
+        if rel is not None:
+            paths.append(rel[1])
+    return paths
+
+
+def _open_zip(path: Path) -> zipfile.ZipFile:
+    try:
+        return zipfile.ZipFile(path)
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise DocumentError("damaged") from exc
+
+
+def _pptx_count(path: Path) -> int:
+    try:
+        with _open_zip(path) as z:
+            count = len(_slide_paths(z))
+    except DocumentError:
+        raise
+    except Exception as exc:
+        raise DocumentError("damaged") from exc
+    if count > MAX_PAGES:
+        raise DocumentError("too_many_pages")
+    return count
+
+
+def _extract_pptx(
+    path: Path, on_page: Callable[[int, int], None], stop: Callable[[], bool]
+) -> Extracted:
+    total = _pptx_count(path)
+    sections: list[Section] = []
+    try:
+        with _open_zip(path) as z:
+            for n, slide_path in enumerate(_slide_paths(z), start=1):
+                if stop():
+                    break
+                slide = _xml(z, slide_path)
+                title = ""
+                parts: list[str] = []
+                for shape in slide.iter(f"{_P}sp"):
+                    text = _shape_text(shape)
+                    if not text:
+                        continue
+                    if _ph_type(shape) in ("title", "ctrTitle") and not title:
+                        title = text.replace("\n", " ")
+                    parts.append(text)
+                base, name = posixpath.split(slide_path)
+                rels = _rel_map(z, f"{base}/_rels/{name}.rels", base)
+                for kind, target in rels.values():
+                    if kind.endswith("/notesSlide") and target in z.namelist():
+                        notes = _xml(z, target)
+                        for shape in notes.iter(f"{_P}sp"):
+                            if _ph_type(shape) in _NOTES_SKIP:
+                                continue
+                            text = _shape_text(shape)
+                            if text:
+                                parts.append(text)
+                if parts:
+                    sections.append(Section(n, title, "\n".join(parts)))
+                on_page(n, total)
+    except DocumentError:
+        raise
+    except Exception as exc:
+        raise DocumentError("damaged") from exc
+    return Extracted(sections, total, 0)
+
+
+# ---------------------------------------------------------------- headings
+
+
+class _Outline:
+    """Tracks open headings so each section knows its path ("Scope > Data")."""
+
+    def __init__(self) -> None:
+        self._stack: list[tuple[int, str]] = []
+
+    def open(self, level: int, title: str) -> None:
+        while self._stack and self._stack[-1][0] >= level:
+            self._stack.pop()
+        self._stack.append((level, title))
+
+    @property
+    def path(self) -> str:
+        return _PATH_JOIN.join(t for _, t in self._stack)
+
+
+class _Builder:
+    def __init__(self) -> None:
+        self.sections: list[Section] = []
+        self._outline = _Outline()
+        self._lines: list[str] = []
+        self._heading = ""
+
+    def heading(self, level: int, title: str) -> None:
+        self._flush()
+        self._outline.open(level, title)
+        self._heading = self._outline.path
+
+    def line(self, text: str) -> None:
+        self._lines.append(text)
+
+    def _flush(self) -> None:
+        text = "\n".join(self._lines).strip()
+        if text:
+            self.sections.append(Section(None, self._heading, text))
+        self._lines = []
+
+    def done(self) -> list[Section]:
+        self._flush()
+        return self.sections
+
+
+# ---------------------------------------------------------------- DOCX
+
+
+def _heading_level(style_name: str) -> int | None:
+    if style_name == "Title":
+        return 1
+    if style_name.startswith("Heading"):
+        digits = re.search(r"\d+", style_name)
+        return int(digits.group()) if digits else 1
+    return None
+
+
+def _extract_docx(path: Path) -> Extracted:
+    import docx
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    if not zipfile.is_zipfile(path):
+        raise DocumentError("damaged")
+    builder = _Builder()
+    try:
+        document = docx.Document(str(path))
+        for block in document.iter_inner_content():
+            if isinstance(block, Paragraph):
+                text = block.text.strip()
+                if not text:
+                    continue
+                style = block.style.name if block.style is not None and block.style.name else ""
+                level = _heading_level(style)
+                if level is None:
+                    builder.line(text)
+                else:
+                    builder.heading(level, text)
+            elif isinstance(block, Table):
+                for row in block.rows:
+                    seen: set[int] = set()
+                    cells = []
+                    for cell in row.cells:
+                        if id(cell._tc) in seen:  # merged cells repeat
+                            continue
+                        seen.add(id(cell._tc))
+                        value = cell.text.strip()
+                        if value:
+                            cells.append(value)
+                    if cells:
+                        builder.line(" | ".join(cells))
+    except DocumentError:
+        raise
+    except Exception as exc:
+        raise DocumentError("damaged") from exc
+    return Extracted(builder.done(), 0, 0)
+
+
+# ---------------------------------------------------------------- MD / TXT
+
+
+def _read_text(path: Path) -> str:
+    raw = path.read_bytes()
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
+
+_ATX = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
+_FENCE = re.compile(r"^ {0,3}(```|~~~)")
+
+
+def _extract_md(path: Path) -> Extracted:
+    builder = _Builder()
+    in_fence = False
+    for raw_line in _read_text(path).splitlines():
+        if _FENCE.match(raw_line):
+            in_fence = not in_fence
+        match = None if in_fence else _ATX.match(raw_line)
+        if match and match.group(2):
+            builder.heading(len(match.group(1)), match.group(2))
+        else:
+            builder.line(raw_line)
+    return Extracted(builder.done(), 0, 0)
+
+
+def _extract_txt(path: Path) -> Extracted:
+    text = _read_text(path).strip()
+    return Extracted([Section(None, "", text)] if text else [], 0, 0)
+
+
+# ---------------------------------------------------------------- public
+
+
+def probe(path: Path, ext: str) -> int:
+    """Pages (PDF) or slides (PowerPoint); 0 for other types. Raises DocumentError when the file
+    is locked, damaged or has too many pages."""
+    if ext == "pdf":
+        return len(_open_pdf(path).pages)
+    if ext == "pptx":
+        return _pptx_count(path)
+    if ext == "docx" and not zipfile.is_zipfile(path):
+        raise DocumentError("damaged")
+    return 0
+
+
+def extract(
+    path: Path,
+    ext: str,
+    *,
+    on_page: Callable[[int, int], None] = _ignore,
+    stop: Callable[[], bool] = _never,
+) -> Extracted:
+    """Read the file into sections. `on_page(done, total)` reports progress after each page or
+    slide; `stop()` is checked before each and, when true, returns what has been read so far."""
+    if ext == "pdf":
+        return _extract_pdf(path, on_page, stop)
+    if ext == "pptx":
+        return _extract_pptx(path, on_page, stop)
+    if ext == "docx":
+        return _extract_docx(path)
+    if ext == "md":
+        return _extract_md(path)
+    if ext == "txt":
+        return _extract_txt(path)
+    raise DocumentError("wrong_type")
