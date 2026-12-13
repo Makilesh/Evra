@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sqlite3
 import threading
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from contextlib import closing
 from pathlib import Path
@@ -97,19 +99,21 @@ class DocumentService:
         refused: list[dict[str, str]] = []
         if not isinstance(paths, list | tuple):
             return {"added": added, "refused": refused}
-        for raw in paths:
-            if not isinstance(raw, str) or not raw:
-                continue
-            path = Path(raw)
-            ext = path.suffix[1:].lower()
-            try:
-                added.append(self._add_one(path, ext))
-            except DocumentError as e:
-                log.info("document_refused", reason=e.code, ext=ext)
-                refused.append({"name": path.name, "reason": e.code})
-        if added:
-            self._wake()
-            self._publish()
+        try:
+            for raw in paths:
+                if not isinstance(raw, str) or not raw:
+                    continue
+                path = Path(raw)
+                ext = path.suffix[1:].lower()
+                try:
+                    added.append(self._add_one(path, ext))
+                except DocumentError as e:
+                    log.info("document_refused", reason=e.code, ext=ext if ext in EXTS else "other")
+                    refused.append({"name": path.name, "reason": e.code})
+        finally:
+            if added:
+                self._wake()
+                self._publish()
         return {"added": added, "refused": refused}
 
     def remove(self, document_id: object) -> dict[str, bool]:
@@ -122,7 +126,10 @@ class DocumentService:
                 return {"ok": False}
             self._before_remove(doc.id)
             store.remove(doc.id)
-            self._copy_of(doc).unlink(missing_ok=True)
+            try:
+                self._copy_of(doc).unlink(missing_ok=True)
+            except OSError:  # still open in another program: the row is gone, the copy stays
+                log.info("document_copy_kept", id=doc.id)
         self._invalidate()
         self._publish()
         return {"ok": True}
@@ -173,21 +180,22 @@ class DocumentService:
             raise DocumentError("damaged") from None
         if size > MAX_BYTES:
             raise DocumentError("too_big")
+        docs_dir = self._paths.documents_dir
+        part = docs_dir / f"{uuid.uuid4().hex}.part"
+        final: Path | None = None
         try:
-            sha = _sha256(path)
-        except OSError:
-            raise DocumentError("damaged") from None
-        with self._lock, closing(connect(self._paths.db_path)) as conn:
-            store = DocumentStore(conn)
-            if store.count() >= MAX_DOCUMENTS:
-                raise DocumentError("full")
-            if store.by_sha(sha) is not None:
-                raise DocumentError("duplicate")
-            pages = probe(path, ext)
-            self._paths.documents_dir.mkdir(parents=True, exist_ok=True)
-            part: Path | None = None
-            try:
-                with writing(conn):  # the row and the copy stand or fall together
+            with closing(connect(self._paths.db_path)) as conn:
+                store = DocumentStore(conn)
+                if store.count() >= MAX_DOCUMENTS:
+                    raise DocumentError("full")
+                docs_dir.mkdir(parents=True, exist_ok=True)
+                sha = _copy_and_hash(path, part)  # no database lock is held while copying
+                if store.by_sha(sha) is not None:
+                    raise DocumentError("duplicate")
+                pages = probe(part, ext)
+                with self._lock, writing(conn):
+                    if store.by_sha(sha) is not None:
+                        raise DocumentError("duplicate")
                     doc = store.add(
                         name=path.name,
                         ext=ext,
@@ -197,31 +205,25 @@ class DocumentService:
                         now=self._now(),
                     )
                     final = self.copy_path(doc)
-                    part = final.with_name(final.name + ".part")
-                    _copy(path, part)
                     part.replace(final)
-                    part = None
-            except OSError:
-                raise DocumentError("damaged") from None
-            finally:
-                if part is not None:
-                    part.unlink(missing_ok=True)
+        except (OSError, sqlite3.Error) as e:
+            log.info("document_error", kind=type(e).__name__)
+            if final is not None:
+                final.unlink(missing_ok=True)
+            raise DocumentError("damaged") from None
+        finally:
+            part.unlink(missing_ok=True)
         log.info("document_added", id=doc.id, ext=ext, pages=pages, bytes=size)
         return doc.id
 
 
-def _sha256(path: Path) -> str:
+def _copy_and_hash(src: Path, dst: Path) -> str:
     h = hashlib.sha256()
-    with path.open("rb") as f:
-        while block := f.read(_BLOCK):
-            h.update(block)
-    return h.hexdigest()
-
-
-def _copy(src: Path, dst: Path) -> None:
     with src.open("rb") as r, dst.open("wb") as w:
         while block := r.read(_BLOCK):
+            h.update(block)
             w.write(block)
+    return h.hexdigest()
 
 
 __all__ = ["MAX_BYTES", "MAX_DOCUMENTS", "DocumentService", "RefusalCode"]

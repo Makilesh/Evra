@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -178,3 +179,73 @@ def test_every_change_emits_documents_updated(h: Harness) -> None:
     assert [e[0] for e in h.events] == ["documents.updated", "documents.updated"]
     assert len(h.events[0][1]["documents"]) == 1
     assert h.events[1][1]["documents"] == []
+
+
+def test_remove_with_the_copy_locked_still_removes_the_row(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (doc_id,) = h.svc.add([h.pdf("a.pdf")])["added"]
+    h.events.clear()
+
+    def locked(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    with capture_logs() as logs:
+        assert h.svc.remove(doc_id) == {"ok": True}
+    assert h.rows() == 0
+    assert [e[0] for e in h.events] == ["documents.updated"]
+    assert [e["event"] for e in logs] == ["document_copy_kept"]
+    assert logs[0]["id"] == doc_id
+
+
+def test_remove_with_the_copy_missing(h: Harness) -> None:
+    (doc_id,) = h.svc.add([h.pdf("a.pdf")])["added"]
+    (h.paths.documents_dir / f"{doc_id}.pdf").unlink()
+    assert h.svc.remove(doc_id) == {"ok": True}
+    assert h.rows() == 0
+
+
+def test_refused_log_never_carries_an_odd_suffix(h: Harness) -> None:
+    odd = h.src / "Zebra.Merger-Plan"
+    odd.write_bytes(b"x")
+    with capture_logs() as logs:
+        got = h.svc.add([str(odd)])
+    assert got["refused"][0]["reason"] == "wrong_type"
+    assert logs[0]["ext"] == "other"
+    assert "Merger" not in repr(logs)
+
+
+def test_a_database_error_refuses_that_file_and_keeps_the_rest(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = DocumentStore.add
+    calls: list[int] = []
+
+    def flaky(self: DocumentStore, **kw: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 2:
+            raise sqlite3.OperationalError("database is locked")
+        return real(self, **kw)
+
+    monkeypatch.setattr(DocumentStore, "add", flaky)
+    got = h.svc.add([h.pdf("a.pdf", "one"), h.pdf("b.pdf", "two")])
+    assert len(got["added"]) == 1
+    assert got["refused"] == [{"name": "b.pdf", "reason": "damaged"}]
+    assert h.rows() == 1
+    assert [e[0] for e in h.events] == ["documents.updated"]
+    assert list(h.paths.documents_dir.glob("*.part")) == []
+    assert len(list(h.paths.documents_dir.iterdir())) == 1
+
+
+def test_a_failed_rename_leaves_no_row_and_no_file(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(self: Path, target: Any) -> Any:
+        raise OSError("rename failed")
+
+    monkeypatch.setattr(Path, "replace", broken)
+    got = h.svc.add([h.pdf("a.pdf")])
+    assert got["refused"] == [{"name": "a.pdf", "reason": "damaged"}]
+    assert h.rows() == 0
+    assert list(h.paths.documents_dir.iterdir()) == []
