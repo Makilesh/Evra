@@ -83,10 +83,28 @@ def _open_pdf(path: Path) -> Any:
     return reader
 
 
+_LIGATURES = {
+    0xFB00: "ff",
+    0xFB01: "fi",
+    0xFB02: "fl",
+    0xFB03: "ffi",
+    0xFB04: "ffl",
+    0xFB05: "st",
+    0xFB06: "st",
+}
+_CID = re.compile(r"\(cid:\d+\)")
+
+
 def _clean_pdf_text(text: str) -> str:
-    # NFKC folds ligatures (fi, fl) and width variants into plain letters.
-    text = unicodedata.normalize("NFKC", text)
-    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c)[0] != "C").strip()
+    """Fold the Latin ligatures into letters and drop control characters, nothing else: NFC keeps
+    m2, fractions, the trademark sign and joiners (needed by Persian and Indic text) as they are."""
+    text = unicodedata.normalize("NFC", text).translate(_LIGATURES)
+    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) != "Cc").strip()
+
+
+def _readable_length(text: str) -> int:
+    """Length of the text once font-mapping junk, (cid:N) tokens and U+FFFD, is taken out."""
+    return len(_CID.sub("", text).replace("\ufffd", "").strip())
 
 
 def _extract_pdf(
@@ -105,7 +123,7 @@ def _extract_pdf(
             text = _clean_pdf_text(raw) if raw else ""
         except Exception:
             log.debug("pdf page unreadable", page=n)
-        if len(text) >= MIN_PAGE_CHARS:
+        if _readable_length(text) >= MIN_PAGE_CHARS:
             sections.append(Section(n, "", text))
         else:
             skipped += 1
@@ -188,44 +206,53 @@ def _pptx_count(path: Path) -> int:
     return count
 
 
+def _read_slide(z: zipfile.ZipFile, slide_path: str) -> tuple[str, str]:
+    """(title, text) of one slide with its notes after the body."""
+    slide = _xml(z, slide_path)
+    title = ""
+    parts: list[str] = []
+    for shape in slide.iter(f"{_P}sp"):
+        text = _shape_text(shape)
+        if not text:
+            continue
+        if _ph_type(shape) in ("title", "ctrTitle") and not title:
+            title = text.replace("\n", " ")
+        parts.append(text)
+    base, name = posixpath.split(slide_path)
+    rels = _rel_map(z, f"{base}/_rels/{name}.rels", base)
+    for kind, target in rels.values():
+        if kind.endswith("/notesSlide") and target in z.namelist():
+            for shape in _xml(z, target).iter(f"{_P}sp"):
+                if _ph_type(shape) in _NOTES_SKIP:
+                    continue
+                text = _shape_text(shape)
+                if text:
+                    parts.append(text)
+    return title, "\n".join(parts)
+
+
 def _extract_pptx(
     path: Path, on_page: Callable[[int, int], None], stop: Callable[[], bool]
 ) -> Extracted:
     total = _pptx_count(path)
     sections: list[Section] = []
-    try:
-        with _open_zip(path) as z:
-            for n, slide_path in enumerate(_slide_paths(z), start=1):
-                if stop():
-                    break
-                slide = _xml(z, slide_path)
-                title = ""
-                parts: list[str] = []
-                for shape in slide.iter(f"{_P}sp"):
-                    text = _shape_text(shape)
-                    if not text:
-                        continue
-                    if _ph_type(shape) in ("title", "ctrTitle") and not title:
-                        title = text.replace("\n", " ")
-                    parts.append(text)
-                base, name = posixpath.split(slide_path)
-                rels = _rel_map(z, f"{base}/_rels/{name}.rels", base)
-                for kind, target in rels.values():
-                    if kind.endswith("/notesSlide") and target in z.namelist():
-                        notes = _xml(z, target)
-                        for shape in notes.iter(f"{_P}sp"):
-                            if _ph_type(shape) in _NOTES_SKIP:
-                                continue
-                            text = _shape_text(shape)
-                            if text:
-                                parts.append(text)
-                if parts:
-                    sections.append(Section(n, title, "\n".join(parts)))
-                on_page(n, total)
-    except DocumentError:
-        raise
-    except Exception as exc:
-        raise DocumentError("damaged") from exc
+    with _open_zip(path) as z:
+        try:
+            slide_paths = _slide_paths(z)
+        except Exception as exc:
+            raise DocumentError("damaged") from exc
+        for n, slide_path in enumerate(slide_paths, start=1):
+            if stop():
+                break
+            try:
+                title, text = _read_slide(z, slide_path)
+            except DocumentError:
+                raise
+            except Exception as exc:
+                raise DocumentError("damaged") from exc
+            if text:
+                sections.append(Section(n, title, text))
+            on_page(n, total)
     return Extracted(sections, total, 0)
 
 
@@ -384,15 +411,19 @@ def extract(
     stop: Callable[[], bool] = _never,
 ) -> Extracted:
     """Read the file into sections. `on_page(done, total)` reports progress after each page or
-    slide; `stop()` is checked before each and, when true, returns what has been read so far."""
+    slide; `stop()` is checked before each and, when true, returns what has been read so far.
+    Word, Markdown and text files have no pages: `stop()` is checked once before parsing (true
+    gives an empty result) and `on_page(1, 1)` is called after reading. Errors raised by the
+    callbacks pass through unchanged; only reading problems become DocumentError."""
     if ext == "pdf":
         return _extract_pdf(path, on_page, stop)
     if ext == "pptx":
         return _extract_pptx(path, on_page, stop)
-    if ext == "docx":
-        return _extract_docx(path)
-    if ext == "md":
-        return _extract_md(path)
-    if ext == "txt":
-        return _extract_txt(path)
-    raise DocumentError("wrong_type")
+    readers = {"docx": _extract_docx, "md": _extract_md, "txt": _extract_txt}
+    if ext not in readers:
+        raise DocumentError("wrong_type")
+    if stop():
+        return Extracted([], 0, 0)
+    got = readers[ext](path)
+    on_page(1, 1)
+    return got

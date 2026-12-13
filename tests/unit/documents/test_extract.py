@@ -194,3 +194,91 @@ def test_on_page_reports_progress(tmp_path: Path) -> None:
     seen: list[tuple[int, int]] = []
     ex.extract(path, "pdf", on_page=lambda done, total: seen.append((done, total)))
     assert seen == [(1, 3), (2, 3), (3, 3)]
+
+
+def _patch_page_texts(monkeypatch: pytest.MonkeyPatch, texts: list[str]) -> None:
+    pages = iter(texts)
+    monkeypatch.setattr(pypdf.PageObject, "extract_text", lambda self, *a, **k: next(pages))
+
+
+def test_pdf_ligatures_fold_to_letters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Helvetica in the test PDF cannot carry these code points, so the page text is patched in.
+    path = make_pdf(tmp_path / "a.pdf", [NOTICE])
+    _patch_page_texts(monkeypatch, ["\ufb01nal \ufb02ow of the o\ufb03ce staff list"])
+    got = ex.extract(path, "pdf")
+    assert got.sections[0].text == "final flow of the office staff list"
+
+
+def test_clean_pdf_text_keeps_meaningful_characters() -> None:
+    kept = "m\u00b2 \u00bd \u2122 \u2026 \u2103 \u0645\u200d\u06cc"
+    assert ex._clean_pdf_text(kept) == kept
+    assert ex._clean_pdf_text("a\x00b\x07c\n\td") == "abc\n\td"
+
+
+def test_pdf_page_of_cid_junk_is_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = make_pdf(tmp_path / "a.pdf", [NOTICE, NOTICE, NOTICE])
+    _patch_page_texts(monkeypatch, ["(cid:3)(cid:17)(cid:42)" * 10, "\ufffd" * 40, NOTICE])
+    got = ex.extract(path, "pdf")
+    assert [s.page for s in got.sections] == [3]
+    assert got.skipped_pages == 2
+
+
+_SLIDES = [
+    ("One", "First slide body.", ""),
+    ("Two", "Second slide body.", ""),
+    ("Three", "Third.", ""),
+]
+
+
+def test_pptx_stops_when_asked(tmp_path: Path) -> None:
+    path = make_pptx(tmp_path / "a.pptx", _SLIDES)
+    calls = {"n": 0}
+
+    def stop() -> bool:
+        calls["n"] += 1
+        return calls["n"] > 1
+
+    got = ex.extract(path, "pptx", stop=stop)
+    assert [s.heading for s in got.sections] == ["One"]
+
+
+def test_pptx_on_page_reports_progress(tmp_path: Path) -> None:
+    path = make_pptx(tmp_path / "a.pptx", _SLIDES)
+    seen: list[tuple[int, int]] = []
+    ex.extract(path, "pptx", on_page=lambda done, total: seen.append((done, total)))
+    assert seen == [(1, 3), (2, 3), (3, 3)]
+
+
+def test_txt_checks_stop_once_and_reports_one_page(tmp_path: Path) -> None:
+    path = tmp_path / "a.txt"
+    path.write_text("Some plain text.", encoding="utf-8")
+    seen: list[tuple[int, int]] = []
+    got = ex.extract(path, "txt", on_page=lambda d, t: seen.append((d, t)))
+    assert len(got.sections) == 1
+    assert seen == [(1, 1)]
+    stopped = ex.extract(path, "txt", stop=lambda: True, on_page=lambda d, t: seen.append((d, t)))
+    assert stopped == ex.Extracted([], 0, 0)
+    assert seen == [(1, 1)]
+
+
+class _Boom(Exception):
+    pass
+
+
+def test_callback_errors_are_not_reported_as_damaged(tmp_path: Path) -> None:
+    def boom(done: int, total: int) -> None:
+        raise _Boom
+
+    pdf = make_pdf(tmp_path / "a.pdf", [NOTICE])
+    pptx = make_pptx(tmp_path / "a.pptx", _SLIDES)
+    txt = tmp_path / "a.txt"
+    txt.write_text("Some plain text.", encoding="utf-8")
+    for path, ext in ((pdf, "pdf"), (pptx, "pptx"), (txt, "txt")):
+        with pytest.raises(_Boom):
+            ex.extract(path, ext, on_page=boom)
+    with pytest.raises(_Boom):
+        ex.extract(pdf, "pdf", stop=boom_stop)
+
+
+def boom_stop() -> bool:
+    raise _Boom
