@@ -25,7 +25,7 @@ from evra.llm.prompt_files import load_part
 from evra.llm.provider import ChatMessage, LlmError, LlmProvider
 from evra.llm.schemas import AssistantAnswer
 from evra.notes.ask import AnswerState, excerpt_ids
-from evra.notes.bm25 import Bm25, tokenize
+from evra.notes.bm25 import QUESTION_WORDS, Bm25, tokenize
 from evra.notes.brief import brief_settings, write_brief
 from evra.notes.brief_sources import brief_sources, note_with_records
 from evra.notes.context import ELLIPSIS, as_data, estimate_tokens
@@ -51,12 +51,6 @@ TOPIC_MIN_WORDS = 0.5
 DETAIL_MEETINGS = 3
 DETAIL_WINDOW_TOKENS = 3000
 ANSWER_OUTPUT_TOKENS = 1024
-# Words that only frame a question ("What did we discuss about …", "Did anyone mention …"),
-# tokenized as the notes are: a note line that says them is no closer to the topic. "owner" is
-# how the plan's standalone question says "I" (A14).
-QUESTION_WORDS = frozenset(
-    tokenize("talk regarding came come discuss mention anyone anything decide choose think owner")
-)
 
 
 @dataclass(frozen=True)

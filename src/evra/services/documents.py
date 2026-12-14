@@ -25,6 +25,7 @@ from evra.config import LlmSettings
 from evra.documents.errors import DocumentError, RefusalCode
 from evra.documents.extract import EXTS, probe
 from evra.documents.reader import Reader
+from evra.documents.search import DocumentIndex
 from evra.llm.provider import LlmProvider
 from evra.paths import AppPaths
 from evra.services.meetings import Emit
@@ -64,6 +65,10 @@ class DocumentService:
         self._now = now
         self._start_reader = start_reader
         self._lock = threading.Lock()  # one add or remove at a time
+        self._index = DocumentIndex(
+            connect=lambda: connect(self._paths.db_path),
+            embed_model=lambda: self._llm().embedding_model,
+        )
         self.reader = Reader(
             connect=lambda: connect(self._paths.db_path),
             copy_path=self.copy_path,
@@ -77,7 +82,7 @@ class DocumentService:
         if start_reader:
             self.reader.start()
 
-    # -- seams for the reader and the index (Task 7) --------------------------------------------
+    # -- seams for the reader and the index --------------------------------------------
 
     def _wake(self) -> None:
         """Tell the reader there is something waiting."""
@@ -89,8 +94,13 @@ class DocumentService:
 
     def _invalidate(self) -> None:
         """Drop the search index's copy of the passages."""
+        self._index.invalidate()
 
     # -- public ---------------------------------------------------------------------------------
+
+    @property
+    def index(self) -> DocumentIndex:
+        return self._index
 
     def copy_path(self, doc: Document) -> Path:
         return self._paths.documents_dir / f"{doc.id}.{doc.ext}"

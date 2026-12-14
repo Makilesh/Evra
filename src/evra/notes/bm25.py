@@ -19,6 +19,14 @@ def tokenize(text: str) -> list[str]:
     return [w[:STEM] for w in words if len(w) > 1 and not w.isdigit() and w not in STOPWORDS]
 
 
+# Words that only frame a question ("What did we discuss about …", "Did anyone mention …"),
+# tokenized as the notes are: a note line that says them is no closer to the topic. "owner" is
+# how the plan's standalone question says "I" (A14).
+QUESTION_WORDS = frozenset(
+    tokenize("talk regarding came come discuss mention anyone anything decide choose think owner")
+)
+
+
 class Bm25:
     def __init__(
         self, documents: Sequence[Sequence[str]], *, k1: float = 1.5, b: float = 0.75
