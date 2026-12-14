@@ -227,3 +227,16 @@ def test_the_log_never_carries_the_question(rig: Rig) -> None:
     assert len(searched) == 1 and {"fts", "vectors", "kept", "seconds"} <= searched[0].keys()
     assert "secretive" not in str(logs)
     assert as_query("x", PASSAGE_TASK).startswith("Instruct:")
+
+
+@pytest.mark.parametrize(
+    ("question", "passage"),
+    [
+        ("what was said about the meeting", "The meeting moved to Friday morning."),
+        ("what was said about the meetings", "The meeting moved to Friday morning."),
+        ("booked", "Her booking was confirmed on Monday."),
+    ],
+)
+def test_words_with_short_stems_are_found(rig: Rig, question: str, passage: str) -> None:
+    _, ids = rig.document("c", [(1, "", passage, None)])
+    assert [h.chunk_id for h in rig.index.search(question, None)] == ids

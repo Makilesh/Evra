@@ -7,6 +7,7 @@ class) and never any text."""
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 import time
@@ -21,7 +22,7 @@ import structlog
 
 from evra.documents.reader import _parts
 from evra.llm.provider import LlmError
-from evra.notes.bm25 import QUESTION_WORDS, tokenize
+from evra.notes.bm25 import QUESTION_WORDS, STEM, tokenize
 from evra.notes.semantic import Embedder, as_query
 from evra.store.documents import Chunk, Document, DocumentStore
 
@@ -63,11 +64,24 @@ def _content_words(question: str) -> list[str]:
     return [t for t in dict.fromkeys(tokenize(question)) if t not in QUESTION_WORDS]
 
 
-def _fts_query(terms: list[str]) -> str:
-    """Each word as a quoted prefix (words are cut to five characters, so "notic" must find
-    "notice"), joined by OR. Words hold only letters, digits and underscores, so nothing in the
+def _covered(terms: list[str], tokens: set[str]) -> float:
+    """The share of the question's words a passage holds. Words are cut to five characters, so
+    "booked" and "booking" differ ("booke", "booki"): a cut-short word also counts when it
+    shares its first four characters with one of the passage's."""
+    heads = {t[:4] for t in tokens}
+    held = sum(1 for t in terms if t in tokens or (len(t) == STEM and t[:4] in heads))
+    return held / len(terms)
+
+
+def _fts_query(question: str) -> str:
+    """The question's content words, whole and quoted, joined by OR, so the index's own stemmer
+    treats them as it treated the passages (a cut-short word would miss "meeting", stored as
+    "meet"). A word is dropped when its cut-short form is a stop word or a question word, as in
+    `_content_words`. Words hold only letters, digits and underscores, so nothing in the
     question can break the syntax."""
-    return " OR ".join(f'"{t}"*' for t in terms)
+    words = dict.fromkeys(re.findall(r"\w+", question.lower()))
+    kept = [w for w in words if (t := tokenize(w)) and t[0] not in QUESTION_WORDS]
+    return " OR ".join(f'"{w}"' for w in kept)
 
 
 class DocumentIndex:
@@ -126,8 +140,9 @@ class DocumentIndex:
             store = DocumentStore(conn)
             if store.ready_count() == 0:
                 return []
+            fts_query = _fts_query(question)
             try:
-                fts = store.match(_fts_query(terms), FTS_TOP) if terms else []
+                fts = store.match(fts_query, FTS_TOP) if fts_query else []
             except sqlite3.OperationalError as exc:  # a query FTS5 cannot read finds nothing
                 log.info("document_search_query_unreadable", error=type(exc).__name__)
                 fts = []
@@ -178,7 +193,7 @@ class DocumentIndex:
             if cos is not None:
                 if cos < PASSAGE_MIN_COSINE:
                     continue
-            elif not terms or len(tokens.intersection(terms)) / len(terms) < PASSAGE_MIN_WORDS:
+            elif not terms or _covered(terms, tokens) < PASSAGE_MIN_WORDS:
                 continue
             key = (c.document_id, c.page if c.page is not None else c.heading)
             if per_page.get(key, 0) >= PER_PAGE:
