@@ -2,9 +2,11 @@
 owner's notes, each read as the prep brief reads one; a detail from the lines of the one to three
 meetings whose notes best match the question; "catch me up" is the prep brief (A13 v3) unchanged.
 Code finds the evidence before any model call, so a topic no note covers gives None and no call is
-made. Every point of an answer is checked against the notes or lines it cites, as a note's points
-are against their lines. Logs carry sources, states, counts and seconds, never a question, a note,
-a line, a title, a name or an answer."""
+made. Passages found in the owner's documents may join that evidence as one <passages> block
+(A25), each cited as d:k. Every point of an answer is checked against the notes, lines or passages
+it cites, as a note's points are against their lines. Logs carry sources, states, counts and
+seconds, never a question, a note, a line, a passage, a file name, a title, a name or an
+answer."""
 
 from __future__ import annotations
 
@@ -12,7 +14,7 @@ import json
 import sqlite3
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Literal
 
@@ -20,6 +22,8 @@ import structlog
 
 from evra.assistant.compose import EVIDENCE_TOKENS, Turn, compose, long_date
 from evra.config import LlmSettings
+from evra.documents.passages import place
+from evra.documents.search import Hit
 from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_part
 from evra.llm.provider import ChatMessage, LlmError, LlmProvider
@@ -51,17 +55,33 @@ TOPIC_MIN_WORDS = 0.5
 DETAIL_MEETINGS = 3
 DETAIL_WINDOW_TOKENS = 3000
 ANSWER_OUTPUT_TOKENS = 1024
+PASSAGE_TOKENS = 2400  # of EVIDENCE_TOKENS, the most the <passages> block may take
 
 
 @dataclass(frozen=True)
 class Evidence:
-    source: Literal["notes", "lines"]
-    text: str  # the <notes> or <lines> blocks, made inert
-    aliases: Mapping[str, str]  # "m:k" → meeting id, or "u:k" → utterance id
-    texts: Mapping[str, str]  # alias → its note or line text, as the check reads it
-    meeting_of: Mapping[str, str]  # alias → meeting id
+    source: Literal["notes", "lines", "passages"]  # "passages": no meeting gave any
+    text: str  # the <notes> or <lines> blocks, then any <passages> block, made inert
+    aliases: Mapping[str, str]  # "m:k" → meeting id, "u:k" → utterance id, "d:k" → chunk id
+    texts: Mapping[str, str]  # alias → its note, line or passage text, as the check reads it
+    meeting_of: Mapping[str, str]  # alias → meeting id (no d: alias has one)
     read: int  # the notes read, or the meetings whose lines were read
     searched: int  # the meetings searched
+    passages: Mapping[str, Hit] = field(default_factory=dict)  # "d:k" → the passage, d:1 the best
+    documents: int = 0  # the documents searched
+
+
+@dataclass(frozen=True)
+class CitedPassage:
+    """A document passage a point cites, as its chip shows it (`place`)."""
+
+    document_id: str
+    chunk_id: str
+    name: str
+    ext: str
+    page: int | None
+    heading: str
+    part: int
 
 
 @dataclass(frozen=True)
@@ -69,6 +89,7 @@ class Point:
     text: str
     meeting_ids: tuple[str, ...]
     utterance_ids: tuple[str, ...]
+    passages: tuple[CitedPassage, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -180,12 +201,14 @@ def note_evidence(
     meetings: Sequence[Mapping[str, Any]],
     question: str,
     embedder: Embedder | None,
+    budget: int = EVIDENCE_TOKENS,
 ) -> Evidence | None:
     """The notes of `meetings` that answer a topic question, as <notes> blocks headed "[m:k]
     {title} · {date} · with {name}" (`_head`), m:1 the newest. None when no point or record line
     reaches its bar (`_note_scores`): no note covers the topic, and no model call follows. All
-    the notes are read when they fit EVIDENCE_TOKENS; otherwise the best ones, best first, each
-    whole, while they fit (a note that would not fit is passed over)."""
+    the notes are read when they fit `budget` (less than EVIDENCE_TOKENS when passages take some
+    of it); otherwise the best ones, best first, each whole, while they fit (a note that would
+    not fit is passed over)."""
     notes = _notes(conn, meetings)
     scores, bar = _note_scores(notes, question, embedder)
     if max(scores, default=0.0) < bar:
@@ -196,7 +219,7 @@ def note_evidence(
     chosen: list[int] = []
     for i in sorted(range(len(notes)), key=lambda i: -scores[i]):  # ties: in the given order
         cost = estimate_tokens(_notes_block(widest, notes[i])) + 1  # and the blank line after
-        if used + cost <= EVIDENCE_TOKENS:
+        if used + cost <= budget:
             chosen.append(i)
             used += cost
     chosen.sort(key=lambda i: (-_started(notes[i].meeting), i))
@@ -261,10 +284,12 @@ def line_evidence(
     meetings: Sequence[Mapping[str, Any]],
     question: str,
     embedder: Embedder | None,
+    budget: int = EVIDENCE_TOKENS,
 ) -> Evidence | None:
     """The lines that answer a detail question, from the DETAIL_MEETINGS meetings whose notes
     score best for it (ties go to the given order; a meeting with no note scores 0): in each,
-    A12's window search within DETAIL_WINDOW_TOKENS. <lines> blocks headed as notes are
+    A12's window search within DETAIL_WINDOW_TOKENS, or a DETAIL_MEETINGS share of `budget` when
+    that is less (passages take some of it). <lines> blocks headed as notes are
     (`_head`), m:1 the newest, their lines numbered from u:1 across all of them, skipping NEARBY
     at each ellipsis and each new block (`_lines_block`). None when no window scores above 0."""
     notes = _notes(conn, meetings)
@@ -283,10 +308,11 @@ def line_evidence(
     meeting_of: dict[str, str] = {}
     blocks: list[str] = []
     first = 1
+    window = min(DETAIL_WINDOW_TOKENS, budget // DETAIL_MEETINGS)
     for i in picked:
         meeting_id = str(meetings[i]["id"])
         utterances = _utterances(store, meeting_id)
-        chosen = excerpt_ids(utterances, question, DETAIL_WINDOW_TOKENS, embedder=embedder)
+        chosen = excerpt_ids(utterances, question, window, embedder=embedder)
         if not chosen:
             continue
         head = f"m:{len(blocks) + 1}"
@@ -312,6 +338,69 @@ def line_evidence(
     )
 
 
+def _passages_block(hits: Sequence[Hit]) -> str:
+    """The <passages> block: each hit headed "[d:k] {name} · {place}", d:1 the best, then its
+    text, made inert as all evidence is."""
+    passages = [
+        f"[d:{k}] {_one_line(h.name)} · {_one_line(place(h.ext, h.page, h.heading, h.part))}\n"
+        f"{as_data(h.text)}"
+        for k, h in enumerate(hits, start=1)
+    ]
+    return "<passages>\n" + "\n\n".join(passages) + "\n</passages>"
+
+
+def fit_passages(hits: Sequence[Hit]) -> list[Hit]:
+    """The hits, best first, whose block fits PASSAGE_TOKENS: the lowest-ranked go first."""
+    for n in range(len(hits), 0, -1):
+        if estimate_tokens(_passages_block(hits[:n])) + 1 <= PASSAGE_TOKENS:
+            return list(hits[:n])
+    return []
+
+
+def passage_cost(hits: Sequence[Hit]) -> int:
+    """The tokens the <passages> block of `hits` takes from EVIDENCE_TOKENS (with the blank line
+    before it), once fitted: at most PASSAGE_TOKENS, 0 with no hit."""
+    fitted = fit_passages(hits)
+    return estimate_tokens(_passages_block(fitted)) + 1 if fitted else 0
+
+
+def with_passages(
+    evidence: Evidence | None, hits: Sequence[Hit], *, searched: int, documents: int
+) -> Evidence | None:
+    """The meetings' evidence with the passages found in `documents` documents after it, as one
+    <passages> block (`_passages_block`, cut to fit PASSAGE_TOKENS); None when the meetings gave
+    none and no passage was found. Passages alone are source "passages", with `searched` the
+    meetings searched. A passage's text is checked as a note's is; it has no meeting."""
+    fitted = fit_passages(hits)
+    if evidence is None and not fitted:
+        return None
+    passages = {f"d:{k}": h for k, h in enumerate(fitted, start=1)}
+    found = {alias: h.chunk_id for alias, h in passages.items()}
+    texts = {alias: h.text for alias, h in passages.items()}
+    if evidence is None:
+        return Evidence(
+            source="passages",
+            text=_passages_block(fitted),
+            aliases=found,
+            texts=texts,
+            meeting_of={},
+            read=0,
+            searched=searched,
+            passages=passages,
+            documents=documents,
+        )
+    if not fitted:
+        return replace(evidence, documents=documents)
+    return replace(
+        evidence,
+        text=f"{evidence.text}\n\n{_passages_block(fitted)}",
+        aliases={**evidence.aliases, **found},
+        texts={**evidence.texts, **texts},
+        passages=passages,
+        documents=documents,
+    )
+
+
 def _now(now: datetime) -> str:
     """<now> as the plan call reads it (A14): "2026-11-27 Fri 17:00"."""
     weekday = long_date(now.date())[:3]  # the long date starts with the weekday's name
@@ -322,31 +411,44 @@ def _messages(
     system: str, turns: Sequence[Turn], evidence: Evidence, question: str, now: datetime
 ) -> tuple[list[ChatMessage], str]:
     """The system block, the earlier turns, then one user message: the evidence, the time now,
-    A15's task with its schema, and the question. Only the last message changes between two
-    questions on the same turns, so Ollama reuses the rest."""
+    A15's task with its schema, A25's when the evidence has passages, and the question. With no
+    passage the messages are exactly those before documents (a pinned test holds them). Only the
+    last message changes between two questions on the same turns, so Ollama reuses the rest."""
     a15 = load_part("a15_answer")
-    last = "\n".join(
-        [
-            evidence.text,
-            _now(now),
-            "",
-            a15.render(
-                schema=json.dumps(AssistantAnswer.model_json_schema(), separators=(",", ":"))
-            ),
-            "",
-            f"<question>\n{as_data(question)}\n</question>",
-        ]
-    )
+    parts = [
+        evidence.text,
+        _now(now),
+        "",
+        a15.render(schema=json.dumps(AssistantAnswer.model_json_schema(), separators=(",", ":"))),
+        "",
+    ]
     version = f"{load_part('a20_meetings').version}+{a15.version}"
+    if evidence.passages:
+        a25 = load_part("a25_passages")
+        parts += [a25.render(), ""]
+        version = f"{version}+{a25.version}"
+    last = "\n".join([*parts, f"<question>\n{as_data(question)}\n</question>"])
     return compose(system, turns, last).messages, version
 
 
 def _point(checked: CheckedBullet, evidence: Evidence) -> Point:
-    """A kept point with the meetings, and for lines the lines, it cites: each once, in order."""
+    """A kept point with the meetings, the lines and the passages it cites: each once, in
+    order. A passage has no meeting, and a note's alias is no line."""
     cited = checked.citations  # aliases, as the check was given them
-    meetings = tuple(dict.fromkeys(evidence.meeting_of[a] for a in cited))
-    lines = tuple(dict.fromkeys(evidence.aliases[a] for a in cited))
-    return Point(checked.text, meetings, lines if evidence.source == "lines" else ())
+    meetings = tuple(
+        dict.fromkeys(evidence.meeting_of[a] for a in cited if a in evidence.meeting_of)
+    )
+    lines = tuple(dict.fromkeys(evidence.aliases[a] for a in cited if a.startswith("u:")))
+    passages = tuple(
+        dict.fromkeys(_cited(evidence.passages[a]) for a in cited if a in evidence.passages)
+    )
+    return Point(checked.text, meetings, lines, passages)
+
+
+def _cited(hit: Hit) -> CitedPassage:
+    return CitedPassage(
+        hit.document_id, hit.chunk_id, hit.name, hit.ext, hit.page, hit.heading, hit.part
+    )
 
 
 def answer_grounded(
@@ -361,10 +463,12 @@ def answer_grounded(
     people: Sequence[str],
     cancel: Cancel,
 ) -> GroundedResult:
-    """One A15 JSON call on the evidence, then every point checked against the notes or lines it
-    cites (`people`, the names of who the meetings were with, may be said without a line saying
-    them). Notes are separate meetings, so a name or number in another note never counts
-    (nearby=0); a line's neighbours do. "not_found" when the model finds nothing, "unchecked"
+    """One A15 JSON call on the evidence (with A25 when it has passages), then every point
+    checked against the notes, lines or passages it cites (`people`, the names of who the
+    meetings were with, may be said without a line saying them). Notes and passages stand
+    alone, so a name or number in another never counts (nearby=0 with no lines); a line's
+    neighbours do, and only lines are ever a line's neighbours (near_prefix "u:"). A point may
+    cite meetings and passages together. "not_found" when the model finds nothing, "unchecked"
     when no point passes. A cut-off reply raises NoteCutOff, invalid JSON gets one A9 repair,
     and a stop raises LlmCancelled."""
     messages, version = _messages(system, turns, evidence, question, now)
@@ -389,7 +493,8 @@ def answer_grounded(
             aliases={alias: alias for alias in evidence.texts},
             utterance_text=evidence.texts,
             people=people,
-            nearby=0 if evidence.source == "notes" else NEARBY,
+            nearby=NEARBY if evidence.source == "lines" else 0,
+            near_prefix="u:",
         )
         for checked, reason in grounder.check_all(answer.points):
             if checked is None:
@@ -407,6 +512,8 @@ def answer_grounded(
         reasons=dict(dropped),
         read=evidence.read,
         searched=evidence.searched,
+        passages=len(evidence.passages),
+        documents=evidence.documents,
         seconds=round(reply.seconds, 2),
         cached_tokens=reply.cached_tokens,
     )

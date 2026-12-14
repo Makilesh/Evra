@@ -12,7 +12,6 @@ from typing import Any
 import pytest
 from structlog.testing import capture_logs
 
-from evra.assistant import grounded
 from evra.assistant.compose import Turn, compose
 from evra.assistant.grounded import (
     ANSWER_OUTPUT_TOKENS,
@@ -121,15 +120,12 @@ def test_absent_questions_find_nothing(loaded: Loaded) -> None:
         assert note_evidence(conn, everything(conn), q["question"], None) is None, q["id"]
 
 
-def test_topic_questions_find_their_meeting(
-    loaded: Loaded, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_topic_questions_find_their_meeting(loaded: Loaded) -> None:
     """Each topic question covers enough of a note line to be read, and with room for about
     three notes the notes read, best first, include the meeting it is about."""
     conn, ids = loaded
-    monkeypatch.setattr(grounded, "EVIDENCE_TOKENS", 1500)
     for q in questions("topic"):
-        evidence = note_evidence(conn, everything(conn), q["question"], None)
+        evidence = note_evidence(conn, everything(conn), q["question"], None, budget=1500)
         assert evidence is not None, q["id"]
         assert evidence.read < evidence.searched, q["id"]
         read = set(evidence.aliases.values())
@@ -163,12 +159,11 @@ def test_all_notes_read_when_they_fit(loaded: Loaded) -> None:
         assert evidence.texts[alias_of(evidence, source.meeting_id)] == source.note_text
 
 
-def test_best_notes_when_they_dont_fit(loaded: Loaded, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_best_notes_when_they_dont_fit(loaded: Loaded) -> None:
     conn, ids = loaded
     whole = note_evidence(conn, everything(conn), PAYMENTS, None)
     assert whole is not None
-    monkeypatch.setattr(grounded, "EVIDENCE_TOKENS", 1200)
-    evidence = note_evidence(conn, everything(conn), PAYMENTS, None)
+    evidence = note_evidence(conn, everything(conn), PAYMENTS, None, budget=1200)
     assert evidence is not None
     assert 0 < evidence.read < evidence.searched == 8
     assert ids["m2"] in evidence.aliases.values()
