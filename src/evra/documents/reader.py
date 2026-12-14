@@ -6,8 +6,8 @@ embedding model.
 
 Logs carry `document_read` (id, pages, skipped, passages, seconds), `document_failed` (id,
 reason, and the exception type when it was not a reading problem), `document_words_only` (id),
-`documents_filled` (count) and `document_reader_error` (kind); never a name, path, heading or
-any document text.
+`documents_filled` (count), `document_reader_error` (kind) and `documents_reader_left` (closing
+did not wait for a slow engine call); never a name, path, heading or any document text.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ EMBED_BATCH = 32
 YIELD_S = 0.2  # pause between embedding batches, so the laptop stays responsive
 BUSY_POLL_S = 1.0  # how often a reader that is giving way looks again
 FILL_EVERY_S = 300.0  # how often an idle reader looks for passages without vectors
+STOP_WAIT_S = 3.0  # how long closing waits for the thread; a hung engine call is left behind
 
 
 def _now_ms() -> int:
@@ -130,7 +131,11 @@ class Reader:
             self._cond.notify_all()
             thread = self._thread
         if thread is not None and thread is not threading.current_thread():
-            thread.join()
+            # Bounded: an engine call can hang for minutes. The thread is a daemon, every write
+            # is one transaction, and SQLite rolls back an unfinished one.
+            thread.join(timeout=STOP_WAIT_S)
+            if thread.is_alive():
+                log.info("documents_reader_left")
 
     def is_alive(self) -> bool:
         return self._thread is not None and self._thread.is_alive()

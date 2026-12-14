@@ -505,6 +505,39 @@ def test_stop_interrupts_the_idle_wait(h: Harness) -> None:
     assert time.monotonic() - started < 5.0
 
 
+def test_stop_does_not_wait_long_on_a_hung_engine(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rd, "STOP_WAIT_S", 0.2)
+    in_embed = threading.Event()
+    release = threading.Event()
+
+    def hung(texts: Sequence[str]) -> list[list[float]]:
+        in_embed.set()
+        release.wait(WAIT_S)
+        return [unit_vector(t) for t in texts]
+
+    h.reader._embed = hung
+    doc = h.add_pdf(pages(2))
+    h.reader.start()
+    assert in_embed.wait(WAIT_S)
+    started = time.monotonic()
+    with capture_logs() as logs:
+        h.reader.stop()
+    assert time.monotonic() - started < 0.2 + 2.0
+    assert h.reader.is_alive()  # still inside the engine call; a daemon, so it never holds the app
+    assert [e for e in logs if e["event"] == "documents_reader_left"] == [
+        {"event": "documents_reader_left", "log_level": "info"}
+    ]
+    release.set()
+    thread = h.reader._thread
+    assert thread is not None
+    thread.join(WAIT_S)
+    assert not h.reader.is_alive()
+    # The engine's late answer is not stored: the reader was stopping.
+    assert all(r["vector"] is None for r in h.chunk_rows(doc.id))
+
+
 def test_stop_while_busy_writes_nothing(h: Harness) -> None:
     h.busy_flag = True
     asked = threading.Event()
