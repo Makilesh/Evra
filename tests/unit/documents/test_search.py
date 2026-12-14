@@ -235,6 +235,8 @@ def test_the_log_never_carries_the_question(rig: Rig) -> None:
         ("what was said about the meeting", "The meeting moved to Friday morning."),
         ("what was said about the meetings", "The meeting moved to Friday morning."),
         ("booked", "Her booking was confirmed on Monday."),
+        ("when did we meet", "The meeting moved to Friday morning."),
+        ("where do I park", "Parking is free after six in the evening."),
     ],
 )
 def test_words_with_short_stems_are_found(rig: Rig, question: str, passage: str) -> None:

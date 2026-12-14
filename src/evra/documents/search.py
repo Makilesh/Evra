@@ -67,9 +67,16 @@ def _content_words(question: str) -> list[str]:
 def _covered(terms: list[str], tokens: set[str]) -> float:
     """The share of the question's words a passage holds. Words are cut to five characters, so
     "booked" and "booking" differ ("booke", "booki"): a cut-short word also counts when it
-    shares its first four characters with one of the passage's."""
+    shares its first four characters with one of the passage's; a shorter one ("meet") also counts
+    when a passage word starts with it ("meeti")."""
     heads = {t[:4] for t in tokens}
-    held = sum(1 for t in terms if t in tokens or (len(t) == STEM and t[:4] in heads))
+    held = sum(
+        1
+        for t in terms
+        if t in tokens
+        or (len(t) == STEM and t[:4] in heads)
+        or (len(t) < STEM and any(w.startswith(t) for w in tokens))
+    )
     return held / len(terms)
 
 
