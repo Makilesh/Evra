@@ -281,18 +281,32 @@ _ZONE = ":Zone.Identifier"
 _FALLBACK_MARK = b"[ZoneTransfer]\r\nZoneId=3\r\n"  # Internet zone
 
 
+def _long(path: Path) -> str:
+    """The extended-length form of an absolute path, so the stream suffix cannot push it past
+    MAX_PATH."""
+    full = os.path.abspath(path)
+    if full.startswith("\\\\?\\"):
+        return full
+    if full.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + full[2:]
+    return "\\\\?\\" + full
+
+
 def _carry_mark(src: Path, dst: Path) -> bool | None:
     """Copy the downloaded-from-the-internet mark (NTFS Zone.Identifier) so Word and Acrobat still
-    open the stored copy in Protected View. None: the source has no mark. False: it had one but
-    nothing could be written. A mark that cannot be copied is replaced by the Internet-zone mark."""
+    open the stored copy in Protected View. None: the source has no mark. False: it may have had
+    one but nothing could be written. A mark that cannot be read or copied is replaced by the
+    Internet-zone mark."""
     try:
-        with open(str(src) + _ZONE, "rb") as r:
+        with open(_long(src) + _ZONE, "rb") as r:
             mark = r.read()
-    except OSError:
+    except FileNotFoundError:
         return None
+    except OSError:
+        mark = _FALLBACK_MARK
     for data in (mark, _FALLBACK_MARK):
         try:
-            with open(str(dst) + _ZONE, "wb") as w:
+            with open(_long(dst) + _ZONE, "wb") as w:
                 w.write(data)
             return True
         except OSError:

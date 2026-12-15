@@ -136,8 +136,19 @@ def _extract_pdf(
 # ---------------------------------------------------------------- PPTX
 
 
+_PLAIN_COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+
+
+def _check_compression(info: zipfile.ZipInfo) -> None:
+    """Office files only use stored or deflate. bzip2 and lzma members cannot be read in capped
+    pieces, so they are refused before anything is decompressed."""
+    if info.compress_type not in _PLAIN_COMPRESSION:
+        raise DocumentError("damaged")
+
+
 def _xml(z: zipfile.ZipFile, name: str) -> Any:
     parser = etree.XMLParser(resolve_entities=False, no_network=True)
+    _check_compression(z.getinfo(name))
     with z.open(name) as fh:
         data = fh.read(_MAX_PART_BYTES + 1)
     if len(data) > _MAX_PART_BYTES:
@@ -323,6 +334,7 @@ def _check_unpacked(path: Path) -> None:
         with zipfile.ZipFile(path) as z:
             for info in z.infolist():
                 part = 0
+                _check_compression(info)
                 with z.open(info) as fh:
                     while block := fh.read(1024 * 1024):
                         part += len(block)

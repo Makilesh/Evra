@@ -258,7 +258,7 @@ _windows = pytest.mark.skipif(sys.platform != "win32", reason="NTFS streams")
 
 
 def _stream(path: Path) -> str:
-    return str(path) + ":Zone.Identifier"
+    return docs._long(path) + ":Zone.Identifier"
 
 
 def _write_mark(path: Path, data: bytes) -> None:
@@ -317,4 +317,38 @@ def test_mark_falls_back_when_it_cannot_be_copied(
     monkeypatch.setattr(docs, "open", flaky, raising=False)
     (doc_id,) = h.svc.add([str(src)])["added"]
     assert state["failed"]
+    assert _read_mark(_stored(h, doc_id)) == _FALLBACK
+
+
+@_windows
+def test_mark_survives_a_path_near_the_length_limit(h: Harness) -> None:
+    deep = h.src
+    while len(str(deep)) < 200:
+        deep = deep / ("d" * 40)
+    try:
+        deep.mkdir(parents=True)
+        src = deep / ("a" * (248 - len(str(deep)) - 5) + ".pdf")
+        make_pdf(src, [TEXT])
+    except OSError:
+        pytest.skip("filesystem refuses long paths")
+    assert len(str(src)) + len(":Zone.Identifier") > 259
+    _write_mark(src, _MARK)
+    (doc_id,) = h.svc.add([str(src)])["added"]
+    assert _read_mark(_stored(h, doc_id)) == _MARK
+
+
+@_windows
+def test_mark_unreadable_for_another_reason_still_marks_the_copy(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = Path(h.pdf("a.pdf"))
+    real_open = open
+
+    def denied(file: Any, mode: str = "r", *a: Any, **k: Any) -> Any:
+        if "r" in mode and str(file).endswith(":Zone.Identifier"):
+            raise PermissionError("no")
+        return real_open(file, mode, *a, **k)
+
+    monkeypatch.setattr(docs, "open", denied, raising=False)
+    (doc_id,) = h.svc.add([str(src)])["added"]
     assert _read_mark(_stored(h, doc_id)) == _FALLBACK

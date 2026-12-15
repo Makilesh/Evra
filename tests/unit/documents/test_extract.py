@@ -342,3 +342,33 @@ def test_an_ordinary_docx_still_reads(tmp_path: Path) -> None:
     path = make_docx(tmp_path / "ok.docx", [("Heading 1", "Terms"), ("Normal", NOTICE)])
     assert ex.probe(path, "docx") == 0
     assert NOTICE in ex.extract(path, "docx").sections[0].text
+
+
+def _recompress(src: Path, dst: Path, how: int) -> Path:
+    import zipfile
+
+    with zipfile.ZipFile(src) as r, zipfile.ZipFile(dst, "w", how) as w:
+        for info in r.infolist():
+            w.writestr(info.filename, r.read(info.filename))
+    return dst
+
+
+def test_docx_with_a_bzip2_member_is_refused(tmp_path: Path) -> None:
+    import zipfile
+
+    ok = make_docx(tmp_path / "ok.docx", [("Normal", NOTICE)])
+    bad = _recompress(ok, tmp_path / "bz.docx", zipfile.ZIP_BZIP2)
+    with pytest.raises(DocumentError) as e:
+        ex.probe(bad, "docx")
+    assert e.value.code == "damaged"
+
+
+def test_pptx_with_a_bzip2_member_is_refused(tmp_path: Path) -> None:
+    import zipfile
+
+    ok = make_pptx(tmp_path / "ok.pptx", _SLIDES)
+    bad = _recompress(ok, tmp_path / "bz.pptx", zipfile.ZIP_BZIP2)
+    with pytest.raises(DocumentError) as e:
+        ex.probe(bad, "pptx")
+    assert e.value.code == "damaged"
+    assert ex.probe(ok, "pptx") == 3
