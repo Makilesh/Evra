@@ -126,6 +126,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
     api = _api(tmp_path)[0]
     public = sorted(n for n in dir(api) if not n.startswith("_"))
     assert public == [
+        "add_documents",
         "app_info",
         "ask_assistant",
         "ask_meeting",
@@ -140,6 +141,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "get_settings",
         "guess_owner_name",
         "list_chats",
+        "list_documents",
         "list_meetings",
         "list_mics",
         "list_note_models",
@@ -147,6 +149,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "list_promises",
         "open_chat",
         "open_data_folder",
+        "open_document",
         "open_link",
         "open_mic_settings",
         "ping",
@@ -154,6 +157,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "prepare_assistant",
         "recording_state",
         "regenerate",
+        "remove_document",
         "remove_person",
         "rename_chat",
         "rename_meeting",

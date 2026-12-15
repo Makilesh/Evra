@@ -161,6 +161,8 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         assistant=assistant,
         setup=setup,
         ollama=engine,
+        documents=documents,
+        pick_files=pick_document_files,
         title_bar=title_bar,
         db_path=paths.db_path,
         mic_lister=service.list_mics,
@@ -180,6 +182,21 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         engine=engine,
         title_bar=title_bar,
     )
+
+
+def pick_document_files() -> list[str] | None:
+    """Windows' file picker for the Documents page; None when cancelled. The window is looked
+    up now, not when the bridge is built (the bridge is made first)."""
+    import webview  # here: loads pythonnet/WebView2 only when a picker is needed
+
+    if not webview.windows:
+        return None
+    chosen = webview.windows[0].create_file_dialog(
+        webview.FileDialog.OPEN,
+        allow_multiple=True,
+        file_types=("Documents (*.pdf;*.docx;*.pptx;*.txt;*.md)",),
+    )
+    return list(chosen) if chosen else None
 
 
 def run_app(
