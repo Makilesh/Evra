@@ -9,6 +9,7 @@ import posixpath
 import re
 import unicodedata
 import zipfile
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,7 @@ EXTS: tuple[str, ...] = ("pdf", "docx", "pptx", "txt", "md")
 MAX_PAGES = 2000
 MIN_PAGE_CHARS = 20
 _MAX_PART_BYTES = 100 * 1024 * 1024  # one unpacked zip part; guards against zip bombs
+_MAX_UNPACKED_BYTES = 200 * 1024 * 1024  # all parts of one zip together
 _PATH_JOIN = " › "  # noqa: RUF001
 
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
@@ -313,6 +315,26 @@ def _heading_level(style_name: str) -> int | None:
     return None
 
 
+def _check_unpacked(path: Path) -> None:
+    """Refuse a zip that unpacks too big. Counts the bytes really read, never the sizes the
+    archive header claims, and stops as soon as a limit is passed."""
+    total = 0
+    try:
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                part = 0
+                with z.open(info) as fh:
+                    while block := fh.read(1024 * 1024):
+                        part += len(block)
+                        total += len(block)
+                        if part > _MAX_PART_BYTES or total > _MAX_UNPACKED_BYTES:
+                            raise DocumentError("damaged")
+    except DocumentError:
+        raise
+    except (zipfile.BadZipFile, OSError, zlib.error, EOFError, NotImplementedError, RuntimeError):
+        raise DocumentError("damaged") from None
+
+
 def _extract_docx(path: Path) -> Extracted:
     import docx
     from docx.table import Table
@@ -320,6 +342,7 @@ def _extract_docx(path: Path) -> Extracted:
 
     if not zipfile.is_zipfile(path):
         raise DocumentError("damaged")
+    _check_unpacked(path)
     builder = _Builder()
     try:
         document = docx.Document(str(path))
@@ -398,8 +421,10 @@ def probe(path: Path, ext: str) -> int:
         return len(_open_pdf(path).pages)
     if ext == "pptx":
         return _pptx_count(path)
-    if ext == "docx" and not zipfile.is_zipfile(path):
-        raise DocumentError("damaged")
+    if ext == "docx":
+        if not zipfile.is_zipfile(path):
+            raise DocumentError("damaged")
+        _check_unpacked(path)
     return 0
 
 

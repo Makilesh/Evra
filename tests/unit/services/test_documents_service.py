@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -249,3 +250,71 @@ def test_a_failed_rename_leaves_no_row_and_no_file(
     assert got["refused"] == [{"name": "a.pdf", "reason": "damaged"}]
     assert h.rows() == 0
     assert list(h.paths.documents_dir.iterdir()) == []
+
+
+_MARK = b"[ZoneTransfer]\r\nZoneId=3\r\n"
+_FALLBACK = b"[ZoneTransfer]\r\nZoneId=3\r\n"
+_windows = pytest.mark.skipif(sys.platform != "win32", reason="NTFS streams")
+
+
+def _stream(path: Path) -> str:
+    return str(path) + ":Zone.Identifier"
+
+
+def _write_mark(path: Path, data: bytes) -> None:
+    try:
+        with open(_stream(path), "wb") as f:
+            f.write(data)
+    except OSError:
+        pytest.skip("no NTFS streams here")
+
+
+def _read_mark(path: Path) -> bytes | None:
+    try:
+        with open(_stream(path), "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _stored(h: Harness, doc_id: str) -> Path:
+    return h.paths.documents_dir / f"{doc_id}.pdf"
+
+
+@_windows
+def test_marked_source_gives_marked_copy(h: Harness) -> None:
+    src = Path(h.pdf("a.pdf"))
+    _write_mark(src, _MARK)
+    (doc_id,) = h.svc.add([str(src)])["added"]
+    assert _read_mark(_stored(h, doc_id)) == _MARK
+
+
+@_windows
+def test_unmarked_source_gives_unmarked_copy(h: Harness) -> None:
+    src = Path(h.pdf("a.pdf"))
+    probe = h.src / "probe.txt"
+    probe.write_bytes(b"x")
+    _write_mark(probe, _MARK)
+    (doc_id,) = h.svc.add([str(src)])["added"]
+    assert _read_mark(_stored(h, doc_id)) is None
+
+
+@_windows
+def test_mark_falls_back_when_it_cannot_be_copied(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = Path(h.pdf("a.pdf"))
+    _write_mark(src, b"[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=x\r\n")
+    real_open = open
+    state = {"failed": False}
+
+    def flaky(file: Any, mode: str = "r", *a: Any, **k: Any) -> Any:
+        if "w" in mode and str(file).endswith(":Zone.Identifier") and not state["failed"]:
+            state["failed"] = True
+            raise OSError("no")
+        return real_open(file, mode, *a, **k)
+
+    monkeypatch.setattr(docs, "open", flaky, raising=False)
+    (doc_id,) = h.svc.add([str(src)])["added"]
+    assert state["failed"]
+    assert _read_mark(_stored(h, doc_id)) == _FALLBACK

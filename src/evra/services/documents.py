@@ -238,6 +238,7 @@ class DocumentService:
                     raise DocumentError("full")
                 docs_dir.mkdir(parents=True, exist_ok=True)
                 sha = _copy_and_hash(path, part)  # no database lock is held while copying
+                marked = _carry_mark(path, part)
                 if store.by_sha(sha) is not None:
                     raise DocumentError("duplicate")
                 pages = probe(part, ext)
@@ -261,6 +262,8 @@ class DocumentService:
             raise DocumentError("damaged") from None
         finally:
             part.unlink(missing_ok=True)
+        if marked is False:
+            log.info("document_mark_lost", id=doc.id)
         log.info("document_added", id=doc.id, ext=ext, pages=pages, bytes=size)
         return doc.id
 
@@ -272,6 +275,29 @@ def _copy_and_hash(src: Path, dst: Path) -> str:
             h.update(block)
             w.write(block)
     return h.hexdigest()
+
+
+_ZONE = ":Zone.Identifier"
+_FALLBACK_MARK = b"[ZoneTransfer]\r\nZoneId=3\r\n"  # Internet zone
+
+
+def _carry_mark(src: Path, dst: Path) -> bool | None:
+    """Copy the downloaded-from-the-internet mark (NTFS Zone.Identifier) so Word and Acrobat still
+    open the stored copy in Protected View. None: the source has no mark. False: it had one but
+    nothing could be written. A mark that cannot be copied is replaced by the Internet-zone mark."""
+    try:
+        with open(str(src) + _ZONE, "rb") as r:
+            mark = r.read()
+    except OSError:
+        return None
+    for data in (mark, _FALLBACK_MARK):
+        try:
+            with open(str(dst) + _ZONE, "wb") as w:
+                w.write(data)
+            return True
+        except OSError:
+            continue
+    return False
 
 
 __all__ = ["MAX_BYTES", "MAX_DOCUMENTS", "DocumentService", "RefusalCode"]

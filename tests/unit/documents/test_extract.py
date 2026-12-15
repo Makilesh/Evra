@@ -282,3 +282,63 @@ def test_callback_errors_are_not_reported_as_damaged(tmp_path: Path) -> None:
 
 def boom_stop() -> bool:
     raise _Boom
+
+
+def _zip(path: Path, sizes: list[int]) -> Path:
+    import zipfile
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for i, n in enumerate(sizes):
+            z.writestr(f"part{i}.xml", b"a" * n)
+    return path
+
+
+def test_docx_with_a_huge_part_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ex, "_MAX_PART_BYTES", 1024 * 1024)
+    monkeypatch.setattr(ex, "_MAX_UNPACKED_BYTES", 2 * 1024 * 1024)
+    path = _zip(tmp_path / "bomb.docx", [1024 * 1024 + 1])
+    assert path.stat().st_size < 100_000
+    with pytest.raises(DocumentError) as e:
+        ex.probe(path, "docx")
+    assert e.value.code == "damaged"
+    with pytest.raises(DocumentError) as e2:
+        ex.extract(path, "docx")
+    assert e2.value.code == "damaged"
+
+
+def test_docx_whose_parts_add_up_too_big_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ex, "_MAX_PART_BYTES", 1024 * 1024)
+    monkeypatch.setattr(ex, "_MAX_UNPACKED_BYTES", 2 * 1024 * 1024)
+    path = _zip(tmp_path / "many.docx", [900_000, 900_000, 900_000])
+    with pytest.raises(DocumentError) as e:
+        ex.probe(path, "docx")
+    assert e.value.code == "damaged"
+
+
+def test_docx_header_lying_about_size_is_still_caught(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import zipfile
+
+    monkeypatch.setattr(ex, "_MAX_PART_BYTES", 1024 * 1024)
+    path = _zip(tmp_path / "lie.docx", [1024 * 1024 + 1])
+    real = zipfile.ZipFile.infolist
+
+    def lying(self: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+        infos = real(self)
+        for i in infos:
+            i.file_size = 10
+        return infos
+
+    monkeypatch.setattr(zipfile.ZipFile, "infolist", lying)
+    with pytest.raises(DocumentError) as e:
+        ex.probe(path, "docx")
+    assert e.value.code == "damaged"
+
+
+def test_an_ordinary_docx_still_reads(tmp_path: Path) -> None:
+    path = make_docx(tmp_path / "ok.docx", [("Heading 1", "Terms"), ("Normal", NOTICE)])
+    assert ex.probe(path, "docx") == 0
+    assert NOTICE in ex.extract(path, "docx").sections[0].text
