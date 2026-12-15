@@ -19,6 +19,7 @@ from evra.logging_setup import LOG_FILE_NAME, configure_logging
 from evra.paths import AppPaths, resolve_paths
 from evra.services.ask import AskService
 from evra.services.assistant import AssistantService
+from evra.services.documents import DocumentService
 from evra.services.meetings import MeetingService
 from evra.services.slot import JobSlot
 from evra.setup import catalog as setup_catalog
@@ -61,6 +62,7 @@ class App:
     service: MeetingService
     asker: AskService
     assistant: AssistantService
+    documents: DocumentService
     setup: SetupService
     engine: Engine
     title_bar: TitleBar
@@ -124,8 +126,20 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         slot=slot,
         provider_factory=engine.provider,
         web=lambda: web if service.settings.web_answers else None,
+        documents=lambda: documents.index,  # made just below
     )
     assistant.recover()  # an answer a closed app left being written did not finish
+    documents = DocumentService(
+        paths=paths,
+        emit=bus.emit,
+        llm=lambda: service.settings.llm,
+        recording_busy=recording_busy,
+        note_busy=note_busy,
+        provider_factory=engine.provider,
+        start_reader=False,
+    )
+    documents.recover()  # a document a closed app left Reading waits again...
+    documents.start()  # ...before the reader can pick anything up
     setup = SetupService(
         paths=paths,
         catalog=catalog,
@@ -161,6 +175,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         service=service,
         asker=asker,
         assistant=assistant,
+        documents=documents,
         setup=setup,
         engine=engine,
         title_bar=title_bar,
@@ -198,6 +213,7 @@ def run_app(
             app.asker.shutdown()
             app.assistant.shutdown()
             app.setup.shutdown()
+            app.documents.shutdown()  # the reader stops reading (a bounded wait)
             app.service.shutdown()
             app.engine.stop()  # last: the services above may still be finishing a call
     except Exception as exc:

@@ -10,6 +10,7 @@ from typing import Any
 from evra.assistant.plan import CheckedPlan
 from evra.assistant.reply import Deps, Outcome, Request, run_reply
 from evra.config import LlmSettings
+from evra.documents.search import DocumentSearch
 from evra.llm.cancel import Cancel
 from evra.notes.semantic import Embedder
 from evra.store.chats import Chat, ChatMode, Message
@@ -55,6 +56,7 @@ def run(
     cancel: Cancel | None = None,
     embedder: Embedder | None = None,
     web: WebSources | None = None,
+    documents: DocumentSearch | None = None,
 ) -> tuple[Outcome, Seen]:
     seen = Seen()
     deps = Deps(
@@ -64,6 +66,7 @@ def run(
         embedder=embedder,
         now=lambda: NOW,
         web=web,
+        documents=documents,
     )
     outcome = run_reply(
         deps,

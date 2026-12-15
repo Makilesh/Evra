@@ -455,6 +455,7 @@ def test_points_show_their_meetings_and_lines(h: Harness) -> None:
                     "text": said.text,
                 }
             ],
+            "passages": [],  # it cites no document
         }
     ]
     assert (view["coverage"], view["offer"], view["kind"]) == (searched, None, "detail")

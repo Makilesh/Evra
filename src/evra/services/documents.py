@@ -110,6 +110,11 @@ class DocumentService:
             DocumentStore(conn).requeue_reading()
         self._wake()
 
+    def start(self) -> None:
+        """Start the background reader, when built with `start_reader=False` (app.py: after
+        `recover()`, so it never picks up a document a closed app left Reading)."""
+        self.reader.start()
+
     def shutdown(self) -> None:
         self.reader.stop()
 

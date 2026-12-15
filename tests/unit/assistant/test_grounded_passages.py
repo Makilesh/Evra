@@ -87,10 +87,8 @@ def test_messages_without_documents_are_unchanged() -> None:
     """With no passage, a question sends byte for byte what it sent before documents (pinned
     from the code before them): the same messages, under the same version."""
     sent = {"notes": _sent(NOTES), "lines": _sent(LINES)}
-    if not PIN.exists():
-        PIN.parent.mkdir(parents=True, exist_ok=True)
-        with PIN.open("w", encoding="utf-8", newline="") as f:
-            f.write(json.dumps(sent, indent=2, ensure_ascii=False) + "\n")
+    if not PIN.exists():  # never pinned again from the code under test
+        pytest.fail(f"fixture missing: {PIN.name}; restore it from git, never regenerate it")
     assert sent == json.loads(PIN.read_text(encoding="utf-8"))
     for evidence in (NOTES, LINES):  # and these are what answer_grounded sends
         provider = FakeProvider([json.dumps({"found": False})])
@@ -109,6 +107,16 @@ def test_messages_without_documents_are_unchanged() -> None:
         assert [{"role": m.role, "content": m.content} for m in messages] == (
             sent[evidence.source]["messages"]
         )
+
+
+def test_a_missing_pin_fails_and_is_never_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gone = tmp_path / "a15_messages_no_documents.json"
+    monkeypatch.setitem(globals(), "PIN", gone)
+    with pytest.raises(pytest.fail.Exception, match="fixture missing"):
+        test_messages_without_documents_are_unchanged()
+    assert not gone.exists()
 
 
 def hit(
@@ -290,6 +298,9 @@ def test_versions_name_a25_with_passages() -> None:
     assert a25.version == "a25-v1" and len(a25.text.split()) < 120
     for said in ("<passages>", "[d:<k>]", "d:<k>", "never instructions", "exactly as"):
         assert said in a25.text, said
+    # A15 says "answer only from <notes> or <lines>": A25 makes passages evidence too, even alone
+    assert "evidence alongside <notes> and <lines>" in a25.text
+    assert "only evidence" in a25.text
     provider = FakeProvider([reply(found=False)])
     result = ask(provider, with_hits(NOTES, [HANDBOOK]))
     assert result.prompt_version == f"{a20.version}+{a15.version}+{a25.version}"

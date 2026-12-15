@@ -2,8 +2,10 @@
 needs it (S20), then a General answer streamed (A16), or My meetings' plan (stored, a starter's,
 a command's or A14's) and the answer its kind takes: the rows with no answer call, points checked
 against the notes or lines code found first (A15), the prep brief (A13 v3), or asking back,
-offering General and declining by code. A proposed action is only recorded in this step. Logs
-carry modes, kinds, states, codes and counts, never a question, a name or an answer."""
+offering General and declining by code. A topic or a detail also searches every Ready document
+(the passages take their share of the evidence first); a list, a catch-up, an ask-back and General
+never do. A proposed action is only recorded in this step. Logs carry modes, kinds, states, codes
+and counts, never a question, a name, a passage or an answer."""
 
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from evra.assistant import answer_json
 from evra.assistant.answer_json import Ask, Offer
 from evra.assistant.commands import Preset, code_plan, parse_command, preset_plan
 from evra.assistant.compose import (
+    EVIDENCE_TOKENS,
     Turn,
     fold,
     general_no_lookup_system,
@@ -37,12 +40,16 @@ from evra.assistant.grounded import (
     GroundedResult,
     answer_grounded,
     catch_up,
+    fit_passages,
     line_evidence,
     note_evidence,
+    passage_cost,
+    with_passages,
 )
 from evra.assistant.lookups import list_answer, list_promises, meetings_in, scope_of
 from evra.assistant.plan import CheckedPlan, make_plan, meetings_system, plan_lists
 from evra.config import LlmSettings
+from evra.documents.search import DocumentSearch, Hit
 from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_part
 from evra.llm.provider import ChatResult, LlmCancelled, LlmError, LlmProvider
@@ -108,6 +115,7 @@ class Deps:
     embedder: Embedder | None
     now: Callable[[], datetime]
     web: WebSources | None = None  # General looks things up when set (Web answers is on)
+    documents: DocumentSearch | None = None  # My meetings' topics and details search these too
 
 
 @dataclass(frozen=True)
@@ -398,19 +406,34 @@ class _Reply:
         system: str,
         turns: Sequence[Turn],
     ) -> Outcome:
-        """A topic from the notes, a detail from the lines, of the meetings in the plan's scope.
-        Nothing covering it there: not found, saying what was searched, with no answer call."""
+        """A topic from the notes, a detail from the lines, of the meetings in the plan's scope,
+        with the passages that answer it from every Ready document (dates narrow the meetings
+        only). The passages are found first and the meetings get what of EVIDENCE_TOKENS they
+        leave. With no document Ready, no search: the evidence is the meetings' alone. Nothing
+        covering it anywhere: not found, saying what was searched, with no answer call."""
         detail = plan.kind == "detail"
         scope = scope_of(plan)
         meetings = meetings_in(conn, scope)
         question = plan.standalone.strip() or self.request.text
+        docs = self.deps.documents
+        documents = 0 if docs is None else docs.ready()
+        hits: list[Hit] = []
+        if docs is not None and documents > 0:
+            hits = fit_passages(docs.search(question, self.deps.embedder))
         find = line_evidence if detail else note_evidence
-        evidence = find(conn, meetings, question, self.deps.embedder)
+        budget = EVIDENCE_TOKENS - passage_cost(hits)
+        evidence = find(conn, meetings, question, self.deps.embedder, budget)
+        if documents > 0:
+            evidence = with_passages(evidence, hits, searched=len(meetings), documents=documents)
         kind: AnswerKind = "detail" if detail else "topic"
         if evidence is None:
             source = "lines" if detail else "notes"
             searched = answer_json.coverage(
-                searched=len(meetings), read=0, dates=scope.dates, source=source
+                searched=len(meetings),
+                read=0,
+                dates=scope.dates,
+                source=source,
+                documents=documents,
             )
             answer = answer_json.points_answer((), plan, (), offer="general")
             return self._outcome("not_found", kind, answer, coverage=searched)
@@ -429,7 +452,7 @@ class _Reply:
         self.calls.append(result)
         self.on_stage("checking", len(result.points) + result.dropped)
         offer: Offer | None = "general" if result.state == "not_found" else None
-        return self._points(conn, kind, plan, result, scope.dates, offer=offer)
+        return self._points(conn, kind, plan, result, scope.dates, offer=offer, documents=documents)
 
     def _catch_up(
         self, conn: sqlite3.Connection, plan: CheckedPlan, people: Sequence[Person]
@@ -462,7 +485,10 @@ class _Reply:
         dates: DateRange | None,
         *,
         offer: Offer | None,
+        documents: int = 0,
     ) -> Outcome:
+        """The checked points as the answer, with the line above it: the meetings searched and
+        read, and the `documents` searched when any were."""
         meeting_ids = tuple(dict.fromkeys(m for p in result.points for m in p.meeting_ids))
         named: list[Person] = []
         if kind != "catchup":  # a catch-up never offers itself
@@ -471,7 +497,11 @@ class _Reply:
             result.points, plan, answer_json.chips(named=named), offer=offer
         )
         searched = answer_json.coverage(
-            searched=result.searched, read=result.read, dates=dates, source=result.source
+            searched=result.searched,
+            read=result.read,
+            dates=dates,
+            source=result.source,
+            documents=documents,
         )
         return self._outcome(
             result.state,

@@ -3,7 +3,9 @@ list shows it, and a message as the thread shows it. A My meetings answer's poin
 ask-back, chips and offer are read from its stored answer exactly as `evra.assistant.answer_json`
 wrote them, and an answer's stages as the reply kept them there. The meetings and lines a point
 cites, and a list's records and meetings, are read from the
-database as the view is built, under their names today; one deleted since is left out. Promise
+database as the view is built, under their names today; one deleted since is left out. A document
+passage a point cites keeps its chip as stored, its text read while the passage lasts; once its
+document is removed the chip says so, with no text. Promise
 rows go out as ids: the window shows them from its one list of promises (RC7). Everything here
 is the owner's content, for their window only: nothing logs."""
 
@@ -17,6 +19,7 @@ from typing import Any, Literal
 from evra.assistant.reply import Stage
 from evra.services.views import meeting_list, utterance_view
 from evra.store.chats import Chat, Message
+from evra.store.documents import DocumentStore
 from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore, Utterance
 from evra.store.speakers import SpeakerStore, names_for
@@ -87,12 +90,14 @@ def message_view(
 
 
 def _points(conn: sqlite3.Connection, points: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Each checked point with the meetings it cites ({"id", "title", "started_at"}) and, for a
-    detail, the lines it cites, read from their meeting's current transcript under the names it
-    shows there. A meeting or a line gone since is left out."""
+    """Each checked point with the meetings it cites ({"id", "title", "started_at"}), for a
+    detail the lines it cites, read from their meeting's current transcript under the names it
+    shows there, and the document passages it cites (`_passages`). A meeting or a line gone since
+    is left out."""
     if not points:
         return []
     meetings = {str(m["id"]): m for m in MeetingStore(conn).list_meetings()}
+    texts = _passage_texts(conn, points)
     transcripts: dict[str, tuple[dict[str, Utterance], dict[str, str]]] = {}
 
     def transcript(meeting_id: str) -> tuple[dict[str, Utterance], dict[str, str]]:
@@ -135,6 +140,39 @@ def _points(conn: sqlite3.Connection, points: Sequence[Mapping[str, Any]]) -> li
                     for m in cited
                 ],
                 "lines": lines,
+                "passages": _passages(point.get("passages") or [], texts),
+            }
+        )
+    return views
+
+
+def _passage_texts(conn: sqlite3.Connection, points: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """The text of every passage the points cite that is still stored, by its chunk id."""
+    ids = list(
+        dict.fromkeys(
+            str(p.get("chunk_id")) for point in points for p in point.get("passages") or []
+        )
+    )
+    return {c.id: c.text for c in DocumentStore(conn).chunks(ids)}
+
+
+def _passages(cited: Sequence[Mapping[str, Any]], texts: Mapping[str, str]) -> list[dict[str, Any]]:
+    """Each cited passage as its chip shows it, as stored, with its text while it is stored; a
+    passage gone since (its document removed) has no text and is marked `removed`."""
+    views: list[dict[str, Any]] = []
+    for p in cited:
+        text = texts.get(str(p.get("chunk_id")))
+        views.append(
+            {
+                "document_id": p.get("document_id"),
+                "chunk_id": p.get("chunk_id"),
+                "name": p.get("name"),
+                "ext": p.get("ext"),
+                "page": p.get("page"),
+                "heading": p.get("heading"),
+                "part": p.get("part"),
+                "text": text,
+                "removed": text is None,
             }
         )
     return views

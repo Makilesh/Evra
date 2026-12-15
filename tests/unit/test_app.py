@@ -299,3 +299,54 @@ def test_web_sources_reach_the_assistant_only_while_web_answers_is_on(tmp_path: 
     assert isinstance(web(), WebSources)
     app.service._settings = Settings(web_answers=False)
     assert web() is None
+
+
+def test_documents_left_reading_are_requeued_before_the_reader_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reader never picks up a document a closed app left Reading before `recover()` has put
+    it back to Waiting; and My meetings searches the service's own index."""
+    from evra.services.documents import DocumentService
+
+    order: list[str] = []
+    monkeypatch.setattr(DocumentService, "recover", lambda self: order.append("recover"))
+    monkeypatch.setattr(DocumentService, "start", lambda self: order.append("start"))
+    app = build_app(AppPaths.under(tmp_path), debug=False)
+    assert order == ["recover", "start"]
+    assert not app.documents.reader.is_alive()  # built without starting it
+    assert app.assistant._documents() is app.documents.index
+
+
+def test_closing_the_window_stops_the_document_reader_before_the_meetings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from evra.services.documents import DocumentService
+    from evra.services.meetings import MeetingService
+
+    closed: list[str] = []
+    real = DocumentService.shutdown
+
+    def shutdown(self: DocumentService) -> None:
+        closed.append("documents")
+        real(self)
+
+    monkeypatch.setattr(DocumentService, "shutdown", shutdown)
+    monkeypatch.setattr(MeetingService, "shutdown", lambda self: closed.append("meetings"))
+
+    def fake_opener(
+        *,
+        url: str,
+        api: BridgeApi,
+        bus: EventBus,
+        debug: bool,
+        storage_dir: Path,
+        theme: str,
+        title_bar: object = None,
+    ) -> None:
+        return None
+
+    paths = AppPaths.under(tmp_path / "home")
+    code = run_app(
+        dev=False, debug=False, paths=paths, web_dir=_built_ui(tmp_path), opener=fake_opener
+    )
+    assert (code, closed) == (0, ["documents", "meetings"])
