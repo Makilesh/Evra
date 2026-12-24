@@ -327,23 +327,37 @@ def _heading_level(style_name: str) -> int | None:
 
 
 def _check_unpacked(path: Path) -> None:
-    """Refuse a zip that unpacks too big. Counts the bytes really read, never the sizes the
-    archive header claims, and stops as soon as a limit is passed."""
+    """Refuse a zip that unpacks too big, or whose header understates a part. ZipExtFile stops at
+    the header's file_size, but python-docx reads whole parts, which inflates the full stream
+    before cutting it to that size. So each part is read with the size raised past the cap, the
+    real bytes are counted, and they must match what the header claimed."""
     total = 0
     try:
         with zipfile.ZipFile(path) as z:
             for info in z.infolist():
-                part = 0
                 _check_compression(info)
+                declared = info.file_size
+                info.file_size = _MAX_PART_BYTES + 1
+                part = 0
                 with z.open(info) as fh:
                     while block := fh.read(1024 * 1024):
                         part += len(block)
                         total += len(block)
                         if part > _MAX_PART_BYTES or total > _MAX_UNPACKED_BYTES:
                             raise DocumentError("damaged")
+                if part != declared:
+                    raise DocumentError("damaged")
     except DocumentError:
         raise
-    except (zipfile.BadZipFile, OSError, zlib.error, EOFError, NotImplementedError, RuntimeError):
+    except (  # ValueError covers a part name that will not decode
+        zipfile.BadZipFile,
+        OSError,
+        zlib.error,
+        EOFError,
+        NotImplementedError,
+        RuntimeError,
+        ValueError,
+    ):
         raise DocumentError("damaged") from None
 
 

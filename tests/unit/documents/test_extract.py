@@ -320,19 +320,30 @@ def test_docx_whose_parts_add_up_too_big_is_refused(
 def test_docx_header_lying_about_size_is_still_caught(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import zipfile
+    """The header claims a small part, with a CRC that matches that prefix, and hides more data
+    after it: only counting the real inflated bytes against the cap catches this."""
+    import struct
+    import zlib
 
     monkeypatch.setattr(ex, "_MAX_PART_BYTES", 1024 * 1024)
-    path = _zip(tmp_path / "lie.docx", [1024 * 1024 + 1])
-    real = zipfile.ZipFile.infolist
+    path = _zip(tmp_path / "lie.docx", [3 * 1024 * 1024])
+    raw = bytearray(path.read_bytes())
+    entry = raw.rindex(b"PK\x01\x02")  # the only central directory record
+    struct.pack_into("<L", raw, entry + 16, zlib.crc32(b"a" * 100))
+    struct.pack_into("<L", raw, entry + 24, 100)
+    path.write_bytes(bytes(raw))
+    with pytest.raises(DocumentError) as e:
+        ex.probe(path, "docx")
+    assert e.value.code == "damaged"
 
-    def lying(self: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
-        infos = real(self)
-        for i in infos:
-            i.file_size = 10
-        return infos
 
-    monkeypatch.setattr(zipfile.ZipFile, "infolist", lying)
+def test_docx_with_an_undecodable_part_name_is_damaged(tmp_path: Path) -> None:
+    path = _zip(tmp_path / "name.docx", [10])
+    raw = bytearray(path.read_bytes())
+    entry = raw.rindex(b"PK\x01\x02")
+    raw[entry + 9] |= 0x08  # general purpose flag bit 11: the name is UTF-8
+    raw[entry + 46] = 0xFF  # which this first byte of the name is not
+    path.write_bytes(bytes(raw))
     with pytest.raises(DocumentError) as e:
         ex.probe(path, "docx")
     assert e.value.code == "damaged"
