@@ -42,7 +42,6 @@ const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? 
 /** What an Assistant answer read: meetings' notes, or their lines (a detail). */
 type Source = "notes" | "lines";
 
-/** What a list answer counts, one and many. */
 const DOCUMENT_TYPES: Record<DocumentInfo["ext"], string> = {
   pdf: "PDF",
   docx: "Word",
@@ -72,6 +71,7 @@ const DOCUMENT_REFUSALS: Record<RefusalCode, (name: string) => string> = {
   full: (name) => `${name} wasn't added: ${APP} keeps up to 200 documents. Remove one first.`,
 };
 
+/** What a list answer counts, one and many. */
 const LISTED: Record<AnswerList["what"], [string, string]> = {
   promises: ["open promise", "open promises"],
   decisions: ["decision", "decisions"],
@@ -578,7 +578,7 @@ export const strings = {
   removeDocument: "Remove",
   removeDocumentLabel: (name: string) => `Remove ${name}`,
   removed: "Removed",
-  documentNotOpened: `${APP} couldn't open it. Remove it and add the file again.`,
+  documentNotOpened: `${APP} couldn't open it. Windows may have no program for this type of file.`,
   documentRefused: (name: string, reason: RefusalCode) => DOCUMENT_REFUSALS[reason](name),
 };
 

@@ -297,6 +297,7 @@ class Reader:
         parts = _parts(chunks)
         total = len(ids)
         stored = False
+        understood = 0
         self._on_progress(doc.id, "understanding", 0, total)
         try:
             for start in range(0, total, EMBED_BATCH):
@@ -319,11 +320,15 @@ class Reader:
                 rows = [(cid, _vector(v)) for cid, v in zip(ids[start:end], vectors, strict=True)]
                 store.set_vectors(model, rows)
                 stored = True
-                self._on_progress(doc.id, "understanding", min(end, total), total)
+                understood = min(end, total)
+                self._on_progress(doc.id, "understanding", understood, total)
             if self._let_go(doc.id):
                 return
             store.set_embed_model(doc.id, model)
         finally:
+            # Understanding is over, whole or not (done, the engine down, paused out, removed):
+            # the window stops showing it.
+            self._on_progress(doc.id, "done", understood, total)
             if stored:
                 self._on_change()
 

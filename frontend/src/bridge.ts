@@ -625,10 +625,11 @@ export interface AddDocumentsReply {
   refused: RefusedFile[];
 }
 
-/** A document being read: its pages (or slides) read, then its passages understood. */
+/** A document being read: its pages (or slides) read while Reading, then, once Ready, its passages
+ *  understood for search; "done" when understanding is over, whole or not (the engine down). */
 export interface DocumentProgress {
   id: string;
-  stage: "reading" | "understanding";
+  stage: "reading" | "understanding" | "done";
   done: number;
   total: number;
 }

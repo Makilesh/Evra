@@ -52,7 +52,8 @@ it("shows each document's state, newest first as listed", () => {
     [
       doc({ id: "a", name: "Waiting.pdf", state: "waiting", pages: 120 }),
       doc({ id: "b", name: "Paged.pdf", state: "reading", pages: 120 }),
-      doc({ id: "c", name: "Deck.pptx", ext: "pptx", state: "reading", pages: 14 }),
+      // read, and being understood: ready, searched by words until then
+      doc({ id: "c", name: "Deck.pptx", ext: "pptx", state: "ready", pages: 14, words_only: true }),
       doc({ id: "d", name: "Plan.docx", ext: "docx", state: "ready", pages: 0 }),
       doc({ id: "e", name: "Scan.pdf", state: "ready", pages: 40, skipped_pages: 3, words_only: true }),
       doc({ id: "f", name: "Notes.md", ext: "md", state: "ready", pages: 0, updating: true }),
@@ -74,6 +75,8 @@ it("shows each document's state, newest first as listed", () => {
   expect(row("Paged.pdf")).toHaveTextContent("Reading · page 34 of 120");
   expect(row("Deck.pptx")).toHaveTextContent("PowerPoint · 14 slides");
   expect(row("Deck.pptx")).toHaveTextContent("Understanding 40%");
+  expect(row("Deck.pptx")).not.toHaveTextContent("Ready");
+  expect(row("Deck.pptx")).not.toHaveTextContent("Search by words only"); // the engine is reading it
   // Word, Markdown and text files have no pages to count
   expect(row("Plan.docx")).toHaveTextContent("Word · Added today");
   expect(row("Plan.docx")).not.toHaveTextContent(/pages?\b/);
@@ -136,7 +139,9 @@ it("says plainly, one line a file, why files were not added; the next Add clears
     .mockResolvedValueOnce([]);
   shown([DOCUMENT], { add });
   await userEvent.click(screen.getByRole("button", { name: "Add files" }));
-  const lines = within(await screen.findByRole("status")).getAllByRole("listitem").map((item) => item.textContent);
+  const status = screen.getByRole("status"); // there before it is filled, so it is read out
+  await waitFor(() => expect(within(status).getAllByRole("listitem")).toHaveLength(7));
+  const lines = within(status).getAllByRole("listitem").map((item) => item.textContent);
   expect(lines).toEqual([
     "Contract.pdf is over 50 MB.",
     "Photo.png isn't a file Evra can read. Add a PDF, Word, PowerPoint, Markdown or text file.",
@@ -182,5 +187,5 @@ it("opens a document, and says so when it couldn't", async () => {
   const api = mounted({ open_document: vi.fn(async () => ({ ok: false })) });
   await userEvent.click(await screen.findByRole("button", { name: "Open Pricing.pdf" }));
   expect(api.open_document).toHaveBeenCalledWith("d1");
-  expect(await within(row("Pricing.pdf")).findByText("Evra couldn't open it. Remove it and add the file again.")).toBeInTheDocument();
+  expect(await within(row("Pricing.pdf")).findByText("Evra couldn't open it. Windows may have no program for this type of file.")).toBeInTheDocument();
 });

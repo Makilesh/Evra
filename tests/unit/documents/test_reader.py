@@ -264,6 +264,8 @@ def test_embedding_down_leaves_it_ready_words_only(h: Harness) -> None:
     assert all(r["vector"] is None for r in h.chunk_rows(doc.id))
     words_only = [e for e in logs if e["event"] == "document_words_only"]
     assert words_only == [{"event": "document_words_only", "id": doc.id, "log_level": "info"}]
+    # understanding ends, with nothing understood: the window stops showing it
+    assert h.progress[-2:] == [(doc.id, "understanding", 0, 2), (doc.id, "done", 0, 2)]
 
 
 def test_embedding_failing_part_way_keeps_what_was_stored(h: Harness) -> None:
@@ -276,6 +278,8 @@ def test_embedding_failing_part_way_keeps_what_was_stored(h: Harness) -> None:
     rows = h.chunk_rows(doc.id)
     assert len(rows) == rd.EMBED_BATCH + 3
     assert sum(r["vector"] is not None for r in rows) == rd.EMBED_BATCH
+    total = rd.EMBED_BATCH + 3
+    assert h.progress[-1] == (doc.id, "done", rd.EMBED_BATCH, total)
 
 
 def test_fill_after_engine_returns(h: Harness) -> None:
@@ -349,6 +353,7 @@ def test_progress_reports_pages_then_understanding(h: Harness) -> None:
         (doc.id, "reading", 3, 3),
         (doc.id, "understanding", 0, 3),
         (doc.id, "understanding", 3, 3),
+        (doc.id, "done", 3, 3),
     ]
 
 

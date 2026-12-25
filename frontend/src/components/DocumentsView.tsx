@@ -45,15 +45,16 @@ export function DocumentsView({ docs, now = Date.now }: DocumentsViewProps) {
             {strings.addFiles}
           </button>
         </header>
-        {refused.length > 0 && (
-          <div role="status" className="measure mt-5 rounded-[10px] bg-band-deep px-4 py-3">
-            <ul>
+        {/* Mounted before it is filled, so a screen reader reads out what lands in it. */}
+        <div role="status">
+          {refused.length > 0 && (
+            <ul className="measure mt-5 rounded-[10px] bg-band-deep px-4 py-3 break-words">
               {refused.map((file, index) => (
                 <li key={`${index}-${file.name}`}>{strings.documentRefused(file.name, file.reason)}</li>
               ))}
             </ul>
-          </div>
-        )}
+          )}
+        </div>
         {documents?.length === 0 && <p className="mt-6 max-w-[40rem] text-muted">{strings.documentsEmpty}</p>}
         {documents && documents.length > 0 && (
           <ul className="measure -mx-2.5 mt-5">
@@ -83,15 +84,19 @@ function added(epochMs: number, now: number): string {
   return strings.addedOn(day === strings.today || day === strings.yesterday ? day.toLowerCase() : day);
 }
 
+/** Ready, and its passages still being understood for search (the reader's last step). */
+const understanding = (doc: DocumentInfo, progress: Progress | undefined) =>
+  doc.state === "ready" && progress?.stage === "understanding";
+
 /** Where its reading is: waiting, a page of so many, understood so far, ready, or why it failed. */
 function stateLine(doc: DocumentInfo, progress: Progress | undefined): string {
+  if (understanding(doc, progress) && progress) {
+    return strings.documentUnderstanding(progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0);
+  }
   switch (doc.state) {
     case "waiting":
       return strings.documentWaiting;
     case "reading":
-      if (progress?.stage === "understanding") {
-        return strings.documentUnderstanding(progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0);
-      }
       if (progress?.stage === "reading" && progress.total > 0 && (doc.ext === "pdf" || doc.ext === "pptx")) {
         return strings.documentReadingAt(progress.done, progress.total, doc.ext);
       }
@@ -141,7 +146,8 @@ function DocumentRow({ doc, progress, held, now, heading, onOpen, onRemove, onUn
   const meta = [strings.documentType(doc.ext), doc.pages > 0 && strings.documentPages(doc.pages, doc.ext), added(doc.added_at, now())]
     .filter(Boolean)
     .join(" · ");
-  const under = doc.state === "ready" && (doc.words_only ? strings.documentWordsOnly : doc.updating ? strings.documentUpdating : null);
+  const under =
+    doc.state === "ready" && !understanding(doc, progress) && (doc.words_only ? strings.documentWordsOnly : doc.updating ? strings.documentUpdating : null);
 
   return (
     <li
@@ -152,7 +158,9 @@ function DocumentRow({ doc, progress, held, now, heading, onOpen, onRemove, onUn
       )}
     >
       <div className="min-w-0 flex-1">
-        <p className={cn("truncate font-semibold", held && "text-muted")}>{doc.name}</p>
+        <p title={doc.name} className={cn("truncate font-semibold", held && "text-muted")}>
+          {doc.name}
+        </p>
         <p className="text-[13px] leading-5 text-muted tabular-nums">{meta}</p>
         {held ? (
           <p className="text-[13px] leading-5 text-muted">

@@ -29,6 +29,20 @@ it("lists the documents, then follows documents.updated and documents.progress",
   expect(result.current.progress.d2).toBeUndefined();
 });
 
+it("keeps a ready document's understanding through other lists, until it ends", async () => {
+  const { result } = mounted();
+  await waitFor(() => expect(result.current.documents).toEqual([DOCUMENT]));
+  // as the reader sends them: ready (words only so far), then understanding
+  const fresh: DocumentInfo = { ...READING, state: "ready", words_only: true };
+  act(() => emit("documents.updated", { documents: [fresh, DOCUMENT] }));
+  act(() => emit("documents.progress", { id: "d2", stage: "understanding", done: 0, total: 10 }));
+  act(() => emit("documents.progress", { id: "d2", stage: "understanding", done: 4, total: 10 }));
+  act(() => emit("documents.updated", { documents: [{ ...DOCUMENT, id: "d3" }, fresh, DOCUMENT] })); // another added
+  expect(result.current.progress.d2).toEqual({ stage: "understanding", done: 4, total: 10 });
+  act(() => emit("documents.progress", { id: "d2", stage: "done", done: 4, total: 10 })); // the engine stopped
+  expect(result.current.progress.d2).toBeUndefined();
+});
+
 it("keeps an event's list over a listing that answers after it", async () => {
   let answer: (docs: DocumentInfo[]) => void = () => {};
   const { api, result } = mounted({
