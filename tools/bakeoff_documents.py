@@ -1,0 +1,487 @@
+"""Document search's bake-off (Phase 2, task 13). It builds four made-up documents
+(tools/documents_specs.py) with tools/document_files.py, reads them as the app does, and asks the
+forty questions. Each run works in a folder of its own under private/scratch/documents/bakeoff/,
+laid out as a data folder. Scores are counts, never percentages.
+
+    uv run python tools/bakeoff_documents.py --check                          (no Ollama)
+    uv run python tools/bakeoff_documents.py --retrieval [--size 1600 1000]   (embedding model)
+    uv run python tools/bakeoff_documents.py --answers gemma4:12b             (needs Ollama)
+    uv run python tools/bakeoff_documents.py --speed                          (embedding model)
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import json
+import statistics
+import sys
+import textwrap
+import time
+from collections import Counter
+from collections.abc import Iterator, Sequence
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # `tools` when run as a script
+
+from evra.assistant.grounded import fit_passages
+from evra.assistant.reply import Deps, Outcome, Request, run_reply
+from evra.config import LlmSettings
+from evra.console import safe_console
+from evra.documents import reader as reader_module
+from evra.documents import search as search_module
+from evra.documents.extract import Section, extract
+from evra.documents.passages import PASSAGE_CHARS, cut, place
+from evra.llm.cancel import Cancel
+from evra.llm.ollama import OllamaProvider
+from evra.llm.provider import LlmError, LlmProvider
+from evra.notes.semantic import Embedder
+from evra.paths import AppPaths
+from evra.services.assistant_reply import assistant_settings
+from evra.services.documents import DocumentService
+from evra.store.chats import MemoryChats
+from evra.store.db import connect
+from evra.store.documents import DocumentStore
+from evra.store.migrate import migrate
+from tools.assistant_fixture import FIXTURE, NOW, load_fixture, shares_keywords
+from tools.document_files import make_docx, make_pdf, make_pptx
+from tools.documents_specs import (
+    CONTRACT,
+    CONTRACT_PAGES,
+    DECK,
+    DECK_SLIDES,
+    HANDBOOK,
+    HANDBOOK_TEXT,
+    QUESTIONS,
+    SPEC,
+    SPEC_BLOCKS,
+    Question,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNS = ROOT / "private" / "scratch" / "documents" / "bakeoff"
+DOCUMENTS = (CONTRACT, DECK, SPEC, HANDBOOK)
+SIZES = (PASSAGE_CHARS, 1000)
+COUNTS = {"document": 25, "meetings": 10, "absent": 5}
+PDF_LINE = 80  # make_pdf cuts a page's text every 80 characters
+FLOORS = tuple(n / 100 for n in range(20, 81))
+HITS_TARGET = 22  # of 25 (the plan's targets)
+EMPTY_TARGET = 4  # of 5
+
+
+def flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _pdf_page(text: str) -> str:
+    """The page wrapped between words, each line padded to make_pdf's line length, so that its
+    cut every 80 characters falls between lines and never inside a word."""
+    lines = textwrap.wrap(flat(text), PDF_LINE, break_long_words=False, break_on_hyphens=False)
+    return "".join(line.ljust(PDF_LINE) for line in lines)
+
+
+def build_documents(folder: Path) -> list[Path]:
+    """The four made-up documents, written into `folder`, in DOCUMENTS' order."""
+    folder.mkdir(parents=True, exist_ok=True)
+    handbook = folder / HANDBOOK
+    handbook.write_text(HANDBOOK_TEXT, encoding="utf-8", newline="\n")
+    return [
+        make_pdf(folder / CONTRACT, [_pdf_page(page) for page in CONTRACT_PAGES]),
+        make_pptx(folder / DECK, DECK_SLIDES),
+        make_docx(folder / SPEC, SPEC_BLOCKS),
+        handbook,
+    ]
+
+
+def _fixture_words() -> dict[str, str]:
+    """Each fixture meeting's lines, note and records, as one text by its key."""
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    out: dict[str, str] = {}
+    for m in fixture["meetings"]:
+        note = m["note"]
+        bullets = [*note["summary"], *(p for s in note["sections"] for p in s["points"])]
+        parts = [*m["utterances"], *bullets, *m["items"]]
+        out[m["key"]] = " ".join(str(p["text"]) for p in parts)
+    return out
+
+
+def check(folder: Path, questions: Sequence[Question] = QUESTIONS) -> list[str]:
+    """What is wrong with the specs; empty when they are well formed. Builds the documents in
+    `folder` and reads them back as the app would, so an answer must survive that."""
+    problems: list[str] = []
+    sections: dict[str, list[Section]] = {}
+    for path in build_documents(folder):
+        sections[path.name] = extract(path, path.suffix[1:]).sections
+    for name, want in ((CONTRACT, 12), (DECK, 15)):
+        got = len(sections[name])
+        if got != want:
+            problems.append(f"{name}: {got} pages, not {want}")
+
+    counts = Counter(str(q.group) for q in questions)
+    for group, want in COUNTS.items():
+        if counts[group] != want:
+            problems.append(f"{counts[group]} {group} questions, not {want}")
+    for key, n in Counter(q.key for q in questions).items():
+        if n > 1:
+            problems.append(f"{key}: used {n} times")
+
+    meetings = _fixture_words()
+    for q in questions:
+        if q.group == "document" and (q.document is None or q.answer is None):
+            problems.append(f"{q.key}: needs a document and an answer")
+        if q.group == "absent" and (q.document or q.answer or q.meetings):
+            problems.append(f"{q.key}: an absent question names nothing")
+        if q.group == "meetings":
+            if not q.meetings or not q.keywords:
+                problems.append(f"{q.key}: needs meetings and keywords")
+            elif unknown := [m for m in q.meetings if m not in meetings]:
+                problems.append(f"{q.key}: no meeting {', '.join(unknown)}")
+            elif not shares_keywords(" ".join(meetings[m] for m in q.meetings), q.keywords):
+                problems.append(f"{q.key}: its meetings don't hold its keywords")
+        if (q.document is None) != (q.answer is None):
+            problems.append(f"{q.key}: a document and an answer go together")
+        if q.document is None or q.answer is None:
+            continue
+        if q.document not in sections:
+            problems.append(f"{q.key}: no document {q.document}")
+            continue
+        for size in SIZES:  # whole in one passage, at each size measured
+            passages = cut(sections[q.document], size=size)
+            if not any(q.answer in flat(p.text) for p in passages):
+                problems.append(f"{q.key}: {q.answer!r} is in no {size}-character passage")
+    return problems
+
+
+@contextmanager
+def passage_size(size: int) -> Iterator[None]:
+    """The reader cutting passages of `size` characters; PASSAGE_CHARS itself is not changed."""
+    names = vars(reader_module)  # the reader calls its own `cut` with no size
+    real = names["cut"]
+    names["cut"] = functools.partial(real, size=size)
+    try:
+        yield
+    finally:
+        names["cut"] = real
+
+
+@contextmanager
+def floor_at(floor: float) -> Iterator[None]:
+    """Search keeping only passages of at least this cosine."""
+    real = search_module.PASSAGE_MIN_COSINE
+    search_module.PASSAGE_MIN_COSINE = floor
+    try:
+        yield
+    finally:
+        search_module.PASSAGE_MIN_COSINE = real
+
+
+def open_library(
+    root: Path, llm: LlmSettings, provider: LlmProvider, *, size: int = PASSAGE_CHARS
+) -> DocumentService:
+    """A data folder at `root` with the four documents added and read, as the app does it, on
+    this thread. Every document must be embedded: words alone would not measure the search."""
+    paths = AppPaths.under(root)
+    paths.ensure()
+    with closing(connect(paths.db_path)) as conn:
+        migrate(conn)
+    service = DocumentService(
+        paths=paths,
+        emit=lambda event, payload: None,
+        llm=lambda: llm,
+        recording_busy=lambda: False,
+        note_busy=lambda: False,
+        provider_factory=lambda settings: provider,
+        start_reader=False,
+    )
+    added = service.add([str(p) for p in build_documents(root / "files")])
+    if added["refused"]:
+        raise RuntimeError(f"documents refused: {added['refused']}")
+    with passage_size(size):
+        for doc_id in added["added"]:
+            with closing(connect(paths.db_path)) as conn:
+                doc = DocumentStore(conn).get(doc_id)
+            assert doc is not None
+            service.reader.read_one(doc)
+    with closing(connect(paths.db_path)) as conn:
+        unread = [
+            d.name
+            for d in DocumentStore(conn).list()
+            if d.state != "ready" or d.embed_model != llm.embedding_model
+        ]
+    if unread:
+        raise RuntimeError(f"not read and embedded (is Ollama up?): {', '.join(unread)}")
+    return service
+
+
+def _new_run(name: str) -> Path:
+    return RUNS / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}"
+
+
+@dataclass(frozen=True)
+class FloorScore:
+    floor: float
+    hits: int  # document questions whose right passage is kept
+    empties: int  # absent questions with no passage kept
+
+
+def best_floor(scores: Sequence[FloorScore]) -> tuple[FloorScore, bool]:
+    """The floor to use, and whether it meets the targets: among the floors that do, the most
+    empties and then the most hits; with none, the most of both together. Of equal floors, the
+    middle one, which has the most room on either side."""
+    meeting = [s for s in scores if s.hits >= HITS_TARGET and s.empties >= EMPTY_TARGET]
+
+    def rank(s: FloorScore) -> tuple[int, int]:
+        return (s.empties, s.hits) if meeting else (s.hits + s.empties, s.empties)
+
+    pool = meeting or list(scores)
+    top = max(rank(s) for s in pool)
+    tied = [s for s in pool if rank(s) == top]
+    return tied[len(tied) // 2], bool(meeting)
+
+
+def is_right(question: Question, name: str, text: str) -> bool:
+    return name == question.document and str(question.answer) in flat(text)
+
+
+def measure_floor(
+    service: DocumentService, embedder: Embedder, floor: float
+) -> tuple[FloorScore, list[str]]:
+    """The score at one floor, over the passages an answer would be given (fit_passages), and
+    the keys of the questions it gets wrong."""
+    hits = empties = 0
+    misses: list[str] = []
+    with floor_at(floor):
+        for q in QUESTIONS:
+            if q.group == "meetings":
+                continue
+            kept = fit_passages(service.index.search(q.text, embedder))
+            if q.group == "absent":
+                right = not kept
+                empties += right
+            else:
+                right = any(is_right(q, h.name, h.text) for h in kept)
+                hits += right
+            if not right:
+                misses.append(q.key)
+    return FloorScore(floor, hits, empties), misses
+
+
+def run_retrieval(
+    sizes: Sequence[int], base: LlmSettings, provider: LlmProvider | None = None
+) -> int:
+    llm = assistant_settings(base)
+    provider = provider or OllamaProvider(llm)
+    current = search_module.PASSAGE_MIN_COSINE
+    for size in sizes:
+        root = _new_run(f"retrieval-{size}")
+        service = open_library(root, llm, provider, size=size)
+        embedder = Embedder(provider, llm.embedding_model)
+        measured = [measure_floor(service, embedder, f) for f in FLOORS]
+        best, met = best_floor([score for score, _ in measured])
+        with closing(connect(AppPaths.under(root).db_path)) as conn:
+            passages = len(DocumentStore(conn).vectors(llm.embedding_model)[0])
+        print(f"== passages of {size} characters ({passages}), {llm.embedding_model}")
+        for title, (score, misses) in (
+            (f"current floor {current:.2f}", measure_floor(service, embedder, current)),
+            (f"best floor {best.floor:.2f}", measured[FLOORS.index(best.floor)]),
+        ):
+            print(f"{title}: hits {score.hits}/25, empties {score.empties}/5")
+            print(f"  wrong: {' '.join(misses) or 'none'}")
+        if not met:
+            print(f"  no floor gives hits >= {HITS_TARGET}/25 with empties >= {EMPTY_TARGET}/5")
+        for score, _ in measured[::5]:
+            print(f"  floor {score.floor:.2f}: hits {score.hits}, empties {score.empties}")
+        with floor_at(-1.0):
+            for q in QUESTIONS:
+                if q.group == "meetings":
+                    continue
+                found = service.index.search(q.text, embedder)
+                if q.group == "absent":
+                    cosines = [h.cosine for h in found if h.cosine is not None]
+                    label = "nearest"
+                else:
+                    cosines = [
+                        h.cosine
+                        for h in found
+                        if h.cosine is not None and is_right(q, h.name, h.text)
+                    ]
+                    label = "right passage"
+                print(f"  {q.key} {label} {f'{max(cosines):.3f}' if cosines else '-'}")
+    return 0
+
+
+def _ask(
+    service: DocumentService | None,
+    db: Path,
+    llm: LlmSettings,
+    provider: LlmProvider,
+    embedder: Embedder,
+    question: str,
+) -> tuple[Outcome, float]:
+    """One My meetings question in a chat of its own, and the seconds until its answer."""
+    chats = MemoryChats()
+    chat = chats.create(mode="meetings", title="Bake-off")
+    deps = Deps(
+        provider=provider,
+        connect=lambda: connect(db),
+        llm=llm,
+        embedder=embedder,
+        now=lambda: NOW,
+        documents=None if service is None else service.index,
+    )
+    started = time.perf_counter()
+    outcome = run_reply(
+        deps,
+        chat,
+        [],
+        Request(mode="meetings", text=question),
+        on_stage=lambda stage, n, kind: None,
+        on_delta=lambda text, thinking: None,
+        on_fold=lambda summary, upto: None,
+        cancel=Cancel(),
+    )
+    return outcome, time.perf_counter() - started
+
+
+def _print_answer(
+    q: Question, outcome: Outcome, seconds: float, keys: dict[str, str], without: float
+) -> None:
+    print(
+        f"\n{q.key} {q.text}\n  expect: {q.answer or '-'}"
+        f"{f' [{q.document}]' if q.document else ''}"
+        f"{f' meetings {chr(44).join(q.meetings)}' if q.meetings else ''}"
+        f"\n  got: {outcome.kind} {outcome.state} {outcome.reason or ''}"
+        f" {seconds:.2f} s (without documents {without:.2f} s), dropped {outcome.dropped}"
+    )
+    for point in (outcome.answer or {}).get("points") or []:
+        cites = [keys.get(m, m) for m in point["meeting_ids"]]
+        cites += [
+            f"{p['name']} · {place(p['ext'], p['page'], p['heading'], p['part'])}"
+            for p in point.get("passages", [])
+        ]
+        print(f"  - {point['text']}  <{' | '.join(cites) or 'no citation'}>")
+
+
+def run_answers(model: str, base: LlmSettings, provider: LlmProvider | None = None) -> int:
+    """Every question through run_reply: first with no documents, for the time, then with them.
+    A grounded answer is not streamed, so its first word comes when the whole answer does."""
+    llm = assistant_settings(base.model_copy(update={"model": model}))
+    provider = provider or OllamaProvider(llm)
+    root = _new_run("answers")
+    paths = AppPaths.under(root)
+    paths.ensure()
+    with closing(connect(paths.db_path)) as conn:
+        migrate(conn)
+        ids = load_fixture(conn, json.loads(FIXTURE.read_text(encoding="utf-8")))
+    keys = {value: key for key, value in ids.items()}
+    service = open_library(root, llm, provider)
+
+    seconds: dict[bool, list[float]] = {}
+    outcomes: list[Outcome] = []
+    for with_documents in (False, True):
+        # an embedder of its own for each pass, so neither gets the other's vectors for free
+        embedder = Embedder(provider, llm.embedding_model)
+        library = service if with_documents else None
+        _ask(library, paths.db_path, llm, provider, embedder, "Hello")  # warm, not counted
+        seconds[with_documents] = []
+        for q in QUESTIONS:
+            outcome, took = _ask(library, paths.db_path, llm, provider, embedder, q.text)
+            seconds[with_documents].append(took)
+            if with_documents:
+                outcomes.append(outcome)
+                _print_answer(q, outcome, took, keys, seconds[False][len(outcomes) - 1])
+            else:
+                print(f"without documents: {q.key} {outcome.state} {took:.2f} s")
+    print(f"\n== {model}, floor {search_module.PASSAGE_MIN_COSINE:.2f}, now = {NOW:%Y-%m-%d %H:%M}")
+    print("judge by hand: does each kept point say what it cites?")
+    print(f"states: {dict(Counter(o.state for o in outcomes))}")
+    for with_documents, label in ((False, "without documents"), (True, "with documents")):
+        took_all = seconds[with_documents]
+        print(
+            f"first-word seconds {label}: median {statistics.median(took_all):.2f},"
+            f" worst {max(took_all):.2f} ({len(took_all)})"
+        )
+    return 0
+
+
+def run_speed(base: LlmSettings, provider: LlmProvider | None = None) -> int:
+    """Pages a minute reading the made-up PDF: the text alone, then as the app reads it, with
+    its passages embedded."""
+    root = _new_run("speed")
+    pdf = build_documents(root / "files")[0]
+    times = []
+    for _ in range(5):
+        started = time.perf_counter()
+        pages = extract(pdf, "pdf").pages
+        times.append(time.perf_counter() - started)
+    text_s = statistics.median(times)
+    print(f"text alone: {pages} pages in {text_s:.3f} s, {pages * 60 / text_s:,.0f} pages a minute")
+    llm = assistant_settings(base)
+    provider = provider or OllamaProvider(llm)
+    try:
+        provider.embed(llm.embedding_model, ["Hello"])  # load the model first
+    except LlmError as exc:
+        print(f"with embedding: not measured ({type(exc).__name__})")
+        return 1
+    paths = AppPaths.under(root)
+    paths.ensure()
+    with closing(connect(paths.db_path)) as conn:
+        migrate(conn)
+    service = DocumentService(
+        paths=paths,
+        emit=lambda event, payload: None,
+        llm=lambda: llm,
+        recording_busy=lambda: False,
+        note_busy=lambda: False,
+        provider_factory=lambda settings: provider,
+        start_reader=False,
+    )
+    (doc_id,) = service.add([str(pdf)])["added"]
+    with closing(connect(paths.db_path)) as conn:
+        doc = DocumentStore(conn).get(doc_id)
+    assert doc is not None
+    started = time.perf_counter()
+    service.reader.read_one(doc)
+    took = time.perf_counter() - started
+    with closing(connect(paths.db_path)) as conn:
+        done = DocumentStore(conn).get(doc_id)
+    if done is None or done.embed_model != llm.embedding_model:
+        print("with embedding: not measured (the passages were not embedded)")
+        return 1
+    print(f"with embedding: {pages} pages in {took:.2f} s, {pages * 60 / took:,.0f} pages a minute")
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    safe_console()
+    parser = argparse.ArgumentParser(description="Document search's bake-off")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true", help="check the specs; no Ollama")
+    mode.add_argument("--retrieval", action="store_true", help="is the right passage kept?")
+    mode.add_argument("--answers", metavar="MODEL", help="answer every question with this model")
+    mode.add_argument("--speed", action="store_true", help="pages a minute reading the PDF")
+    parser.add_argument(
+        "--size", type=int, nargs="+", default=[PASSAGE_CHARS], help="passage characters"
+    )
+    parser.add_argument("--ollama-url", default=LlmSettings().ollama_url, help="another Ollama")
+    args = parser.parse_args(argv)
+    base = LlmSettings(ollama_url=args.ollama_url)
+    if args.check:
+        problems = check(_new_run("check") / "files")
+        counts = Counter(q.group for q in QUESTIONS)
+        print(f"{len(QUESTIONS)} questions: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+        print(f"{len(DOCUMENTS)} documents built and read")
+        for problem in problems:
+            print(f"  {problem}")
+        return 1 if problems else 0
+    if args.retrieval:
+        return run_retrieval(args.size, base)
+    if args.answers:
+        return run_answers(args.answers, base)
+    return run_speed(base)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
