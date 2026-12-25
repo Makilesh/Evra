@@ -5,6 +5,7 @@ import {
   setApiForTests,
   type ChatMessage,
   type ChatSummary,
+  type CitedPassage,
   type EvraApi,
   type ItemStatus,
   type OpenChat,
@@ -540,4 +541,119 @@ it("an Ollama that doesn't start says so, and asks nothing", async () => {
   await userEvent.click(within(answer).getByRole("button", { name: "Start Ollama" }));
   expect(await within(answer).findByText("Ollama didn't start. Start it from the system tray, then try again.")).toBeInTheDocument();
   expect(api.ask_assistant).not.toHaveBeenCalled();
+});
+
+const PASSAGE = {
+  document_id: "doc1",
+  chunk_id: "k1",
+  name: "Launch plan.pdf",
+  ext: "pdf",
+  page: 4,
+  heading: "",
+  part: 2,
+  text: "The launch moves to October 14.",
+  removed: false,
+};
+
+/** An answer whose one point cites these passages and no meeting. */
+async function citing(passages: CitedPassage[], overrides: Partial<EvraApi> = {}) {
+  const question = asked("q1", "What does the plan say?");
+  const answer = answered({
+    id: "a1",
+    coverage: { ...NOTES, documents: 1 },
+    points: [{ text: "The launch moves.", meetings: [], lines: [], passages }],
+  });
+  const api = await openChat(meetingsChat(question, answer), overrides);
+  return { api, shown: () => exchange(question.text) };
+}
+
+it.each([
+  ["a PDF's page", { ext: "pdf", page: 4 }, "p. 4"],
+  ["a slide", { ext: ".PPTX", page: 7 }, "slide 7"],
+  ["a Word file's last heading", { ext: "docx", page: null, heading: "Plan \u203a Dates" }, "Dates"],
+  ["a Markdown file's heading", { ext: "md", page: null, heading: "Dates" }, "Dates"],
+  ["a Word file without a heading", { ext: "docx", page: null }, "Part 2"],
+  ["a PDF without a page", { ext: "pdf", page: null, heading: "Dates" }, "Part 2"],
+])("a passage chip names its place: %s", async (_, fields, place) => {
+  const { shown } = await citing([{ ...PASSAGE, ...fields }]);
+  expect(within(shown()).getByRole("button", { name: `Launch plan.pdf · ${place}` })).toHaveAttribute("aria-expanded", "false");
+});
+
+it("a passage chip opens its passage and its file, and closes again", async () => {
+  const { api, shown } = await citing([PASSAGE]);
+  const chip = within(shown()).getByRole("button", { name: "Launch plan.pdf · p. 4" });
+  expect(shown()).not.toHaveTextContent(PASSAGE.text);
+  expect(within(shown()).queryByRole("button", { name: "Open file" })).toBeNull();
+
+  await userEvent.click(chip);
+  expect(chip).toHaveAttribute("aria-expanded", "true");
+  expect(shown()).toHaveTextContent(PASSAGE.text);
+  await userEvent.click(within(shown()).getByRole("button", { name: "Open file" }));
+  expect(api.open_document).toHaveBeenCalledWith("doc1");
+  expect(shown()).not.toHaveTextContent(strings.documentNotOpened);
+
+  await userEvent.click(chip);
+  expect(shown()).not.toHaveTextContent(PASSAGE.text);
+});
+
+it("says when a passage's file couldn't be opened", async () => {
+  const { shown } = await citing([PASSAGE], { open_document: vi.fn(async () => ({ ok: false })) });
+  await userEvent.click(within(shown()).getByRole("button", { name: "Launch plan.pdf · p. 4" }));
+  await userEvent.click(within(shown()).getByRole("button", { name: "Open file" }));
+  expect(await within(shown()).findByText(strings.documentNotOpened)).toBeInTheDocument();
+});
+
+it("a removed passage says so and offers no file", async () => {
+  const { shown } = await citing([{ ...PASSAGE, text: null, removed: true }]);
+  expect(shown()).toHaveTextContent("Removed document");
+  expect(shown()).not.toHaveTextContent("Launch plan.pdf");
+  expect(within(shown()).queryByRole("button", { name: "Removed document" })).toBeNull();
+  expect(within(shown()).queryByRole("button", { name: "Open file" })).toBeNull();
+});
+
+it("shows passage chips after a point's meetings", async () => {
+  const question = asked("q1", "What about the launch?");
+  const meetings = [{ id: "m1", title: "Weekly 1:1", started_at: MEETING.started_at }];
+  const answer = answered({ id: "a1", coverage: NOTES, points: [{ text: "Launch moves.", meetings, lines: [], passages: [PASSAGE] }] });
+  await openChat(meetingsChat(question, answer));
+  const names = within(exchange(question.text))
+    .getAllByRole("button")
+    .map((button) => button.textContent);
+  expect(names.indexOf("Launch plan.pdf · p. 4")).toBe(names.indexOf(`Weekly 1:1 · ${DAY}`) + 1);
+});
+
+it.each([
+  ["notes alone", NOTES, "Searched 9 meetings · 1–30 Nov · read 3 notes"],
+  ["notes and documents", { ...NOTES, documents: 2 }, "Searched 9 meetings and 2 documents · 1–30 Nov · read 3 notes"],
+  [
+    "lines and a document",
+    { ...NOTES, read: 1, source: "lines" as const, documents: 1 },
+    "Searched 9 meetings and 1 document · 1–30 Nov · read lines from 1 meeting",
+  ],
+  ["passages alone", { ...NOTES, read: 0, source: "passages" as const, documents: 2 }, "Searched 2 documents"],
+])("the coverage line counts the documents searched: %s", async (_, coverage, line) => {
+  const question = asked("q1", "What about the launch?");
+  await openChat(meetingsChat(question, answered({ id: "a1", coverage, points: [{ text: "Launch moves.", meetings: [], lines: [] }] })));
+  expect(within(exchange(question.text)).getByText(line)).toBeInTheDocument();
+});
+
+it("a passages-only answer's steps and removed points speak of documents", async () => {
+  const question = asked("q1", "What does the plan say?");
+  const coverage = { ...NOTES, read: 0, source: "passages" as const, documents: 2 };
+  const stages = [{ stage: "reading" as const, count: 0 }];
+  await openChat(meetingsChat(question, answered({ id: "a1", coverage, stages, dropped: 1 })));
+  const shown = exchange(question.text);
+  await userEvent.click(within(shown).getByRole("button", { name: "Steps" }));
+  expect(shown).toHaveTextContent("Reading documents");
+  expect(shown).toHaveTextContent("1 point removed: not in the documents");
+});
+
+it.each([
+  ["meetings and documents", "notes" as const, "Searched 9 meetings and 2 documents, 1–30 Nov: nothing on this."],
+  ["passages alone", "passages" as const, "Searched 2 documents: nothing on this."],
+])("not found says what was searched: %s", async (_, source, line) => {
+  const question = asked("q1", "What about the office move?");
+  const coverage = { ...NOTES, read: 0, source, documents: 2 };
+  await openChat(meetingsChat(question, answered({ id: "a1", state: "not_found", coverage })));
+  expect(within(exchange(question.text)).getByText(line)).toBeInTheDocument();
 });

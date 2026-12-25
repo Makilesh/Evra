@@ -39,8 +39,13 @@ const skipReason = (why: string) => SKIP_REASONS[why] ?? "something went wrong r
 
 const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** What an Assistant answer read: meetings' notes, or their lines (a detail). */
-type Source = "notes" | "lines";
+/** What an Assistant answer read: meetings' notes, their lines (a detail), or documents' passages
+ *  alone. */
+type Source = "notes" | "lines" | "passages";
+
+/** "9 meetings", or "9 meetings and 2 documents" when documents were searched too. */
+const searchedCount = (meetings: number, documents: number) =>
+  `${counted(meetings, "meeting")}${documents > 0 ? ` and ${counted(documents, "document")}` : ""}`;
 
 const DOCUMENT_TYPES: Record<DocumentInfo["ext"], string> = {
   pdf: "PDF",
@@ -92,6 +97,8 @@ function assistantStage(stage: Stage, count: number | null, source: Source): str
     case "searching":
       return count === null ? "Looking it up" : `Looking up ${counted(count, "source")}`;
     case "reading":
+      // no meeting read: the answer rests on documents alone
+      if (source === "passages" || count === 0) return "Reading documents";
       if (count === null) return "Reading notes";
       return source === "lines" ? `Reading lines from ${counted(count, "meeting")}` : `Reading ${counted(count, "note")}`;
     case "checking":
@@ -308,12 +315,18 @@ export const strings = {
   answerReady: "Answer ready",
   assistantStage,
   steps: "Steps",
-  coverage: (searched: number, range: string, read: number, source: Source) =>
-    source === "lines"
-      ? `Searched ${counted(searched, "meeting")} · ${range} · read lines from ${counted(read, "meeting")}`
-      : `Searched ${counted(searched, "meeting")} · ${range} · read ${counted(read, "note")}`,
+  coverage: (searched: number, range: string, read: number, source: Source, documents = 0) => {
+    if (source === "passages") return `Searched ${counted(documents, "document")}`;
+    const what = source === "lines" ? `read lines from ${counted(read, "meeting")}` : `read ${counted(read, "note")}`;
+    return `Searched ${searchedCount(searched, documents)} · ${range} · ${what}`;
+  },
   allDates: "all dates",
-  notFound: (searched: number, range: string) => `Searched ${counted(searched, "meeting")}, ${range}: nothing on this.`,
+  notFound: (searched: number, range: string, source: Source = "notes", documents = 0) =>
+    source === "passages"
+      ? `Searched ${counted(documents, "document")}: nothing on this.`
+      : `Searched ${searchedCount(searched, documents)}, ${range}: nothing on this.`,
+  removedDocument: "Removed document",
+  openFile: "Open file",
   askInGeneral: "Ask in General",
   askMyMeetings: "Ask My meetings instead",
   notInMeetings: "This isn't in your meetings.",
@@ -363,7 +376,9 @@ export const strings = {
   declineMood: `${APP} doesn't guess how people felt. Ask what was said, and you'll get their words.`,
   declinePerformance: `${APP} doesn't build a case about a person from meetings.`,
   pointsRemoved: (n: number, source: Source) =>
-    `${counted(n, "point")} removed: ${source === "lines" ? "not in what was said" : "not in the notes"}`,
+    `${counted(n, "point")} removed: ${
+      source === "lines" ? "not in what was said" : source === "passages" ? "not in the documents" : "not in the notes"
+    }`,
   answerRemoved: "An answer that used a deleted meeting was removed",
   cpuSlow: "The model is partly on the CPU, so answers will be slow.",
   stopped: "Stopped",

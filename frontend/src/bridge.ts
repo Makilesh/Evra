@@ -327,11 +327,27 @@ export interface AnswerList {
   rows: string[] | RecordRow[] | MeetingSummary[];
 }
 
-/** A checked point of a topic, detail or catch-up answer, with the meetings and lines it cites. */
+/** A document passage a point cites. `text` is null and `removed` true once its document is gone. */
+export interface CitedPassage {
+  document_id: string;
+  chunk_id: string;
+  name: string;
+  ext: string;
+  page: number | null;
+  heading: string;
+  part: number;
+  text: string | null;
+  removed: boolean;
+}
+
+/** A checked point of a topic, detail or catch-up answer, with the meetings, lines and passages it
+ *  cites. */
 export interface AnswerPoint {
   text: string;
   meetings: { id: string; title: string; started_at: number }[];
   lines: { utterance_id: string; meeting_id: string; start_ms: number; speaker: string; text: string }[];
+  /** Missing on answers stored before documents. */
+  passages?: CitedPassage[];
 }
 
 export type Choice =
@@ -359,7 +375,16 @@ export interface ChatMessage {
   skipped: { site: string; why: string }[];
   stage: Stage | null;
   stages: { stage: Stage; count: number | null }[];
-  coverage: { searched: number; read: number; from: string | null; to: string | null; source: "notes" | "lines" } | null;
+  /** `documents`: how many documents were searched, only when any were. A "passages" answer read
+   *  no meeting: only documents. */
+  coverage: {
+    searched: number;
+    read: number;
+    from: string | null;
+    to: string | null;
+    source: "notes" | "lines" | "passages";
+    documents?: number;
+  } | null;
   points: AnswerPoint[];
   lists: AnswerList[];
   ask: "who" | "when" | "which_meeting" | null;
