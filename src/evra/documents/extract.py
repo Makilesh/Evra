@@ -202,7 +202,7 @@ def _slide_paths(z: zipfile.ZipFile) -> list[str]:
 def _open_zip(path: Path) -> zipfile.ZipFile:
     try:
         return zipfile.ZipFile(path)
-    except (zipfile.BadZipFile, OSError) as exc:
+    except (zipfile.BadZipFile, OSError, ValueError) as exc:  # ValueError: undecodable name
         raise DocumentError("damaged") from exc
 
 
@@ -247,6 +247,7 @@ def _read_slide(z: zipfile.ZipFile, slide_path: str) -> tuple[str, str]:
 def _extract_pptx(
     path: Path, on_page: Callable[[int, int], None], stop: Callable[[], bool]
 ) -> Extracted:
+    _check_unpacked(path)
     total = _pptx_count(path)
     sections: list[Section] = []
     with _open_zip(path) as z:
@@ -446,6 +447,7 @@ def probe(path: Path, ext: str) -> int:
     if ext == "pdf":
         return len(_open_pdf(path).pages)
     if ext == "pptx":
+        _check_unpacked(path)
         return _pptx_count(path)
     if ext == "docx":
         if not zipfile.is_zipfile(path):

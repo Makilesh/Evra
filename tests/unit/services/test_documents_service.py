@@ -19,7 +19,7 @@ from evra.services.documents import DocumentService
 from evra.store.db import connect
 from evra.store.documents import DocumentStore
 from evra.store.migrate import migrate
-from tools.document_files import make_pdf
+from tools.document_files import make_pdf, make_pptx
 
 TEXT = "Notice period is 30 days for either party."
 
@@ -352,3 +352,17 @@ def test_mark_unreadable_for_another_reason_still_marks_the_copy(
     monkeypatch.setattr(docs, "open", denied, raising=False)
     (doc_id,) = h.svc.add([str(src)])["added"]
     assert _read_mark(_stored(h, doc_id)) == _FALLBACK
+
+
+def test_a_bad_powerpoint_does_not_stop_the_rest_of_the_batch(h: Harness) -> None:
+    bad = make_pptx(h.src / "bad.pptx", [("One", "First slide body.", "")])
+    raw = bytearray(bad.read_bytes())
+    entry = raw.rindex(b"PK\x01\x02")
+    raw[entry + 9] |= 0x08  # the name is flagged UTF-8
+    raw[entry + 46] = 0xFF  # and is not
+    bad.write_bytes(bytes(raw))
+    good = h.src / "good.txt"
+    good.write_text(TEXT, encoding="utf-8")
+    got = h.svc.add([str(bad), str(good)])
+    assert got["refused"] == [{"name": "bad.pptx", "reason": "damaged"}]
+    assert len(got["added"]) == 1

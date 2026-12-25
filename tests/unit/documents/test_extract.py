@@ -383,3 +383,32 @@ def test_pptx_with_a_bzip2_member_is_refused(tmp_path: Path) -> None:
         ex.probe(bad, "pptx")
     assert e.value.code == "damaged"
     assert ex.probe(ok, "pptx") == 3
+
+
+def test_pptx_with_an_undecodable_part_name_is_damaged(tmp_path: Path) -> None:
+    path = make_pptx(tmp_path / "name.pptx", _SLIDES)
+    raw = bytearray(path.read_bytes())
+    entry = raw.rindex(b"PK\x01\x02")
+    raw[entry + 9] |= 0x08  # general purpose flag bit 11: the name is UTF-8
+    raw[entry + 46] = 0xFF  # which this first byte of the name is not
+    path.write_bytes(bytes(raw))
+    with pytest.raises(DocumentError) as e:
+        ex.probe(path, "pptx")
+    assert e.value.code == "damaged"
+
+
+def test_pptx_whose_parts_add_up_too_big_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import zipfile
+
+    monkeypatch.setattr(ex, "_MAX_PART_BYTES", 1024 * 1024)
+    monkeypatch.setattr(ex, "_MAX_UNPACKED_BYTES", 2 * 1024 * 1024)
+    path = make_pptx(tmp_path / "big.pptx", _SLIDES)
+    with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as z:
+        for i in range(3):
+            z.writestr(f"ppt/media/part{i}.bin", b"a" * 900_000)
+    for read in (ex.probe, ex.extract):
+        with pytest.raises(DocumentError) as e:
+            read(path, "pptx")
+        assert e.value.code == "damaged"
