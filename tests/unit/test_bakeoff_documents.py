@@ -33,6 +33,14 @@ def test_check_reports_an_answer_its_document_does_not_hold(tmp_path: Path) -> N
     assert any(p.startswith(f"{wrong.key}: 'seventeen years' is in no") for p in problems)
 
 
+def test_check_reports_an_absent_question_a_document_speaks_of(tmp_path: Path) -> None:
+    near = next(q for q in QUESTIONS if q.group == "absent")
+    spoken = dataclasses.replace(near, never=("service credits",))
+    others = [q for q in QUESTIONS if q is not near]
+    problems = bakeoff.check(tmp_path, [spoken, *others])
+    assert problems == [f"{near.key}: a document holds 'service credits'"]
+
+
 def test_best_floor_takes_the_middle_of_the_floors_that_meet_the_targets() -> None:
     at = bakeoff.FloorScore
     scores = [at(0.3, 25, 1), at(0.4, 24, 5), at(0.5, 24, 5), at(0.6, 24, 5), at(0.7, 10, 5)]

@@ -128,11 +128,19 @@ def check(folder: Path, questions: Sequence[Question] = QUESTIONS) -> list[str]:
             problems.append(f"{key}: used {n} times")
 
     meetings = _fixture_words()
+    everything = " ".join(
+        flat(f"{s.heading} {s.text}") for found in sections.values() for s in found
+    ).lower()
     for q in questions:
         if q.group == "document" and (q.document is None or q.answer is None):
             problems.append(f"{q.key}: needs a document and an answer")
         if q.group == "absent" and (q.document or q.answer or q.meetings):
             problems.append(f"{q.key}: an absent question names nothing")
+        if q.group == "absent" and not q.never:
+            problems.append(f"{q.key}: needs phrases no document holds")
+        for phrase in q.never:
+            if phrase.lower() in everything:
+                problems.append(f"{q.key}: a document holds {phrase!r}")
         if q.group == "meetings":
             if not q.meetings or not q.keywords:
                 problems.append(f"{q.key}: needs meetings and keywords")

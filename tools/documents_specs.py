@@ -443,7 +443,8 @@ class Question:
     """A "document" question is answered by one passage of `document`, holding `answer` word for
     word. A "meetings" one needs the meetings (`meetings`, fixture keys, whose words hold
     `keywords`) and, when it combines them with a document, `document` and `answer` too. An
-    "absent" one is answered by nothing: no passage should be kept."""
+    "absent" one is close to a document's subject but answered nowhere: no passage should be
+    kept. No document holds any of its `never` phrases."""
 
     key: str
     group: Literal["document", "meetings", "absent"]
@@ -452,6 +453,7 @@ class Question:
     answer: str | None = None
     meetings: tuple[str, ...] = ()
     keywords: tuple[str, ...] = ()
+    never: tuple[str, ...] = ()
 
 
 def _doc(key: str, document: str, text: str, answer: str) -> Question:
@@ -469,8 +471,8 @@ def _met(
     return Question(key, "meetings", text, document, answer, meetings, keywords)
 
 
-def _none(key: str, text: str) -> Question:
-    return Question(key, "absent", text)
+def _none(key: str, text: str, *never: str) -> Question:
+    return Question(key, "absent", text, never=never)
 
 
 QUESTIONS: tuple[Question, ...] = (
@@ -689,9 +691,33 @@ QUESTIONS: tuple[Question, ...] = (
         ("m7",),
         ("indexer", "feature flag"),
     ),
-    _none("x01", "What does the parental leave policy say?"),
-    _none("x02", "When is the office move?"),
-    _none("x03", "Which espresso machine did we buy?"),
-    _none("x04", "What are the prizes for the company hackathon?"),
-    _none("x05", "Which colours does the new logo use?"),
+    # Near misses: each on a document's own subject, in its words, and answered nowhere.
+    _none(
+        "x01",
+        "What penalty does the monitoring provider pay if the onboarding help is delivered late?",
+        "penalty",
+        "late delivery",
+    ),
+    _none("x02", "How much is the Tallyfern enterprise plan for each host?", "enterprise"),
+    _none(
+        "x03",
+        "What is the largest amount a single payment can be in the payments API?",
+        "largest amount",
+        "maximum amount",
+        "per payment",
+    ),
+    _none(
+        "x04",
+        "How many weeks of parental leave does the team get?",
+        "parental",
+        "maternity",
+        "paternity",
+    ),
+    _none(
+        "x05",
+        "What is the daily meal allowance when travelling for work?",
+        "meal",
+        "travel",
+        "per diem",
+    ),
 )
