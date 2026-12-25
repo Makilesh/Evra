@@ -5,8 +5,10 @@ import type {
   AskFailureReason,
   AskRefusal,
   AssistantRefusal,
+  DocumentInfo,
   EngineKind,
   NoteFailureReason,
+  RefusalCode,
   SetupFailure,
   SetupRefusal,
   SetupStepKind,
@@ -41,6 +43,35 @@ const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? 
 type Source = "notes" | "lines";
 
 /** What a list answer counts, one and many. */
+const DOCUMENT_TYPES: Record<DocumentInfo["ext"], string> = {
+  pdf: "PDF",
+  docx: "Word",
+  pptx: "PowerPoint",
+  md: "Markdown",
+  txt: "Text",
+};
+
+/** "120 pages", "14 slides": a PowerPoint file counts slides. */
+const pagesOf = (n: number, ext: DocumentInfo["ext"]) => counted(n, ext === "pptx" ? "slide" : "page");
+
+/** Why a document couldn't be read, after "Couldn't read: ". */
+const DOCUMENT_FAILURES: Record<string, string> = {
+  no_text: "there's no text in it to read",
+  locked: "it's protected by a password",
+  damaged: "the file may be damaged",
+};
+
+/** Why a file was not added, one plain line each. */
+const DOCUMENT_REFUSALS: Record<RefusalCode, (name: string) => string> = {
+  wrong_type: (name) => `${name} isn't a file ${APP} can read. Add a PDF, Word, PowerPoint, Markdown or text file.`,
+  too_big: (name) => `${name} is over 50 MB.`,
+  too_many_pages: (name) => `${name} has more than 2,000 pages.`,
+  locked: (name) => `${name} is protected by a password.`,
+  damaged: (name) => `${name} couldn't be opened. It may be damaged.`,
+  duplicate: (name) => `${name} is already in your documents.`,
+  full: (name) => `${name} wasn't added: ${APP} keeps up to 200 documents. Remove one first.`,
+};
+
 const LISTED: Record<AnswerList["what"], [string, string]> = {
   promises: ["open promise", "open promises"],
   decisions: ["decision", "decisions"],
@@ -522,6 +553,33 @@ export const strings = {
   micCantOpen: `${APP} couldn't open this microphone.`,
   micCantOpenHint: "Choose another one, or check that Windows lets desktop apps use the microphone.",
   openMicSettings: "Open microphone settings",
+  // --- The Documents page ---
+  documents: "Documents",
+  documentsShortcut: "Ctrl D",
+  addFiles: "Add files",
+  documentsEmpty:
+    "Add documents for the Assistant to search alongside your meetings: PDF, Word, PowerPoint, Markdown or text files.",
+  /** A row's meta line: its type, its pages or slides (none for Word, Markdown, text), when added. */
+  documentType: (ext: DocumentInfo["ext"]) => DOCUMENT_TYPES[ext],
+  documentPages: (n: number, ext: DocumentInfo["ext"]) => pagesOf(n, ext),
+  addedOn: (day: string) => `Added ${day}`,
+  documentWaiting: "Waiting",
+  documentReading: "Reading",
+  documentReadingAt: (done: number, total: number, ext: DocumentInfo["ext"]) =>
+    `Reading · ${ext === "pptx" ? "slide" : "page"} ${done} of ${total}`,
+  documentUnderstanding: (percent: number) => `Understanding ${percent}%`,
+  documentReady: "Ready",
+  documentReadySkipped: (n: number, ext: DocumentInfo["ext"]) => `Ready, ${pagesOf(n, ext)} skipped`,
+  documentFailed: (reason: string | null) => `Couldn't read: ${DOCUMENT_FAILURES[reason ?? ""] ?? DOCUMENT_FAILURES.damaged}`,
+  documentWordsOnly: "Search by words only until the AI engine runs",
+  documentUpdating: "Updating for the new AI model",
+  openDocument: "Open",
+  openDocumentLabel: (name: string) => `Open ${name}`,
+  removeDocument: "Remove",
+  removeDocumentLabel: (name: string) => `Remove ${name}`,
+  removed: "Removed",
+  documentNotOpened: `${APP} couldn't open it. Remove it and add the file again.`,
+  documentRefused: (name: string, reason: RefusalCode) => DOCUMENT_REFUSALS[reason](name),
 };
 
 /** A download size in plain units: "740 MB", "9.9 GB", "120 GB" (decimal, as models are published). */

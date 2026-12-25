@@ -589,6 +589,50 @@ export interface NoteModels {
   models: string[];
 }
 
+// --- Documents (evra.services.documents): the owner's files the Assistant searches too ---
+
+/** Why a file was not added. */
+export type RefusalCode = "wrong_type" | "too_big" | "too_many_pages" | "locked" | "damaged" | "duplicate" | "full";
+
+/** A document as `list_documents` gives it, newest first, field for field. */
+export interface DocumentInfo {
+  id: string;
+  /** The file's own name, as it was added. */
+  name: string;
+  ext: "pdf" | "docx" | "pptx" | "md" | "txt";
+  /** Pages (PDF) or slides (PowerPoint); 0 for Word, Markdown and text. */
+  pages: number;
+  skipped_pages: number;
+  state: "waiting" | "reading" | "ready" | "failed";
+  /** Only when failed: "no_text", "locked" or "damaged". */
+  reason: string | null;
+  added_at: number;
+  /** Ready, but searched by its words only: the AI engine hasn't read it yet. */
+  words_only: boolean;
+  /** Ready, read by another embedding model than the one set now: being read again. */
+  updating: boolean;
+}
+
+/** A file the picker gave that was not added, by its name. */
+export interface RefusedFile {
+  name: string;
+  reason: RefusalCode;
+}
+
+/** The picker's files: the new documents' ids, and those refused. Both empty when cancelled. */
+export interface AddDocumentsReply {
+  added: string[];
+  refused: RefusedFile[];
+}
+
+/** A document being read: its pages (or slides) read, then its passages understood. */
+export interface DocumentProgress {
+  id: string;
+  stage: "reading" | "understanding";
+  done: number;
+  total: number;
+}
+
 export interface EvraApi {
   ping(message: string): Promise<PingReply>;
   app_info(): Promise<AppInfo>;
@@ -680,6 +724,14 @@ export interface EvraApi {
   stop_mic_check(): Promise<OkReply>;
   /** Windows' microphone privacy page, where a blocked microphone is allowed again. */
   open_mic_settings(): Promise<OkReply>;
+  /** Every document, newest first. */
+  list_documents(): Promise<DocumentInfo[]>;
+  /** Opens Windows' file picker and adds what is chosen; followed by `documents.updated`. */
+  add_documents(): Promise<AddDocumentsReply>;
+  /** For good; a document being read stops first. Followed by `documents.updated`. */
+  remove_document(documentId: string): Promise<OkReply>;
+  /** Evra's copy, in the program Windows uses for its type. */
+  open_document(documentId: string): Promise<OkReply>;
 }
 
 type Handler = (payload: unknown) => void;

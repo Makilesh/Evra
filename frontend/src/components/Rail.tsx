@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type ReactNode, type Ref } from "react";
 import type { Levels, MicList, RecordingPhase, RecordingState } from "@/bridge";
 import { Banner } from "@/components/Banner";
-import { ChatIcon, ChevronIcon, PromisesIcon, SettingsIcon } from "@/components/icons";
+import { ChatIcon, ChevronIcon, DocumentIcon, PromisesIcon, SettingsIcon } from "@/components/icons";
 import { LevelMeter } from "@/components/LevelMeter";
 import { Wordmark } from "@/components/Wordmark";
 import { formatClock } from "@/format";
@@ -9,7 +9,7 @@ import { strings } from "@/strings";
 import type { StartError } from "@/useEvra";
 
 /** What the pad shows. */
-export type Page = "meeting" | "settings" | "promises" | "assistant";
+export type Page = "meeting" | "settings" | "promises" | "assistant" | "documents";
 
 interface RailProps {
   appName: string;
@@ -175,6 +175,19 @@ export function Rail({
           {strings.assistant}
           <span aria-hidden="true" className="kbd ml-auto font-medium max-[860px]:hidden short:hidden">
             {strings.assistantShortcut}
+          </span>
+        </button>
+        {/* Right under the Assistant, whose My meetings answers search the documents too. */}
+        <button
+          type="button"
+          onClick={() => onOpenPage("documents")}
+          aria-current={page === "documents" ? "page" : undefined}
+          className={RAIL_LINK}
+        >
+          <DocumentIcon />
+          {strings.documents}
+          <span aria-hidden="true" className="kbd ml-auto font-medium max-[860px]:hidden short:hidden">
+            {strings.documentsShortcut}
           </span>
         </button>
       </div>

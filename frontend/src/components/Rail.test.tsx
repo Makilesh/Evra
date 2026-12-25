@@ -81,6 +81,23 @@ it("marks the Assistant while it is the open page", () => {
   expect(screen.getByRole("button", { name: "Assistant" })).toHaveAttribute("aria-current", "page");
 });
 
+it("opens Documents from right under the Assistant, its chord shown as the Assistant shows its own", async () => {
+  const props = rail({ state: "idle" });
+  const link = screen.getByRole("button", { name: "Documents" });
+  expect(link).not.toHaveAttribute("aria-current");
+  const assistant = screen.getByRole("button", { name: "Assistant" });
+  expect(assistant.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(link).getByText("Ctrl D")).toHaveAttribute("aria-hidden", "true");
+  await userEvent.click(link);
+  expect(props.onOpenPage).toHaveBeenCalledWith("documents");
+});
+
+it("marks Documents while it is the open page", () => {
+  rail({ state: "idle" }, { page: "documents" });
+  expect(screen.getByRole("button", { name: "Documents" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("button", { name: "Assistant" })).not.toHaveAttribute("aria-current");
+});
+
 it("draws the app name in the icon's brush lettering and says that everything stays on this PC", () => {
   rail({ state: "idle" }, { webAnswers: false });
   const wordmark = screen.getByRole("img", { name: "Evra" }); // read out as the name

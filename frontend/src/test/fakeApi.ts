@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import type {
   ChatMessage,
   ChatSummary,
+  DocumentInfo,
   EvraApi,
   MeetingDetail,
   MeetingSummary,
@@ -102,6 +103,20 @@ export const STARTERS: Starters = {
   open_from_last: { id: "p1", name: "Priya" },
 };
 
+/** A PDF read through, added on the tests' today. */
+export const DOCUMENT: DocumentInfo = {
+  id: "d1",
+  name: "Pricing.pdf",
+  ext: "pdf",
+  pages: 12,
+  skipped_pages: 0,
+  state: "ready",
+  reason: null,
+  added_at: new Date(2026, 11, 6, 9, 30).getTime(),
+  words_only: false,
+  updating: false,
+};
+
 export const SETTINGS: SettingsInfo = {
   theme: "light",
   note_model: "gemma4:12b",
@@ -197,6 +212,11 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     set_web_answers: vi.fn(async () => ({ ok: true })),
     guess_owner_name: vi.fn(async () => ({ name: "" })),
     choose_mic: vi.fn(async () => ({ ok: true })),
+    list_documents: vi.fn(async () => []),
+    // The picker cancelled, unless a test says otherwise.
+    add_documents: vi.fn(async () => ({ added: [], refused: [] })),
+    remove_document: vi.fn(async () => ({ ok: true })),
+    open_document: vi.fn(async () => ({ ok: true })),
     check_mic: vi.fn(async () => ({ ok: true })),
     stop_mic_check: vi.fn(async () => ({ ok: true })),
     open_mic_settings: vi.fn(async () => ({ ok: true })),
