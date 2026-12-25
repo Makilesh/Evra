@@ -3,6 +3,7 @@ are well formed, the floor is chosen by the plan's targets, and the modes that n
 through with a fake one."""
 
 import dataclasses
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,7 @@ def test_retrieval_runs_at_each_size_and_leaves_the_defaults(
     out = capsys.readouterr().out
     assert "passages of 1600 characters" in out
     assert "passages of 500 characters" in out
+    assert len(set(re.findall(r"characters \((\d+)\)", out))) == 2  # the size reached the reader
     assert "/25, empties" in out
     assert (search.PASSAGE_MIN_COSINE, bakeoff.reader_module.cut) == before
 

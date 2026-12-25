@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import functools
 import json
+import logging
 import statistics
 import sys
 import textwrap
@@ -23,6 +24,8 @@ from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+
+import structlog
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # `tools` when run as a script
 
@@ -265,6 +268,9 @@ def measure_floor(
             if q.group == "meetings":
                 continue
             kept = fit_passages(service.index.search(q.text, embedder))
+            # a failed embed falls back to words with only an info line, which is hidden here
+            if any(h.cosine is None for h in kept):
+                raise RuntimeError(f"{q.key}: the question was not embedded (is Ollama up?)")
             if q.group == "absent":
                 right = not kept
                 empties += right
@@ -308,7 +314,7 @@ def run_retrieval(
                 found = service.index.search(q.text, embedder)
                 if q.group == "absent":
                     cosines = [h.cosine for h in found if h.cosine is not None]
-                    label = "nearest"
+                    label = "nearest of those found"
                 else:
                     cosines = [
                         h.cosine
@@ -411,7 +417,7 @@ def run_answers(model: str, base: LlmSettings, provider: LlmProvider | None = No
             f"first-word seconds {label}: median {statistics.median(took_all):.2f},"
             f" worst {max(took_all):.2f} ({len(took_all)})"
         )
-    return 0
+    return 1 if any(o.state == "failed" for o in outcomes) else 0
 
 
 def run_speed(base: LlmSettings, provider: LlmProvider | None = None) -> int:
@@ -492,4 +498,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # one `documents_searched` line a search would bury the results: warnings and up only
+    structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(logging.WARNING))
     sys.exit(main())
