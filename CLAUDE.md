@@ -25,6 +25,7 @@ Evra: local-first Windows meeting-notes app (Python app process + model workers 
 - Ask the latest meeting a question: `uv run python -m evra ask "QUESTION" [--meeting-id ID] [--model gemma4:12b]` (needs Ollama running)
 - Compare note models: `uv run python tools/bakeoff_notes.py gemma4:12b qwen3.5:9b ministral-3:14b --runs 2`
 - Compare asking: `uv run python tools/bakeoff_ask.py gemma4:12b qwen3.5:9b [--show]` (needs Ollama)
+- Documents bake-off: `uv run python tools/bakeoff_documents.py --check` · `--retrieval [--size 1600 1000]` · `--answers MODEL` · `--speed` (needs Ollama except `--check`)
 - Regenerate the 60-minute test call: `uv run python tools/make_long_fixture.py gemma4:12b` (needs Ollama)
 - Make the assistant's test meetings: `uv run python tools/make_assistant_fixture.py gemma4:12b [--only m3 m5]` (needs Ollama)
 - Assistant bake-off: `uv run python tools/bakeoff_assistant.py gemma4:12b [--plans] [--questions] [--show]` (needs Ollama) · `uv run python tools/bakeoff_assistant.py --check` (no Ollama)

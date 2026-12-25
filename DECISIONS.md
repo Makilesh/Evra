@@ -1376,3 +1376,44 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - **Drag and drop:** on the EdgeChromium backend a dropped file does get a full path (`pywebviewFullPath`), but only after Python registers a DOM handler: `window.dom.document.events.drop += DOMEventHandler(fn, prevent_default=True, stop_propagation=True)`. Without a registered listener the WebView2 "FilesDropped" message is ignored. The handler runs on its own thread and reads `event["dataTransfer"]["files"][i]["pywebviewFullPath"]`; paths are matched to files by name, so two dropped files with one name can mix up. **Drop not used in this step:** it needs that Python-side registration after the page loads and the name matching is fragile; the picker is the way to add documents.
 - **Consequences:**
   - `name`, `heading` and `passage` join the redacted log keys. The one existing log call that passed `name=` (the bridge's dropped-event debug line) now passes `event_name=`.
+
+## Documents: search and floor measured (2026-12-25)
+- **Context:** a passage joins the evidence only above a relevance floor (spec §6, §8 item 4). The floor was a provisional 0.45, to be set from a bake-off on made-up documents: a contract PDF, a slide deck with notes, a Word specification and a Markdown handbook, with 25 questions a document answers, 10 that the meeting fixture answers and 5 that nothing answers (near misses: close to the documents' topics). Tool: `tools/bakeoff_documents.py`.
+- **Evidence, retrieval** (`qwen3-embedding:0.6b`):
+  - At 0.45 the right passage was among those kept for 25 of 25 questions, and only 1 of the 5 unanswerable questions got no passage.
+  - No floor separates the near misses from the answers. Their nearest passages score 0.55 to 0.71, inside the range of the right passages (0.53 to 0.83). No floor gives both 22 of 25 found and 4 of 5 empty: 0.70 gives 4 of 5 empty but only 11 of 25 found.
+  - 1,600 and 1,000 characters a passage gave identical results. This says nothing about the size: every made-up page, slide and section is under 1,000 characters, so both cut the same 45 passages.
+- **Evidence, answers** (gemma4:12b, floor 0.45, one run, judged by hand):
+  - 23 of 25 answered questions cite the right passage (target 22). Missed: d09 (the grounded check dropped the point, so the answer is unchecked) and d10 (the plan took it as a General question, so no document was searched).
+  - 4 of the 5 unanswerable questions cite no document (target 4): x01, x03 and x04 say not found, and x05 was taken as General. **x02 is a confident wrong answer:** asked a price from the slide deck that the deck doesn't give, it answered with the contract's host fees and cited the contract. The points say what they cite, so the names-and-numbers check passes them; they answer a different question.
+  - States over the 40 questions: 35 answered, 2 unchecked, 3 not found.
+  - First word: median 3.95 s without documents, 8.22 s with them (worst 12.2 s and 16.8 s).
+  - Reading the 12-page PDF: about 88,000 pages a minute for the text alone, 1,946 with embedding.
+- **Decision:** `PASSAGE_MIN_COSINE` stays 0.45 and passages stay about 1,600 characters. The floor only drops unrelated passages: similarity can't tell a near miss from an answer. Keeping an unanswerable question empty is the answer step's job (the model saying it isn't there, and the grounded check). Nothing else was tuned on the test questions.
+- **Consequences:**
+  - A near-miss question is given passages that don't answer it, and only the answer step protects the owner. x02 shows that it can fail (BACKLOG).
+  - The plan doesn't know which documents exist, so a question about something named only in a document can be taken as General (d10, x05; BACKLOG).
+  - The numbers come from one run on short made-up documents. Passage size, and the floor on long real documents, are unmeasured.
+
+## Documents: `chunk.vector` instead of `chunk_vec` (2026-12-25)
+- **Context:** BUILD.md §8.2 planned a `chunk_vec` table, which meant a `sqlite-vec` index.
+- **Evidence:** `sqlite-vec` is a loadable DLL that Smart App Control may block, it is pre-1.0, and it isn't needed below about 100,000 passages. 20,000 passages are about 80 MB of float32 at 1,024 dimensions, which numpy searches in milliseconds (spec §3).
+- **Decision:** migration 0007 gives `chunk` a nullable `vector` column (float32, little-endian, unit length) and its `embed_model`. `DocumentIndex` loads the current model's vectors into one normalised matrix on the first search, keeps it until the passages change, and ranks by dot product. Words are searched by SQLite's own FTS5 (`chunk_fts`), and the two rankings are fused. `chunk` has an explicit integer key `n` for FTS5 to point at, because `VACUUM` may renumber an implicit rowid.
+- **Consequences:** no new compiled package. A passage with no vector, or with another model's, is judged by words alone until it is embedded again. Memory grows with the number of passages; an index comes back into question near 100,000.
+
+## Documents: Ctrl D, limits and what a citation stores (2026-12-25)
+- **Decision:**
+  - The Documents page is in the rail, with Ctrl D.
+  - Limits: 50 MB a file, 2,000 pages (PDF) or slides (PowerPoint) a file, 200 documents. Five types: PDF, Word (.docx), PowerPoint (.pptx), Markdown and text.
+  - A point stored in an answer's `answer_json` gains `passages`, each `{document_id, chunk_id, name, ext, page, heading, part}`. `ext` says whether `page` is a page or a slide. `part` is the passage's position among those with the same page and heading, for a file with neither a page nor a heading ("Part n"). The passage's text is not stored there: the view reads it from `chunk` while it exists, and marks the passage removed once it doesn't.
+- **Consequences:** an old answer keeps its words and the name of what it cited after a document is removed, but not the passage. The name and heading stay in the local database and are never logged.
+
+## Documents: security limits (2026-12-25)
+- **Context:** a document usually comes from someone else. A Word or PowerPoint file is a zip that can unpack far past its size, and a copy of a downloaded file can lose the mark that makes Word and Acrobat open it in Protected View.
+- **Decision:**
+  - Word and PowerPoint files are unpacked and counted before they are read: at most 100 MB a part and 200 MB in all, counted from the bytes that really come out, not from the sizes the file declares.
+  - A part whose real size differs from its declared size (a forged size) is refused as damaged.
+  - Only stored or deflate compression is accepted. bzip2 and lzma parts can't be read in capped pieces, so they are refused before anything is unpacked.
+  - Evra's copy keeps the file's downloaded-from-the-internet mark (NTFS `Zone.Identifier`), read through the long-path form. If the mark exists but can't be read or copied, the copy gets the Internet-zone mark. If no mark can be written at all, the file is still added and the log says `document_mark_lost` with its id.
+  - Drag and drop is left out (DECISIONS 2026-12-13, "Documents: libraries and the file dialog").
+- **Consequences:** an unusual but honest Office file over the caps, or compressed another way, shows as damaged. On a drive that can't hold the mark, Open may show a downloaded file without Protected View.

@@ -107,7 +107,7 @@ Change none of these without a `DECISIONS.md` entry.
 | Phase | Scope | State |
 | --- | --- | --- |
 | **1. Core notes (Windows)** | 1:1 and Meeting modes; two-channel capture, echo cancellation, voice activity detection, transcription, speaker separation + owner voice recognition, timestamped notepad, cited note from local LLM, edit and regenerate; **asking one finished meeting** questions, answered as cited, checked points (§7.9); **who each 1:1 was with** (§6.5), every **open promise** across the 1:1s on one page (§7.10); the **Assistant** (§7.12): a local chat over every meeting, with **questions across meetings** (Q5) and, in its step 2, the transcript search they need (S3), Catch me up (the prep brief, §7.11) among its answers, and a General mode for everything else (DECISIONS 2026-12-01) | Spec agreed |
-| 2. Knowledge | Document/PDF import (questions across meetings and transcript search moved into Phase 1 with the Assistant, DECISIONS 2026-12-01, "Questions across meetings join Phase 1") | Later |
+| 2. Knowledge | Document/PDF import: PDF, Word, PowerPoint, Markdown and text files on a Documents page, searched by words and meaning, with My meetings answers citing their passages (`docs/superpowers/specs/2026-12-12-knowledge-documents-design.md`; questions across meetings and transcript search moved into Phase 1 with the Assistant, DECISIONS 2026-12-01, "Questions across meetings join Phase 1") | Built on branch `knowledge`, not merged |
 | 3. Evra Live | **First: Solo mode** (voice conversation with Evra as a thinking partner — proves the speech → LLM → TTS loop). Then: wake phrase in meetings, answers from meetings + documents + web + LLM (including questions about the meeting still being recorded), high-quality TTS, on-screen overlay | Later |
 | 4. Meet bot | Joins when admitted, speaks answers into the call as an SME agent | Later |
 | 5+ | Languages, paid LLMs, macOS/Linux, packaging and updates | Backlog |
@@ -579,7 +579,7 @@ CREATE INDEX brief_person ON brief(person_id, created_at);
 
 - `points_json` = `[{"text": ..., "meetings": [the meeting ids it cites, in its order]}]`; `meetings_json` = the meetings it was written from, newest first; `prompt_version` is `a13-v3` (`+a9-v1` after a repair; a brief written before 2026-11-29 says `a13-v1`). A person keeps one brief, the newest; forgetting them deletes it through `ON DELETE CASCADE` (foreign keys are on for every connection).
 
-- Later phases add tables by migration: `document`, `chunk`, `chunk_fts`, `chunk_vec` (Phase 2); `expert_event` (Phase 3); `bot_session` (Phase 4).
+- Later phases add tables by migration: `expert_event` (Phase 3); `bot_session` (Phase 4).
 `0005_assistant.sql` adds the Assistant's chats (§7.12) and a promise's due date read as a date:
 
 ```sql
@@ -603,6 +603,28 @@ ALTER TABLE action_item ADD COLUMN due_on TEXT;     -- ISO date read from `due` 
 - A chat's `summary` holds its folded older turns (A21) up to message `summary_upto`. An answer's `answer_json` holds its points' text and citation ids, its lists' ids and counts, its ask-back and offers, and its stages; quoted lines are read from the transcript as the view is built. `message_meeting` lists the meetings an answer used, so the trigger can mark those answers `removed` (text and JSON cleared, the question kept) when a meeting is deleted. `instruction` waits for step 2's `/remember`.
 - `due_on` is `due` read as a date against its meeting's day (`notes/due.py`: "Friday", "by the end of the month", "next week", "November 20"), when the note is saved, and at each start for an item saved before the column existed (`ItemStore.fill_due_dates`); a due date code can't read stays NULL, is never overdue, and is shown in its own words.
 - A chat kept in memory ("Don't save this chat") is never written here.
+
+`0007_documents.sql` adds the owner's documents and their passages (Phase 2):
+
+```sql
+CREATE TABLE document (id TEXT PRIMARY KEY, name TEXT NOT NULL, ext TEXT NOT NULL, sha256 TEXT NOT NULL,
+  bytes INTEGER NOT NULL, pages INTEGER NOT NULL DEFAULT 0, skipped_pages INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'waiting',   -- waiting | reading | ready | failed
+  reason TEXT, added_at INTEGER NOT NULL, read_at INTEGER, embed_model TEXT);
+CREATE INDEX document_sha ON document(sha256);
+CREATE INDEX document_state ON document(state, added_at);
+CREATE TABLE chunk (n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
+  document_id TEXT NOT NULL REFERENCES document(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL,
+  page INTEGER, heading TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, vector BLOB, embed_model TEXT);
+CREATE INDEX chunk_document ON chunk(document_id, ordinal);
+CREATE VIRTUAL TABLE chunk_fts USING fts5(text, content='chunk', content_rowid='n',
+  tokenize='porter unicode61 remove_diacritics 1');
+CREATE TRIGGER chunk_fts_insert ...; CREATE TRIGGER chunk_fts_delete ...; CREATE TRIGGER chunk_fts_update ...;
+```
+
+- Evra keeps its own copy of each file as `documents/<id>.<ext>` in the data folder; removing a document deletes its rows and the copy.
+- `chunk.page` is the PDF page or PowerPoint slide, and NULL for Word, Markdown and text. `chunk.vector` is float32, little-endian, unit length (DECISIONS "Documents: `chunk.vector` instead of `chunk_vec`"). `n` is explicit so `VACUUM` can't renumber what the FTS5 index points at.
+- A cited passage is stored in the answer's `answer_json` as `{document_id, chunk_id, name, ext, page, heading, part}`, with no text.
 
 - **Deleting a meeting** removes every dependent row, its audio files and its keyring key, in one transaction plus a file sweep. A test proves it. A brief is not one of its rows (a brief's meetings are a JSON list), so deleting a meeting must also delete or rewrite the briefs that cite it (BACKLOG).
 - One repository layer is the only code that touches the database; one connection per thread.

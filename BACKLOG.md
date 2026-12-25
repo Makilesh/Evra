@@ -4,7 +4,7 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 
 ## Phases already planned (see BUILD.md §3)
 
-- **Phase 2 — Knowledge:** hybrid search (SQLite FTS5 + vectors), document/PDF import.
+- **Phase 2 — Knowledge:** built on branch `knowledge` (PROGRESS 2026-12-25); what it leaves out is under "Documents, later".
 - **Phase 3 — Evra Live:** starts with **Solo mode** (voice conversation with Evra as a thinking partner, saved as a note); then wake phrase, answers from meetings + documents + web + LLM, high-quality TTS, overlay.
 - **Phase 4 — Google Meet bot:** joins only when the host admits it; speaks answers as an SME agent.
 
@@ -279,3 +279,18 @@ The decision is DECISIONS 2026-12-06, "The welcome moves inside the main window"
 The full list (100 features, with links) is in `private/research/reports/`.
 - **Switch the microphone during a recording.** The picker is locked while recording, so a headset that drops can't be swapped mid-call.
 - **Gaps with no plan yet** that comparable apps cover: exporting files (PDF, text, Markdown), importing an older audio file, and detecting a meeting and asking first. (One action-item list across meetings is now the Promises page, 2026-11-27.)
+
+## Documents, later (2026-12-25)
+- **OCR:** scanned pages have no text layer and are skipped; the Documents page says how many.
+- **.doc and .ppt:** the old Office formats are refused.
+- **Spreadsheets:** not read.
+- **Folder watching:** files are added by hand, one or several at once.
+- **Documents in General:** only My meetings searches them.
+- **Documents with dates:** a date in a question narrows meetings only; every document is searched.
+- **Drag and drop:** left out because pywebview gives a dropped file's path only after a Python-side handler, matched by file name (DECISIONS 2026-12-13).
+- **The plan should know the Ready documents' names,** so a document question isn't taken as General (d10, x05 in the bake-off). Measure it on questions other than those.
+- **Near-miss answers (x02):** a question the documents don't answer can get a confident answer about something close. The floor can't catch it (DECISIONS "Documents: search and floor measured"); it needs the answer step, for example a check that the point answers what was asked.
+- **A passage label in an answer's words:** one bake-off point ended with "(d:1)" (c07). Strip the labels from a point's text, or tell the prompt not to write them.
+- **Reading progress for Word, Markdown and text:** they have no pages, so the row only says Reading.
+- **A cap on retries after crashes:** a document left Reading is queued again at every start, so a file that crashes Evra would be tried forever.
+- **Passage size and floor on real documents:** the made-up pages are all under 1,000 characters, so 1,600 against 1,000 is still unmeasured.
