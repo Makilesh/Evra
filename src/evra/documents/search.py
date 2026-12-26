@@ -34,7 +34,7 @@ RRF_K = 60
 PER_PAGE = 2
 MAX_PASSAGES = 6
 PASSAGE_MIN_WORDS = 0.5  # of the question's content words, when meaning is not available
-# Measured 2026-12-25: only drops unrelated passages (near misses 0.55-0.71, answers 0.53-0.83).
+# Measured 2026-12-25: drops only the unrelated (near misses 0.42-0.71, answers 0.53-0.83).
 PASSAGE_MIN_COSINE = 0.45
 DUPLICATE_OVERLAP = 0.8
 PASSAGE_TASK = "Given a question, retrieve the document passages that answer it"

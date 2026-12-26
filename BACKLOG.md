@@ -290,6 +290,7 @@ The full list (100 features, with links) is in `private/research/reports/`.
 - **Drag and drop:** left out because pywebview gives a dropped file's path only after a Python-side handler, matched by file name (DECISIONS 2026-12-13).
 - **The plan should know the Ready documents' names,** so a document question isn't taken as General (d10, x05 in the bake-off). Measure it on questions other than those.
 - **Near-miss answers (x02):** a question the documents don't answer can get a confident answer about something close. The floor can't catch it (DECISIONS "Documents: search and floor measured"); it needs the answer step, for example a check that the point answers what was asked.
+- **Answers from a meeting and a document together:** only 2 of 5 bake-off questions asking for both cited both (c02, c04, c05 lost a half or all). Save the dropped points' text in the bake-off first to confirm whether the grounded check is the cause, then fix, measuring on other questions.
 - **A passage label in an answer's words:** one bake-off point ended with "(d:1)" (c07). Strip the labels from a point's text, or tell the prompt not to write them.
 - **Reading progress for Word, Markdown and text:** they have no pages, so the row only says Reading.
 - **A cap on retries after crashes:** a document left Reading is queued again at every start, so a file that crashes Evra would be tried forever.

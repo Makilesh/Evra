@@ -5,11 +5,12 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
 ## 2026-12-25 - Phase 2, documents (branch `knowledge`, not merged)
 
 - **Built:** PDF, Word, PowerPoint, Markdown and text files can be added on a new Documents page (Ctrl D). Evra keeps its own copy, reads one file at a time in the background (it waits while a recording or a note is being made), cuts it into passages, and searches them by words (FTS5) and by meaning (stored vectors). A My meetings topic, detail, research or draft answer can cite document passages beside meetings (schema 0007, prompt A25). Spec and plan: `docs/superpowers/specs/2026-12-12-knowledge-documents-design.md`, `docs/superpowers/plans/2026-12-12-knowledge-documents.md`.
-- **Not in the window yet:** the chips that show a point's cited passage and open it (plan Task 12).
+- **In the window** (3c7f174): a point shows a chip for each passage it cites ("name · place"); pressing it opens the passage, with Open file. The coverage line adds "and N documents".
 - **Hardened:** unpacked-size caps for Word and PowerPoint, forged sizes and other compression refused, the downloaded-file mark kept on Evra's copy (DECISIONS "Documents: security limits").
 - **Measured** (made-up documents, 40 questions, one run; DECISIONS "Documents: search and floor measured"):
-  - Retrieval at the 0.45 floor: the right passage kept for 25 of 25; 1 of 5 unanswerable questions got no passage. No floor separates near misses (0.55-0.71) from answers (0.53-0.83).
+  - Retrieval at the 0.45 floor: the right passage kept for 25 of 25; 1 of 5 unanswerable questions got no passage. No floor separates near misses (four of five score 0.55-0.71; the fifth, 0.42, is the one the floor drops) from answers (0.53-0.83).
   - gemma4:12b answers: 23 of 25 cite the right passage (misses d09, d10); 4 of 5 unanswerable cite no document. x02 is a confident wrong answer.
+  - Meeting and document together: of the 5 questions asking for a fact from each, 2 cite both (c03, c07); c02 has no point left, c04 and c05 give only the document's half.
   - First word: median 3.95 s without documents, 8.22 s with them (worst 12.2 s and 16.8 s).
   - Reading: about 88,000 pages a minute for text alone, 1,946 with embedding (12-page PDF).
   - Passage size 1,600 against 1,000 characters could not be compared: every made-up page is under 1,000.
