@@ -769,6 +769,58 @@ def test_remove_returns_within_the_limit_while_the_read_is_stuck(
     assert s.fake.calls == []
 
 
+def test_a_copy_kept_by_a_stuck_read_is_deleted_once_the_read_lets_go(
+    s: ServiceHarness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Remove gave up waiting and Windows would not delete the copy the stuck read had open: the
+    copy goes as soon as the read lets go."""
+    monkeypatch.setattr(docsvc, "CANCEL_WAIT_S", 0.2)
+    at_page_2, go = _stuck_at_page_2(s)
+    (doc_id,) = s.svc.add([str(make_pdf(tmp_path / "Stuck.pdf", pages(6)))])["added"]
+    (copy,) = list(s.paths.documents_dir.glob(f"{doc_id}.*"))
+    assert at_page_2.wait(WAIT_S)
+    real_unlink = Path.unlink
+    held = True
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if held and self == copy:
+            raise PermissionError("in use")  # the read still has it open
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    try:
+        with capture_logs() as logs:
+            assert s.svc.remove(doc_id) == {"ok": True}
+        assert copy.exists()
+        assert {"event": "document_copy_kept", "id": doc_id, "log_level": "info"} in logs
+        held = False
+    finally:
+        go.set()
+    assert s.svc.reader.cancel(doc_id, timeout=WAIT_S)
+    assert not copy.exists()
+
+
+def test_recover_deletes_copies_with_no_document(tmp_path: Path) -> None:
+    """A copy left behind (Remove while the file was open, a closed app mid-add) is deleted at
+    the next start; the copies of documents still there are kept."""
+    s = ServiceHarness(tmp_path, start_reader=False)
+    with closing(connect(s.paths.db_path)) as conn:
+        doc = DocumentStore(conn).add(name="a.pdf", ext="pdf", sha256="x", size=1, pages=1, now=1)
+    docs_dir = s.paths.documents_dir
+    kept = make_pdf(docs_dir / f"{doc.id}.pdf", pages(1))
+    orphans = [docs_dir / "0123456789abcdef.docx", docs_dir / "feedface.part"]
+    for orphan in orphans:
+        orphan.write_bytes(b"left behind")
+    try:
+        with capture_logs() as logs:
+            s.svc.recover()
+    finally:
+        s.svc.shutdown()
+    assert kept.exists() and not any(o.exists() for o in orphans)
+    assert {"event": "documents_orphans_deleted", "count": 2, "log_level": "info"} in logs
+    assert all("feedface" not in str(e) and "0123" not in str(e) for e in logs)
+
+
 def test_add_is_not_blocked_while_remove_waits_for_the_reader(
     s: ServiceHarness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -78,6 +78,7 @@ class DocumentService:
             busy=lambda: self._recording_busy() or self._note_busy(),
             on_change=self._changed,
             on_progress=self._progress,
+            on_let_go=self._after_let_go,
             now=now,
         )
         if start_reader:
@@ -97,6 +98,36 @@ class DocumentService:
         if not self.reader.cancel(doc_id, timeout=CANCEL_WAIT_S):
             log.info("document_remove_did_not_wait", id=doc_id)
 
+    def _after_let_go(self, doc: Document) -> None:
+        """A cancelled read let go of this document: when it was removed meanwhile, its copy
+        (which the read may have held open, so Remove could not delete it) goes now."""
+        with closing(connect(self._paths.db_path)) as conn:
+            if DocumentStore(conn).get(doc.id) is not None:
+                return
+        try:
+            self._copy_of(doc).unlink(missing_ok=True)
+        except OSError:  # open in another program too: the next start deletes it
+            log.info("document_copy_kept", id=doc.id)
+
+    def _delete_orphans(self) -> None:
+        """Copies with no document (a Remove while the file was open, an add cut short) go."""
+        docs_dir = self._paths.documents_dir
+        if not docs_dir.is_dir():
+            return
+        with closing(connect(self._paths.db_path)) as conn:
+            ids = {d.id for d in DocumentStore(conn).list()}
+        deleted = 0
+        for path in docs_dir.iterdir():
+            if not path.is_file() or path.stem in ids:
+                continue
+            try:
+                path.unlink()
+                deleted += 1
+            except OSError:
+                log.info("document_orphan_kept")
+        if deleted:
+            log.info("documents_orphans_deleted", count=deleted)
+
     def _invalidate(self) -> None:
         """Drop the search index's copy of the passages."""
         self._index.invalidate()
@@ -112,11 +143,13 @@ class DocumentService:
 
     def recover(self) -> None:
         """At start: documents a closed app left Reading are read again, or failed as damaged
-        when a start already found them so (`requeue_reading`)."""
+        when a start already found them so (`requeue_reading`); copies with no document are
+        deleted. Before the reader starts and before any add."""
         with closing(connect(self._paths.db_path)) as conn:
             requeued, failed = DocumentStore(conn).requeue_reading()
         if requeued or failed:
             log.info("documents_recovered", requeued=requeued, failed=failed)
+        self._delete_orphans()
         self._wake()
 
     def start(self) -> None:

@@ -77,6 +77,7 @@ class Reader:
         busy: Callable[[], bool],
         on_change: Callable[[], None],
         on_progress: Callable[[str, str, int, int], None],
+        on_let_go: Callable[[Document], None] | None = None,
         now: Callable[[], int] = _now_ms,
     ) -> None:
         self._connect = connect
@@ -86,6 +87,7 @@ class Reader:
         self._busy = busy
         self._on_change = on_change
         self._on_progress = on_progress
+        self._on_let_go = on_let_go
         self._now = now
         self._cond = threading.Condition()
         self._holding: set[str] = set()  # document ids the reader is working on
@@ -229,6 +231,13 @@ class Reader:
         finally:
             if self._stopped():
                 self._put_back(doc.id)
+            with self._cond:
+                cancelled = doc.id in self._cancelled
+            if cancelled and self._on_let_go is not None:
+                try:  # before the release, so a cancel that returns True finds it done
+                    self._on_let_go(doc)
+                except Exception as e:
+                    log.warning("document_reader_error", kind=type(e).__name__)
             self._release([doc.id])
 
     def _put_back(self, doc_id: str) -> None:
