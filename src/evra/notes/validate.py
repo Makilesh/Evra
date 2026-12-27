@@ -36,10 +36,12 @@ CITATION_RE = re.compile(r"^(u:[\w-]+|user|n:[\w-]+|m:\d+|d:\d+|w:\d+|g)$")
 # Either cites the notes, as "user" does.
 _NOTE_LABEL = r"(?:n|user)[.:]\d+"
 _NOTE_CITATION = re.compile(rf"^{_NOTE_LABEL}$")
-_CITED = rf"(?:u:[\w-]+|m:\d+|{_NOTE_LABEL}|user)"
+_CITED = rf"(?:u:[\w-]+|m:\d+|d:\d+|{_NOTE_LABEL}|user)"
 _CITED_LIST = rf"{_CITED}(?:\s*,\s*{_CITED})*"
-# "[u:3]" or "(m:2)" in the text moves out; round brackets hold m: only, so "(user)" stays text
-_INLINE = re.compile(rf"\s*(?:\[({_CITED_LIST})\]|\((m:\d+(?:\s*,\s*m:\d+)*)\))")
+_ROUND = r"(?:m|d):\d+"  # a meeting's note or a document's passage (A25's d:k)
+# "[u:3]", "(m:2)" or "(d:1)" in the text moves out; round brackets hold m: and d: only, so
+# "(user)" stays text
+_INLINE = re.compile(rf"\s*(?:\[({_CITED_LIST})\]|\(({_ROUND}(?:\s*,\s*{_ROUND})*)\))")
 _WORD = re.compile(rf"[A-Za-z0-9]+(?:['{_RSQUO}][A-Za-z]+)?")
 _NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
 _CAPITALISED = re.compile(r"\b[A-Z][A-Za-z]+\b")

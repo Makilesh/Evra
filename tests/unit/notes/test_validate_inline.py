@@ -31,8 +31,8 @@ def test_round_bracket_citations_are_moved_out_of_the_text() -> None:
 
 
 def test_a_note_keeps_user_and_line_words_in_round_brackets() -> None:
-    """Only m: citations move out of round brackets (gemma4 wrote those): on a meeting's note,
-    "(user)" or "(u:2)" is text, never a citation that grounds a point in the typed notes."""
+    """Only m: and d: citations move out of round brackets (gemma4 wrote those): on a meeting's
+    note, "(user)" or "(u:2)" is text, never a citation that grounds a point in the typed notes."""
     lines = {"u:1": "We ship the beta on Friday", "u:2": "Friday works for the beta"}
     grounder = Grounder(
         aliases={"u:1": "a1", "u:2": "a2"},
@@ -47,4 +47,29 @@ def test_a_note_keeps_user_and_line_words_in_round_brackets() -> None:
     # "(u:2)" is text too: its "2" is a number no cited line says, so the point goes
     assert grounder.check_all(
         [NoteBullet(text="We ship the beta on Friday (u:2)", citations=["u:1"])]
+    ) == [(None, "number_not_cited")]
+
+
+def test_passage_labels_are_moved_out_of_the_text() -> None:
+    """A document passage's label written in a point's text ("(d:1)", "[d:1]") moves out as m:
+    does: its "1" is never a number the passage must say, and the owner never reads the label."""
+    sources = {
+        "d:1": "Either party may end the agreement with thirty days' written notice.",
+        "m:1": "Sam Okafor: Send the notice by Friday",
+    }
+    grounder = Grounder(aliases={a: a for a in sources}, utterance_text=sources, nearby=0)
+    bullets = [
+        NoteBullet(text="The notice period is thirty days (d:1).", citations=["d:1"]),
+        NoteBullet(text="The notice period is thirty days [d:1].", citations=["d:1"]),
+        NoteBullet(text="Sam sends the thirty days notice by Friday (m:1, d:1)", citations=["m:1"]),
+    ]
+    checked = [c for c, _ in grounder.check_all(bullets)]
+    assert [(c.text, c.citations) if c else None for c in checked] == [
+        ("The notice period is thirty days.", ("d:1",)),
+        ("The notice period is thirty days.", ("d:1",)),
+        ("Sam sends the thirty days notice by Friday", ("m:1", "d:1")),
+    ]
+    # a number the passage never says still drops the point
+    assert grounder.check_all(
+        [NoteBullet(text="The notice period is 45 days (d:1).", citations=["d:1"])]
     ) == [(None, "number_not_cited")]
