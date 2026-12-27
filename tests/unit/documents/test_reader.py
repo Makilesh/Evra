@@ -21,6 +21,7 @@ from evra.documents import reader as rd
 from evra.documents.reader import Reader
 from evra.llm.provider import LlmError
 from evra.paths import AppPaths
+from evra.services import documents as docsvc
 from evra.services.documents import DocumentService
 from evra.store.db import connect
 from evra.store.documents import ChunkIn, Document, DocumentStore
@@ -431,6 +432,75 @@ def test_cancel_waits_for_the_reader_to_let_go(h: Harness) -> None:
     assert not h.reader.is_alive()
 
 
+def test_cancel_with_a_limit_returns_while_the_reader_is_stuck(h: Harness) -> None:
+    """A page or an engine call that never ends: cancel gives up after its limit and says so,
+    and the reader still lets go (writing nothing) once it gets past it."""
+    doc = h.add_pdf(pages(4))
+    at_page_2 = threading.Event()
+    go = threading.Event()
+
+    def hook(doc_id: str, stage: str, done: int, total: int) -> None:
+        if stage == "reading" and done == 2:
+            at_page_2.set()
+            assert go.wait(WAIT_S)  # stuck inside the page, not at a check
+
+    h.progress_hook = hook
+    h.reader.start()
+    assert at_page_2.wait(WAIT_S)
+    started = time.monotonic()
+    assert h.reader.cancel(doc.id, timeout=0.2) is False
+    assert 0.2 <= time.monotonic() - started < 0.2 + 2.0
+    go.set()
+    assert h.reader.cancel(doc.id, timeout=WAIT_S) is True
+    assert h.chunk_rows(doc.id) == []
+    assert h.embed.calls == []
+    assert h.reader.cancel("not-read", timeout=0.0) is True
+
+
+def test_a_read_let_go_for_closing_goes_back_to_waiting(h: Harness) -> None:
+    """Closing Evra mid-read is not an interruption: the reader lets go, and the document goes
+    back to Waiting so the next start reads it as new, without the twice-interrupted mark."""
+    doc = h.add_pdf(pages(4))
+    at_page_2 = threading.Event()
+
+    def hook(doc_id: str, stage: str, done: int, total: int) -> None:
+        if stage == "reading" and done == 2:
+            h.busy_flag = True  # the reader waits at its next page
+            at_page_2.set()
+
+    h.progress_hook = hook
+    h.reader.start()
+    assert at_page_2.wait(WAIT_S)
+    h.reader.stop()
+    assert not h.reader.is_alive()
+    got = h.get(doc.id)
+    assert got is not None and (got.state, got.reason) == ("waiting", None)
+    assert h.chunk_rows(doc.id) == []
+
+
+def test_the_reader_keeps_the_interrupted_mark_while_reading(h: Harness) -> None:
+    doc = h.add_pdf(pages(2))
+    with closing(connect(h.db)) as conn:
+        store = DocumentStore(conn)
+        store.set_state(doc.id, "reading")
+        store.requeue_reading()
+    seen: list[tuple[str, str | None]] = []
+
+    def hook(doc_id: str, stage: str, done: int, total: int) -> None:
+        if stage == "reading" and done == 1:
+            got = h.get(doc_id)
+            assert got is not None
+            seen.append((got.state, got.reason))
+
+    h.progress_hook = hook
+    marked = h.get(doc.id)
+    assert marked is not None
+    h.reader.read_one(marked)
+    assert seen == [("reading", "interrupted")]
+    got = h.get(doc.id)
+    assert got is not None and (got.state, got.reason) == ("ready", None)
+
+
 def test_cancel_of_a_document_not_being_read_returns_at_once(h: Harness) -> None:
     doc = h.add_pdf(pages(1))
     h.reader.cancel(doc.id)
@@ -656,6 +726,90 @@ def test_restart_reads_again_from_the_start(tmp_path: Path) -> None:
     texts = [r[0] for r in rows]
     assert len(texts) == 2 and "half read" not in texts
     assert _progress(s, doc.id)[0] == ("reading", 1, 2)
+
+
+def _stuck_at_page_2(s: ServiceHarness) -> tuple[threading.Event, threading.Event]:
+    """Make the reader hang inside page 2 (as a bad PDF page or a slow engine call would) until
+    `go` is set."""
+    at_page_2 = threading.Event()
+    go = threading.Event()
+    real_emit = s.emit
+
+    def emit(name: str, payload: dict[str, Any]) -> None:
+        real_emit(name, payload)
+        if name == "documents.progress" and payload["stage"] == "reading" and payload["done"] == 2:
+            at_page_2.set()
+            assert go.wait(WAIT_S)
+
+    s.svc._emit = emit
+    return at_page_2, go
+
+
+def test_remove_returns_within_the_limit_while_the_read_is_stuck(
+    s: ServiceHarness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(docsvc, "CANCEL_WAIT_S", 0.2)
+    at_page_2, go = _stuck_at_page_2(s)
+    (doc_id,) = s.svc.add([str(make_pdf(tmp_path / "Stuck.pdf", pages(6)))])["added"]
+    assert at_page_2.wait(WAIT_S)
+    started = time.monotonic()
+    try:
+        with capture_logs() as logs:
+            assert s.svc.remove(doc_id) == {"ok": True}
+        assert time.monotonic() - started < 0.2 + 2.0
+    finally:
+        go.set()
+    assert {"event": "document_remove_did_not_wait", "id": doc_id, "log_level": "info"} in logs
+    assert s.svc.list() == []
+    # the reader gets past the page later: it lets go and writes nothing for the removed id
+    assert s.svc.reader.cancel(doc_id, timeout=WAIT_S)  # returns once the reader let go
+    with closing(connect(s.paths.db_path)) as conn:
+        assert DocumentStore(conn).get(doc_id) is None
+        assert conn.execute("SELECT count(*) FROM chunk").fetchone()[0] == 0
+    assert s.fake.calls == []
+
+
+def test_add_is_not_blocked_while_remove_waits_for_the_reader(
+    s: ServiceHarness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(docsvc, "CANCEL_WAIT_S", WAIT_S)
+    at_page_2, go = _stuck_at_page_2(s)
+    (stuck,) = s.svc.add([str(make_pdf(tmp_path / "Stuck.pdf", pages(6)))])["added"]
+    assert at_page_2.wait(WAIT_S)
+    remover = threading.Thread(target=s.svc.remove, args=(stuck,), daemon=True)
+    remover.start()
+    try:
+        remover.join(0.2)
+        assert remover.is_alive()  # waiting for the reader, holding no lock
+        started = time.monotonic()
+        (added,) = s.svc.add([str(make_pdf(tmp_path / "Next.pdf", pages(2)))])["added"]
+        assert time.monotonic() - started < 2.0
+    finally:
+        go.set()
+    remover.join(WAIT_S)
+    assert not remover.is_alive()
+    s.wait_until(lambda: ("understanding", 2, 2) in _progress(s, added))
+    assert [d["id"] for d in s.svc.list()] == [added]
+
+
+def test_a_document_interrupted_twice_is_not_read_again(tmp_path: Path) -> None:
+    s = ServiceHarness(tmp_path, start_reader=False)
+    with closing(connect(s.paths.db_path)) as conn:
+        store = DocumentStore(conn)
+        doc = store.add(name="a.pdf", ext="pdf", sha256="x", size=1, pages=2, now=1)
+        store.set_state(doc.id, "reading", reason="interrupted")  # a start already put it back
+    make_pdf(s.paths.documents_dir / f"{doc.id}.pdf", pages(2))
+    try:
+        with capture_logs() as logs:
+            s.svc.recover()
+        s.svc.start()
+        assert s.svc.reader.idle.wait(WAIT_S)
+    finally:
+        s.svc.shutdown()
+    (row,) = s.svc.list()
+    assert (row["state"], row["reason"]) == ("failed", "damaged")
+    assert _progress(s, doc.id) == []
+    assert {"event": "documents_recovered", "requeued": 0, "failed": 1, "log_level": "info"} in logs
 
 
 def test_service_remove_while_reading_waits_for_the_reader(

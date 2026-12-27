@@ -36,6 +36,7 @@ log = structlog.get_logger(__name__)
 
 MAX_BYTES = 50 * 1024 * 1024
 MAX_DOCUMENTS = 200
+CANCEL_WAIT_S = 5.0  # how long Remove waits for the reader to let go before deleting anyway
 _BLOCK = 1024 * 1024
 
 
@@ -89,8 +90,12 @@ class DocumentService:
         self.reader.wake()
 
     def _before_remove(self, doc_id: str) -> None:
-        """Ask the reader to cancel this document and wait for it to let go."""
-        self.reader.cancel(doc_id)
+        """Ask the reader to cancel this document and wait a few seconds for it to let go. A read
+        stuck in one page or engine call is not waited out: deleting under it is safe (passages
+        hit the foreign key, every other write is an UPDATE by id that finds no row, and `_fail`
+        looks for the row first), and it lets go at its next check."""
+        if not self.reader.cancel(doc_id, timeout=CANCEL_WAIT_S):
+            log.info("document_remove_did_not_wait", id=doc_id)
 
     def _invalidate(self) -> None:
         """Drop the search index's copy of the passages."""
@@ -106,8 +111,12 @@ class DocumentService:
         return self._paths.documents_dir / f"{doc.id}.{doc.ext}"
 
     def recover(self) -> None:
+        """At start: documents a closed app left Reading are read again, or failed as damaged
+        when a start already found them so (`requeue_reading`)."""
         with closing(connect(self._paths.db_path)) as conn:
-            DocumentStore(conn).requeue_reading()
+            requeued, failed = DocumentStore(conn).requeue_reading()
+        if requeued or failed:
+            log.info("documents_recovered", requeued=requeued, failed=failed)
         self._wake()
 
     def start(self) -> None:
@@ -153,12 +162,16 @@ class DocumentService:
     def remove(self, document_id: object) -> dict[str, bool]:
         if not isinstance(document_id, str):
             return {"ok": False}
+        with closing(connect(self._paths.db_path)) as conn:
+            if DocumentStore(conn).get(document_id) is None:
+                return {"ok": False}
+        # Outside the lock, so Add never waits on a read that is slow to let go.
+        self._before_remove(document_id)
         with self._lock, closing(connect(self._paths.db_path)) as conn:
             store = DocumentStore(conn)
             doc = store.get(document_id)
             if doc is None:
                 return {"ok": False}
-            self._before_remove(doc.id)
             store.remove(doc.id)
             try:
                 self._copy_of(doc).unlink(missing_ok=True)

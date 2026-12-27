@@ -135,10 +135,68 @@ def test_requeue_reading_on_restart(store: DocumentStore) -> None:
     a = _add(store, "a.pdf", "s1")
     b = _add(store, "b.pdf", "s2")
     store.set_state(a.id, "reading")
-    assert store.requeue_reading() == 1
+    assert store.requeue_reading() == (1, 0)
     assert store.get(a.id).state == "waiting"  # type: ignore[union-attr]
     assert store.get(b.id).state == "waiting"  # type: ignore[union-attr]
     assert store.next_waiting().id == a.id  # type: ignore[union-attr]
+
+
+def test_a_document_interrupted_twice_mid_read_fails_damaged(store: DocumentStore) -> None:
+    """The first start that finds a document left Reading puts it back marked; the second one
+    fails it as damaged, so one file that never finishes (or crashes the app) cannot come back
+    at every start."""
+    doc = _add(store)
+    store.set_state(doc.id, "reading")
+    assert store.requeue_reading() == (1, 0)
+    got = store.get(doc.id)
+    assert got is not None and (got.state, got.reason) == ("waiting", "interrupted")
+    store.set_state(doc.id, "reading", reason=got.reason)  # the reader keeps the mark
+    assert store.requeue_reading() == (0, 1)
+    got = store.get(doc.id)
+    assert got is not None and (got.state, got.reason) == ("failed", "damaged")
+    assert store.next_waiting() is None
+
+
+def test_a_read_that_finishes_clears_the_interrupted_mark(store: DocumentStore) -> None:
+    doc = _add(store)
+    store.set_state(doc.id, "reading")
+    store.requeue_reading()
+    store.set_state(doc.id, "reading", reason="interrupted")
+    store.set_state(doc.id, "ready", read_at=2000)
+    got = store.get(doc.id)
+    assert got is not None and (got.state, got.reason) == ("ready", None)
+
+
+def test_put_back_waiting_keeps_the_mark(store: DocumentStore) -> None:
+    """A read that let go cleanly (Evra closing) goes back to Waiting as it was: neither marked
+    nor cleared."""
+    doc = _add(store)
+    other = _add(store, "b.pdf", "s2")
+    store.set_state(doc.id, "reading", reason="interrupted")
+    store.put_back_waiting(doc.id)
+    store.put_back_waiting(other.id)  # not Reading: left as it is
+    store.put_back_waiting("gone")  # removed: touches nothing
+    got = store.get(doc.id)
+    assert got is not None and (got.state, got.reason) == ("waiting", "interrupted")
+    assert store.get(other.id).state == "waiting"  # type: ignore[union-attr]
+
+
+def test_writes_for_a_removed_document_touch_nothing(
+    store: DocumentStore, conn: sqlite3.Connection
+) -> None:
+    """Remove no longer waits out a stuck read, so a reader may write after the delete: the
+    foreign key refuses passages, and every other write is an UPDATE by id that finds no row."""
+    doc, ids = _ready_with(store, ["Notice period is thirty days."])
+    store.remove(doc.id)
+    with pytest.raises(sqlite3.IntegrityError):
+        store.replace_chunks(doc.id, [ChunkIn(ordinal=0, page=1, heading="", text="late")])
+    store.set_state(doc.id, "ready", read_at=3000)
+    store.set_vectors("m", [(ids[0], b"\0" * 32)])
+    store.set_embed_model(doc.id, "m")
+    store.put_back_waiting(doc.id)
+    assert store.get(doc.id) is None
+    assert conn.execute("SELECT count(*) FROM document").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM chunk").fetchone()[0] == 0
 
 
 def test_document_chunks_in_order(store: DocumentStore) -> None:

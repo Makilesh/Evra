@@ -111,19 +111,20 @@ class Reader:
             self._woken = True
             self._cond.notify_all()
 
-    def cancel(self, document_id: str) -> None:
-        """Let go of this document. Returns once the reader is no longer working on it, so no
-        write for it can follow; at once when the reader is not on it. Called on the reader's own
-        thread (from a callback) it only marks the document, which stops at its next check."""
+    def cancel(self, document_id: str, timeout: float | None = None) -> bool:
+        """Let go of this document. Returns True once the reader is no longer working on it, so
+        no write for it can follow; at once when the reader is not on it. With a timeout it gives
+        up after that many seconds and returns False: the reader is stuck inside one page or
+        engine call, and lets go at its next check. Called on the reader's own thread (from a
+        callback) it only marks the document, which stops at its next check, and returns False."""
         with self._cond:
             if document_id not in self._holding:
-                return
+                return True
             self._cancelled.add(document_id)
             self._cond.notify_all()
             if self._owner == threading.get_ident():
-                return
-            while document_id in self._holding:
-                self._cond.wait()
+                return False
+            return self._cond.wait_for(lambda: document_id not in self._holding, timeout)
 
     def stop(self) -> None:
         with self._cond:
@@ -226,7 +227,19 @@ class Reader:
             if not self._let_go(doc.id):
                 self._fail(doc.id, "damaged", kind=type(e).__name__)
         finally:
+            if self._stopped():
+                self._put_back(doc.id)
             self._release([doc.id])
+
+    def _put_back(self, doc_id: str) -> None:
+        """Evra is closing and the reader let go part-way: the document goes back to Waiting as
+        it was, so the next start reads it again without counting an interruption. A read that
+        never lets go stays Reading, and the next start counts it (`requeue_reading`)."""
+        try:
+            with closing(self._connect()) as conn:
+                DocumentStore(conn).put_back_waiting(doc_id)
+        except Exception as e:
+            log.warning("document_reader_error", kind=type(e).__name__)
 
     def _fail(self, doc_id: str, reason: str, *, kind: str | None = None) -> None:
         try:
@@ -247,7 +260,7 @@ class Reader:
     def _read(self, store: DocumentStore, doc: Document) -> None:
         if self._held_up(doc.id):
             return
-        store.set_state(doc.id, "reading")
+        store.set_state(doc.id, "reading", reason=doc.reason)  # keeps an interrupted mark
         if store.get(doc.id) is None:
             return
         self._on_change()

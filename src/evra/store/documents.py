@@ -14,6 +14,8 @@ from evra.store.db import writing
 from evra.store.meetings import new_id
 
 DocState = Literal["waiting", "reading", "ready", "failed"]
+# `reason` of a document a start found left Reading and put back: found so again, it fails
+INTERRUPTED = "interrupted"
 
 _DOC_COLUMNS = (
     "id, name, ext, sha256, bytes, pages, skipped_pages, state, reason, added_at, read_at,"
@@ -252,10 +254,28 @@ class DocumentStore:
         with writing(self._conn):
             self._conn.execute("DELETE FROM document WHERE id = ?", (doc_id,))
 
-    def requeue_reading(self) -> int:
-        """After a restart: documents left Reading go back to Waiting; returns how many."""
+    def requeue_reading(self) -> tuple[int, int]:
+        """After a restart, documents left Reading: the first time back to Waiting, marked
+        `INTERRUPTED` in `reason` (the reader keeps the mark while it reads); the second time
+        failed as damaged, so a file that never finishes cannot come back at every start.
+        Returns how many went back and how many failed."""
         with writing(self._conn):
-            cur = self._conn.execute(
-                "UPDATE document SET state = 'waiting' WHERE state = 'reading'"
+            failed = self._conn.execute(
+                "UPDATE document SET state = 'failed', reason = 'damaged'"
+                " WHERE state = 'reading' AND reason = ?",
+                (INTERRUPTED,),
+            ).rowcount
+            requeued = self._conn.execute(
+                "UPDATE document SET state = 'waiting', reason = ? WHERE state = 'reading'",
+                (INTERRUPTED,),
+            ).rowcount
+        return requeued, failed
+
+    def put_back_waiting(self, doc_id: str) -> None:
+        """A read that let go for Evra closing: back to Waiting, its reason (any mark) as it was.
+        Touches nothing unless the document is Reading."""
+        with writing(self._conn):
+            self._conn.execute(
+                "UPDATE document SET state = 'waiting' WHERE id = ? AND state = 'reading'",
+                (doc_id,),
             )
-        return cur.rowcount
