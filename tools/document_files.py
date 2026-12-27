@@ -115,6 +115,29 @@ def _shape(ph: str, text: str) -> str:
     )
 
 
+def _table(text: str) -> str:
+    """A slide table (a graphic frame): rows split by newline, cells by "|"."""
+    rows = "".join(
+        "<a:tr>"
+        + "".join(f"<a:tc><a:txBody><a:bodyPr/>{_paragraphs(c)}</a:txBody></a:tc>" for c in row)
+        + "</a:tr>"
+        for row in (line.split("|") for line in text.split("\n"))
+    )
+    return (
+        '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="t"/><p:cNvGraphicFramePr/>'
+        "<p:nvPr/></p:nvGraphicFramePr><p:xfrm/><a:graphic><a:graphicData "
+        'uri="http://schemas.openxmlformats.org/drawingml/2006/table">'
+        f"<a:tbl><a:tblGrid/>{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"
+    )
+
+
+def _group(inner: str) -> str:
+    return (
+        '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="3" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+        f"<p:grpSpPr/>{inner}</p:grpSp>"
+    )
+
+
 def _rels(items: Sequence[tuple[str, str, str]]) -> str:
     body = "".join(
         f'<Relationship Id="{rid}" Type="{_REL}/{kind}" Target="{target}"/>'
@@ -126,8 +149,16 @@ def _rels(items: Sequence[tuple[str, str, str]]) -> str:
     )
 
 
-def make_pptx(path: Path, slides: Sequence[tuple[str, str, str]]) -> Path:
-    """Write a PowerPoint file; each slide is (title, body, notes). Empty strings are left out."""
+def make_pptx(
+    path: Path,
+    slides: Sequence[tuple[str, str, str]],
+    *,
+    tables: Sequence[str] = (),
+    grouped: bool = False,
+) -> Path:
+    """Write a PowerPoint file; each slide is (title, body, notes). Empty strings are left out.
+    `tables[n]`, when given and not empty, adds a table after slide n+1's body (rows split by
+    newline, cells by "|"); `grouped` puts each body inside a group shape."""
     head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     overrides = [
         '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-'
@@ -151,7 +182,9 @@ def make_pptx(path: Path, slides: Sequence[tuple[str, str, str]]) -> Path:
             if title:
                 shapes += _shape("title", title)
             if body:
-                shapes += _shape("body", body)
+                shapes += _group(_shape("body", body)) if grouped else _shape("body", body)
+            if n <= len(tables) and tables[n - 1]:
+                shapes += _table(tables[n - 1])
             z.writestr(
                 f"ppt/slides/slide{n}.xml",
                 f"{head}<p:sld {_NS}><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>",

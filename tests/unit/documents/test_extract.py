@@ -111,6 +111,35 @@ def test_pptx_slides_in_order_with_title_and_notes(tmp_path: Path) -> None:
     assert got.sections[1].heading == "Roadmap"
 
 
+def test_pptx_reads_tables_one_row_a_line(tmp_path: Path) -> None:
+    """Text in a slide's table (a graphic frame, not a shape) is read, one row a line with cells
+    joined as a Word table's are; empty cells (as merged ones are) are left out."""
+    path = make_pptx(
+        tmp_path / "a.pptx",
+        [("Pricing", "Plans for next year.", ""), ("Roadmap", "Search ships in March.", "")],
+        tables=["Plan|Seats|Price\nTeam|10|£120\nScale||£900"],
+    )
+    got = ex.extract(path, "pptx")
+    assert got.sections[0].text == (
+        "Pricing\nPlans for next year.\nPlan | Seats | Price\nTeam | 10 | £120\nScale | £900"
+    )
+    assert got.sections[1].text == "Roadmap\nSearch ships in March."
+
+
+def test_pptx_reads_a_slide_that_holds_only_a_table(tmp_path: Path) -> None:
+    path = make_pptx(tmp_path / "a.pptx", [("", "", "")], tables=["Region|Revenue\nNorth|4,200"])
+    got = ex.extract(path, "pptx")
+    assert [(s.page, s.heading, s.text) for s in got.sections] == [
+        (1, "", "Region | Revenue\nNorth | 4,200")
+    ]
+
+
+def test_pptx_reads_shapes_inside_a_group(tmp_path: Path) -> None:
+    path = make_pptx(tmp_path / "a.pptx", [("Pricing", "Seats cost 12 pounds.", "")], grouped=True)
+    got = ex.extract(path, "pptx")
+    assert got.sections[0].text == "Pricing\nSeats cost 12 pounds."
+
+
 def test_docx_sections_follow_headings(tmp_path: Path) -> None:
     path = make_docx(
         tmp_path / "a.docx",
@@ -167,6 +196,32 @@ def test_txt_in_cp1252_is_read(tmp_path: Path) -> None:
     assert got.sections[0].text == "Café meeting – agreed"  # noqa: RUF001
     assert got.sections[0].heading == ""
     assert got.sections[0].page is None
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-16-be"])
+def test_utf16_text_with_a_byte_order_mark_is_read(tmp_path: Path, encoding: str) -> None:
+    """Notepad's "Unicode" (UTF-16 with a byte order mark), little or big endian."""
+    text = "Café notice period – thirty days.\n日本 office"  # noqa: RUF001
+    bom = {"utf-16": b"", "utf-16-le": b"\xff\xfe", "utf-16-be": b"\xfe\xff"}[encoding]
+    for ext in ("txt", "md"):
+        path = tmp_path / f"a.{ext}"
+        path.write_bytes(bom + text.encode(encoding))
+        got = ex.extract(path, ext)
+        assert got.sections[0].text == text, ext
+
+
+def test_utf8_with_a_byte_order_mark_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "a.md"
+    path.write_bytes(b"\xef\xbb\xbf" + "# Café\nNotice is thirty days.".encode())
+    got = ex.extract(path, "md")
+    assert [(s.heading, s.text) for s in got.sections] == [("Café", "Notice is thirty days.")]
+
+
+def test_text_full_of_nul_bytes_has_no_text(tmp_path: Path) -> None:
+    """UTF-16 with no byte order mark, or a binary file named .txt: not shown Ready with junk."""
+    path = tmp_path / "a.txt"
+    path.write_bytes("The notice period is thirty days.".encode("utf-16-le"))
+    assert ex.extract(path, "txt").sections == []
 
 
 def test_pptx_that_is_not_a_zip_is_damaged(tmp_path: Path) -> None:

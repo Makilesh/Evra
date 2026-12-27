@@ -183,6 +183,18 @@ def _shape_text(shape: Any) -> str:
     return "\n".join(lines)
 
 
+def _table_text(frame: Any) -> str:
+    """A slide table's text, one row a line, its cells joined as a Word table's are; empty
+    cells (merged ones are) left out."""
+    lines = []
+    for row in frame.iter(f"{_A}tr"):
+        cells = [_shape_text(tc).replace("\n", " ") for tc in row.iter(f"{_A}tc")]
+        cells = [c for c in cells if c]
+        if cells:
+            lines.append(" | ".join(cells))
+    return "\n".join(lines)
+
+
 def _ph_type(shape: Any) -> str | None:
     ph = shape.find(f".//{_P}nvPr/{_P}ph")
     return None if ph is None else (ph.get("type") or "body")
@@ -224,7 +236,13 @@ def _read_slide(z: zipfile.ZipFile, slide_path: str) -> tuple[str, str]:
     slide = _xml(z, slide_path)
     title = ""
     parts: list[str] = []
-    for shape in slide.iter(f"{_P}sp"):
+    # Shapes (in groups too) and tables (graphic frames), in the slide's order.
+    for shape in slide.iter(f"{_P}sp", f"{_P}graphicFrame"):
+        if shape.tag == f"{_P}graphicFrame":
+            text = _table_text(shape)
+            if text:
+                parts.append(text)
+            continue
         text = _shape_text(shape)
         if not text:
             continue
@@ -407,12 +425,23 @@ def _extract_docx(path: Path) -> Extracted:
 # ---------------------------------------------------------------- MD / TXT
 
 
+_NUL_SHARE = 0.1  # text with more NULs than this is not text (UTF-16 without a mark, binary)
+
+
 def _read_text(path: Path) -> str:
+    """By its byte order mark (UTF-16 either way, UTF-8), else UTF-8, else Windows' cp1252.
+    Text still full of NULs reads as no text, so it fails `no_text` instead of showing Ready."""
     raw = path.read_bytes()
-    try:
-        return raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return raw.decode("cp1252", errors="replace")
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = raw.decode("utf-16", errors="replace")
+    else:
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("cp1252", errors="replace")
+    if text and text.count("\0") > _NUL_SHARE * len(text):
+        return ""
+    return text
 
 
 _ATX = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
