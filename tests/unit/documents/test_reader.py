@@ -808,17 +808,19 @@ def test_recover_deletes_copies_with_no_document(tmp_path: Path) -> None:
         doc = DocumentStore(conn).add(name="a.pdf", ext="pdf", sha256="x", size=1, pages=1, now=1)
     docs_dir = s.paths.documents_dir
     kept = make_pdf(docs_dir / f"{doc.id}.pdf", pages(1))
-    orphans = [docs_dir / "0123456789abcdef.docx", docs_dir / "feedface.part"]
-    for orphan in orphans:
-        orphan.write_bytes(b"left behind")
+    orphans = [docs_dir / f"{'0123abcd' * 4}.docx", docs_dir / f"{'feedface' * 4}.part"]
+    strays = [docs_dir / "notes.txt", docs_dir / f"{'ab' * 16}.exe", docs_dir / "1234.pdf"]
+    for path in orphans + strays:
+        path.write_bytes(b"left behind")
     try:
         with capture_logs() as logs:
             s.svc.recover()
     finally:
         s.svc.shutdown()
     assert kept.exists() and not any(o.exists() for o in orphans)
+    assert all(stray.exists() for stray in strays)  # not Evra's own copies: left alone
     assert {"event": "documents_orphans_deleted", "count": 2, "log_level": "info"} in logs
-    assert all("feedface" not in str(e) and "0123" not in str(e) for e in logs)
+    assert all("feedface" not in str(e) and "notes" not in str(e) for e in logs)
 
 
 def test_add_is_not_blocked_while_remove_waits_for_the_reader(

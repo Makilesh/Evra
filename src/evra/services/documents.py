@@ -10,6 +10,7 @@ from __future__ import annotations
 import builtins
 import hashlib
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -38,6 +39,8 @@ MAX_BYTES = 50 * 1024 * 1024
 MAX_DOCUMENTS = 200
 CANCEL_WAIT_S = 5.0  # how long Remove waits for the reader to let go before deleting anyway
 _BLOCK = 1024 * 1024
+# The names Evra gives its copies: `<32-hex id>.<ext>`, and `<32-hex>.part` while adding
+_OWN_COPY = re.compile(rf"^[0-9a-f]{{32}}\.(?:{'|'.join(EXTS)}|part)$")
 
 
 def _now_ms() -> int:
@@ -110,7 +113,8 @@ class DocumentService:
             log.info("document_copy_kept", id=doc.id)
 
     def _delete_orphans(self) -> None:
-        """Copies with no document (a Remove while the file was open, an add cut short) go."""
+        """Copies with no document (a Remove while the file was open, an add cut short) go. Only
+        names Evra gives its copies are touched; anything else in the folder is left alone."""
         docs_dir = self._paths.documents_dir
         if not docs_dir.is_dir():
             return
@@ -118,8 +122,8 @@ class DocumentService:
             ids = {d.id for d in DocumentStore(conn).list()}
         deleted = 0
         for path in docs_dir.iterdir():
-            if not path.is_file() or path.stem in ids:
-                continue
+            if not path.is_file() or not _OWN_COPY.match(path.name) or path.stem in ids:
+                continue  # only Evra's own copies (and cut-short adds) of documents now gone
             try:
                 path.unlink()
                 deleted += 1
