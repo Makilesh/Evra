@@ -9,7 +9,13 @@ import pytest
 
 from evra.documents import extract as ex
 from evra.documents.errors import DocumentError
-from tools.document_files import make_docx, make_locked_pdf, make_pdf, make_pptx
+from tools.document_files import (
+    make_docx,
+    make_locked_pdf,
+    make_owner_locked_pdf,
+    make_pdf,
+    make_pptx,
+)
 
 NOTICE = "Notice period is 30 days for either party."
 
@@ -70,6 +76,21 @@ def test_locked_pdf_is_refused(tmp_path: Path) -> None:
     with pytest.raises(DocumentError) as read:
         ex.extract(path, "pdf")
     assert read.value.code == "locked"
+
+
+@pytest.mark.parametrize("algorithm", ["AES-256", "AES-128"])
+def test_aes_pdf_with_only_an_owner_password_is_read(tmp_path: Path, algorithm: str) -> None:
+    path = make_owner_locked_pdf(tmp_path / "owner.pdf", "secret", algorithm)
+    assert pypdf.PdfReader(str(path)).is_encrypted
+    assert ex.probe(path, "pdf") == 1
+    got = ex.extract(path, "pdf")
+    assert [s.text for s in got.sections] == ["The notice period is thirty days for either party."]
+
+
+def test_pdf_reading_uses_only_public_pypdf_names() -> None:
+    """A pypdf upgrade that moves a private module would break every PDF."""
+    source = Path(ex.__file__).read_text(encoding="utf-8")
+    assert "pypdf._" not in source
 
 
 def test_damaged_pdf_is_refused(tmp_path: Path) -> None:

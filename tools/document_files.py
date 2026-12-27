@@ -1,7 +1,7 @@
 """Builds small made-up PDF, Word and PowerPoint files for tests, so no real document is ever used.
 
 The PDF and PowerPoint files are written by hand (the smallest valid parts); Word goes through
-python-docx and the locked PDF through pypdf's own writer (RC4, which needs no extra package).
+python-docx and the locked PDFs through pypdf's own writer (RC4, or AES with `cryptography`).
 """
 
 from __future__ import annotations
@@ -73,6 +73,17 @@ def make_locked_pdf(path: Path, password: str) -> Path:
     make_pdf(path, ["A page that only opens with the password."])
     writer = pypdf.PdfWriter(clone_from=str(path))
     writer.encrypt(password, algorithm="RC4-128")
+    with path.open("wb") as fh:
+        writer.write(fh)
+    return path
+
+
+def make_owner_locked_pdf(path: Path, owner_password: str, algorithm: str = "AES-256") -> Path:
+    """Write a one-page PDF encrypted with only an owner password (it opens with no password,
+    as most "protected" PDFs do); AES needs the `cryptography` package, which Evra ships."""
+    make_pdf(path, ["The notice period is thirty days for either party."])
+    writer = pypdf.PdfWriter(clone_from=str(path))
+    writer.encrypt("", owner_password=owner_password, algorithm=algorithm)
     with path.open("wb") as fh:
         writer.write(fh)
     return path

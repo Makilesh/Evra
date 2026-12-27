@@ -64,7 +64,7 @@ def _never() -> bool:
 def _open_pdf(path: Path) -> Any:
     """Open a PDF and return the reader; locked and unreadable files raise DocumentError."""
     import pypdf
-    from pypdf._encryption import PasswordType
+    from pypdf import PasswordType
 
     try:
         reader = pypdf.PdfReader(str(path))
