@@ -25,6 +25,7 @@ log = structlog.get_logger(__name__)
 EXTS: tuple[str, ...] = ("pdf", "docx", "pptx", "txt", "md")
 MAX_PAGES = 2000
 MIN_PAGE_CHARS = 20
+MAX_TEXT_CHARS = 50_000_000  # all text read from one document; a real one is far below this
 _MAX_PART_BYTES = 100 * 1024 * 1024  # one unpacked zip part; guards against zip bombs
 _MAX_UNPACKED_BYTES = 200 * 1024 * 1024  # all parts of one zip together
 _PATH_JOIN = " › "  # noqa: RUF001
@@ -34,6 +35,7 @@ _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _PKG_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _NOTES_SKIP = {"sldImg", "sldNum", "hdr", "ftr", "dt"}
+_TEXT_HOLDERS = {f"{_P}sp", f"{_P}graphicFrame"}
 
 
 @dataclass(frozen=True)
@@ -185,10 +187,14 @@ def _shape_text(shape: Any) -> str:
 
 def _table_text(frame: Any) -> str:
     """A slide table's text, one row a line, its cells joined as a Word table's are; empty
-    cells (merged ones are) left out."""
+    cells (merged ones are) left out. Only the frame's own table, its own rows and their own
+    cells are walked; a cell's text includes anything nested in it, once."""
+    table = frame.find(f"{_A}graphic/{_A}graphicData/{_A}tbl")
+    if table is None:
+        return ""
     lines = []
-    for row in frame.iter(f"{_A}tr"):
-        cells = [_shape_text(tc).replace("\n", " ") for tc in row.iter(f"{_A}tc")]
+    for row in table.iterchildren(f"{_A}tr"):
+        cells = [_shape_text(tc).replace("\n", " ") for tc in row.iterchildren(f"{_A}tc")]
         cells = [c for c in cells if c]
         if cells:
             lines.append(" | ".join(cells))
@@ -236,8 +242,11 @@ def _read_slide(z: zipfile.ZipFile, slide_path: str) -> tuple[str, str]:
     slide = _xml(z, slide_path)
     title = ""
     parts: list[str] = []
-    # Shapes (in groups too) and tables (graphic frames), in the slide's order.
+    # Shapes (in groups too) and tables (graphic frames), in the slide's order. One inside
+    # another shape or frame is skipped: the outer one's text already holds it.
     for shape in slide.iter(f"{_P}sp", f"{_P}graphicFrame"):
+        if any(a.tag in _TEXT_HOLDERS for a in shape.iterancestors()):
+            continue
         if shape.tag == f"{_P}graphicFrame":
             text = _table_text(shape)
             if text:
@@ -498,14 +507,22 @@ def extract(
     gives an empty result) and `on_page(1, 1)` is called after reading. Errors raised by the
     callbacks pass through unchanged; only reading problems become DocumentError."""
     if ext == "pdf":
-        return _extract_pdf(path, on_page, stop)
+        return _capped(_extract_pdf(path, on_page, stop))
     if ext == "pptx":
-        return _extract_pptx(path, on_page, stop)
+        return _capped(_extract_pptx(path, on_page, stop))
     readers = {"docx": _extract_docx, "md": _extract_md, "txt": _extract_txt}
     if ext not in readers:
         raise DocumentError("wrong_type")
     if stop():
         return Extracted([], 0, 0)
-    got = readers[ext](path)
+    got = _capped(readers[ext](path))
     on_page(1, 1)
+    return got
+
+
+def _capped(got: Extracted) -> Extracted:
+    """More than MAX_TEXT_CHARS of text from one document is refused as damaged, as the other
+    size caps are."""
+    if sum(len(s.text) + len(s.heading) for s in got.sections) > MAX_TEXT_CHARS:
+        raise DocumentError("damaged")
     return got

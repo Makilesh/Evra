@@ -161,6 +161,61 @@ def test_pptx_reads_shapes_inside_a_group(tmp_path: Path) -> None:
     assert got.sections[0].text == "Pricing\nSeats cost 12 pounds."
 
 
+def _sp(text: str, inner: str = "") -> str:
+    return (
+        '<p:sp><p:nvSpPr><p:cNvPr id="9" name="s"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/>'
+        f"<p:txBody><a:bodyPr/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody>{inner}</p:sp>"
+    )
+
+
+def _frame(cell: str, inner: str = "") -> str:
+    return (
+        "<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody><a:bodyPr/>"
+        f"<a:p><a:r><a:t>{cell}</a:t></a:r></a:p></a:txBody>{inner}</a:tc></a:tr></a:tbl>"
+        "</a:graphicData></a:graphic></p:graphicFrame>"
+    )
+
+
+def test_pptx_nested_shapes_and_tables_are_read_once(tmp_path: Path) -> None:
+    """A crafted slide nests a shape in a shape and a table in a table's cell: each piece of
+    text is read once, not again at each level. Group shapes are still walked."""
+    crafted = (
+        "<p:grpSp><p:nvGrpSpPr/><p:grpSpPr/>"
+        + _sp("Grouped words")
+        + "</p:grpSp>"
+        + _sp("Outer words", inner=_sp("Inner words"))
+        + _frame("Outer cell", inner=_frame("Nested cell"))
+    )
+    path = make_pptx(tmp_path / "a.pptx", [("Pricing", "", "")], extra=[crafted])
+    (section,) = ex.extract(path, "pptx").sections
+    for piece in ("Pricing", "Grouped words", "Outer words", "Inner words", "Outer cell"):
+        assert section.text.count(piece) == 1, piece
+    assert section.text.count("Nested cell") == 1
+
+
+@pytest.mark.parametrize("ext", ["txt", "md", "pptx", "pdf", "docx"])
+def test_a_document_with_too_much_text_is_damaged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ext: str
+) -> None:
+    assert ex.MAX_TEXT_CHARS == 50_000_000
+    monkeypatch.setattr(ex, "MAX_TEXT_CHARS", 40)
+    text = "The notice period is thirty days for either party, and more."
+    path = tmp_path / f"a.{ext}"
+    if ext == "pptx":
+        make_pptx(path, [("Terms", text, "")])
+    elif ext == "pdf":
+        make_pdf(path, [text])
+    elif ext == "docx":
+        make_docx(path, [("Normal", text)])
+    else:
+        path.write_text(text, encoding="utf-8")
+    with pytest.raises(DocumentError) as err:
+        ex.extract(path, ext)
+    assert err.value.code == "damaged"
+    monkeypatch.setattr(ex, "MAX_TEXT_CHARS", 1000)
+    assert ex.extract(path, ext).sections  # under the cap it reads
+
+
 def test_docx_sections_follow_headings(tmp_path: Path) -> None:
     path = make_docx(
         tmp_path / "a.docx",

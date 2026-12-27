@@ -166,10 +166,12 @@ def make_pptx(
     *,
     tables: Sequence[str] = (),
     grouped: bool = False,
+    extra: Sequence[str] = (),
 ) -> Path:
     """Write a PowerPoint file; each slide is (title, body, notes). Empty strings are left out.
     `tables[n]`, when given and not empty, adds a table after slide n+1's body (rows split by
-    newline, cells by "|"); `grouped` puts each body inside a group shape."""
+    newline, cells by "|"); `grouped` puts each body inside a group shape; `extra[n]` is raw
+    shape XML added to slide n+1's shape tree (for crafted, odd slides)."""
     head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     overrides = [
         '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-'
@@ -196,6 +198,8 @@ def make_pptx(
                 shapes += _group(_shape("body", body)) if grouped else _shape("body", body)
             if n <= len(tables) and tables[n - 1]:
                 shapes += _table(tables[n - 1])
+            if n <= len(extra):
+                shapes += extra[n - 1]
             z.writestr(
                 f"ppt/slides/slide{n}.xml",
                 f"{head}<p:sld {_NS}><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>",
