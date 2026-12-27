@@ -26,6 +26,7 @@ EXTS: tuple[str, ...] = ("pdf", "docx", "pptx", "txt", "md")
 MAX_PAGES = 2000
 MIN_PAGE_CHARS = 20
 MAX_TEXT_CHARS = 50_000_000  # all text read from one document; a real one is far below this
+MAX_HEADING_CHARS = 500  # one heading's title, as the outline keeps it
 _MAX_PART_BYTES = 100 * 1024 * 1024  # one unpacked zip part; guards against zip bombs
 _MAX_UNPACKED_BYTES = 200 * 1024 * 1024  # all parts of one zip together
 _PATH_JOIN = " › "  # noqa: RUF001
@@ -50,6 +51,25 @@ class Extracted:
     sections: list[Section]
     pages: int
     skipped_pages: int
+
+
+class _Kept:
+    """The sections kept from one document, with their running size: passing MAX_TEXT_CHARS
+    refuses the document as damaged at once, as the other size caps do, before more is read."""
+
+    def __init__(self) -> None:
+        self.sections: list[Section] = []
+        self._chars = 0
+
+    def check(self, pending: int) -> None:
+        if self._chars + pending > MAX_TEXT_CHARS:
+            raise DocumentError("damaged")
+
+    def add(self, section: Section) -> None:
+        size = len(section.text) + len(section.heading)
+        self.check(size)
+        self._chars += size
+        self.sections.append(section)
 
 
 def _ignore(done: int, total: int) -> None:
@@ -116,7 +136,7 @@ def _extract_pdf(
 ) -> Extracted:
     reader = _open_pdf(path)
     total = len(reader.pages)
-    sections: list[Section] = []
+    kept = _Kept()
     skipped = 0
     for n in range(1, total + 1):
         if stop():
@@ -128,11 +148,11 @@ def _extract_pdf(
         except Exception:
             log.debug("pdf page unreadable", page=n)
         if _readable_length(text) >= MIN_PAGE_CHARS:
-            sections.append(Section(n, "", text))
+            kept.add(Section(n, "", text))
         else:
             skipped += 1
         on_page(n, total)
-    return Extracted(sections, total, skipped)
+    return Extracted(kept.sections, total, skipped)
 
 
 # ---------------------------------------------------------------- PPTX
@@ -177,9 +197,13 @@ def _rel_map(z: zipfile.ZipFile, rels_name: str, base_dir: str) -> dict[str, tup
 
 
 def _shape_text(shape: Any) -> str:
+    """One line a paragraph; a run in a paragraph nested in another counts for the inner one
+    only, so no text is read twice."""
     lines = []
     for para in shape.iter(f"{_A}p"):
-        line = "".join(t.text or "" for t in para.iter(f"{_A}t"))
+        line = "".join(
+            t.text or "" for t in para.iter(f"{_A}t") if next(t.iterancestors(f"{_A}p")) is para
+        )
         if line.strip():
             lines.append(line.strip())
     return "\n".join(lines)
@@ -276,7 +300,7 @@ def _extract_pptx(
 ) -> Extracted:
     _check_unpacked(path)
     total = _pptx_count(path)
-    sections: list[Section] = []
+    kept = _Kept()
     with _open_zip(path) as z:
         try:
             slide_paths = _slide_paths(z)
@@ -292,9 +316,9 @@ def _extract_pptx(
             except Exception as exc:
                 raise DocumentError("damaged") from exc
             if text:
-                sections.append(Section(n, title, text))
+                kept.add(Section(n, title, text))
             on_page(n, total)
-    return Extracted(sections, total, 0)
+    return Extracted(kept.sections, total, 0)
 
 
 # ---------------------------------------------------------------- headings
@@ -309,7 +333,7 @@ class _Outline:
     def open(self, level: int, title: str) -> None:
         while self._stack and self._stack[-1][0] >= level:
             self._stack.pop()
-        self._stack.append((level, title))
+        self._stack.append((level, title[:MAX_HEADING_CHARS]))
 
     @property
     def path(self) -> str:
@@ -318,9 +342,10 @@ class _Outline:
 
 class _Builder:
     def __init__(self) -> None:
-        self.sections: list[Section] = []
+        self._kept = _Kept()
         self._outline = _Outline()
         self._lines: list[str] = []
+        self._pending = 0  # characters in the lines not yet kept
         self._heading = ""
 
     def heading(self, level: int, title: str) -> None:
@@ -329,17 +354,20 @@ class _Builder:
         self._heading = self._outline.path
 
     def line(self, text: str) -> None:
+        self._pending += len(text) + 1
+        self._kept.check(self._pending + len(self._heading))
         self._lines.append(text)
 
     def _flush(self) -> None:
         text = "\n".join(self._lines).strip()
         if text:
-            self.sections.append(Section(None, self._heading, text))
+            self._kept.add(Section(None, self._heading, text))
         self._lines = []
+        self._pending = 0
 
     def done(self) -> list[Section]:
         self._flush()
-        return self.sections
+        return self._kept.sections
 
 
 # ---------------------------------------------------------------- DOCX
@@ -473,7 +501,10 @@ def _extract_md(path: Path) -> Extracted:
 
 def _extract_txt(path: Path) -> Extracted:
     text = _read_text(path).strip()
-    return Extracted([Section(None, "", text)] if text else [], 0, 0)
+    kept = _Kept()
+    if text:
+        kept.add(Section(None, "", text))
+    return Extracted(kept.sections, 0, 0)
 
 
 # ---------------------------------------------------------------- public
@@ -507,22 +538,14 @@ def extract(
     gives an empty result) and `on_page(1, 1)` is called after reading. Errors raised by the
     callbacks pass through unchanged; only reading problems become DocumentError."""
     if ext == "pdf":
-        return _capped(_extract_pdf(path, on_page, stop))
+        return _extract_pdf(path, on_page, stop)
     if ext == "pptx":
-        return _capped(_extract_pptx(path, on_page, stop))
+        return _extract_pptx(path, on_page, stop)
     readers = {"docx": _extract_docx, "md": _extract_md, "txt": _extract_txt}
     if ext not in readers:
         raise DocumentError("wrong_type")
     if stop():
         return Extracted([], 0, 0)
-    got = _capped(readers[ext](path))
+    got = readers[ext](path)
     on_page(1, 1)
-    return got
-
-
-def _capped(got: Extracted) -> Extracted:
-    """More than MAX_TEXT_CHARS of text from one document is refused as damaged, as the other
-    size caps are."""
-    if sum(len(s.text) + len(s.heading) for s in got.sections) > MAX_TEXT_CHARS:
-        raise DocumentError("damaged")
     return got

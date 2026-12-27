@@ -216,6 +216,50 @@ def test_a_document_with_too_much_text_is_damaged(
     assert ex.extract(path, ext).sections  # under the cap it reads
 
 
+def test_pptx_nested_paragraphs_count_each_word_once(tmp_path: Path) -> None:
+    crafted = (
+        '<p:sp><p:nvSpPr><p:cNvPr id="9" name="s"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/>'
+        "<p:txBody><a:bodyPr/><a:p><a:r><a:t>Outer words</a:t></a:r>"
+        "<a:p><a:r><a:t>Inner words</a:t></a:r></a:p></a:p></p:txBody></p:sp>"
+    )
+    path = make_pptx(tmp_path / "a.pptx", [("", "", "")], extra=[crafted])
+    (section,) = ex.extract(path, "pptx").sections
+    assert section.text.count("Outer words") == 1
+    assert section.text.count("Inner words") == 1
+
+
+def test_the_text_cap_stops_a_pdf_read_early(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cap is checked as each section is kept, so a long document stops at the page that
+    passes it instead of being read whole first."""
+    monkeypatch.setattr(ex, "MAX_TEXT_CHARS", 150)
+    path = make_pdf(tmp_path / "a.pdf", [NOTICE] * 10)
+    seen: list[int] = []
+    with pytest.raises(DocumentError) as err:
+        ex.extract(path, "pdf", on_page=lambda done, total: seen.append(done))
+    assert err.value.code == "damaged"
+    assert len(seen) < 10
+
+
+def test_the_text_cap_stops_word_and_markdown_lines_early(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ex, "MAX_TEXT_CHARS", 100)
+    builder = ex._Builder()
+    builder.line("x" * 60)
+    with pytest.raises(DocumentError) as err:
+        builder.line("y" * 60)  # before the section is kept, not at done()
+    assert err.value.code == "damaged"
+
+
+def test_a_heading_is_cut_to_500_characters(tmp_path: Path) -> None:
+    path = tmp_path / "a.md"
+    path.write_text("# " + "H" * 2000 + "\nNotice is thirty days.", encoding="utf-8")
+    (section,) = ex.extract(path, "md").sections
+    assert section.heading == "H" * 500
+
+
 def test_docx_sections_follow_headings(tmp_path: Path) -> None:
     path = make_docx(
         tmp_path / "a.docx",
