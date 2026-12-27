@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -242,3 +243,23 @@ def test_the_log_never_carries_the_question(rig: Rig) -> None:
 def test_words_with_short_stems_are_found(rig: Rig, question: str, passage: str) -> None:
     _, ids = rig.document("c", [(1, "", passage, None)])
     assert [h.chunk_id for h in rig.index.search(question, None)] == ids
+
+
+def test_a_document_removed_mid_search_is_left_out(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Remove lands between reading the passages and reading their documents: the passages of
+    the removed document are skipped, the rest are found, and nothing raises."""
+    gone, _ = rig.document("gone", [(1, "", "The notice period is thirty days.", None)])
+    _, kept = rig.document("kept", [(2, "", "The notice period is sixty days here.", None)])
+    real = DocumentStore.chunks
+
+    def chunks_then_remove(self: DocumentStore, ids: Sequence[str]) -> list[Any]:
+        got = real(self, ids)
+        with closing(connect(rig.db)) as conn:
+            DocumentStore(conn).remove(gone)
+        return got
+
+    monkeypatch.setattr(DocumentStore, "chunks", chunks_then_remove)
+    hits = rig.index.search("notice period", None)
+    assert [h.chunk_id for h in hits] == kept

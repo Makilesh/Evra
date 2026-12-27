@@ -4,11 +4,13 @@ first; a list, a catch-up, an ask-back and General never search them; with none 
 is today's. A stored answer's passages are shown from the database while they last, and as
 removed once their document is gone."""
 
+import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 
 from evra.assistant import reply as reply_module
 from evra.assistant.compose import EVIDENCE_TOKENS
@@ -356,3 +358,30 @@ def test_view_marks_a_removed_document(db: Db) -> None:
         {"document_id": doc_id, "chunk_id": chunk_id, **CHIP, "text": None, "removed": True}
     ]
     assert point["text"] == WINDOW
+
+
+class BrokenDocs(FakeDocs):
+    def search(self, question: str, embedder: Embedder | None) -> list[Hit]:
+        raise sqlite3.OperationalError("database is locked")
+
+
+def test_a_failing_document_search_answers_from_the_meetings_alone(db: Db) -> None:
+    """A document search that fails (a Remove racing it, a locked database) never fails the
+    answer: it is logged by error type, and the reply is exactly the one with no documents."""
+    path, _ = db
+    for kind, question in (("topic", PAYMENTS), ("detail", OUTAGE)):
+        replies = [plan_reply(kind=kind, standalone=question), points_reply(found=False)]
+        today, broken = FakeProvider(list(replies)), FakeProvider(list(replies))
+        before, _ = run(today, path, ask(question))
+        with capture_logs() as logs:
+            after, _ = run(broken, path, ask(question), documents=BrokenDocs(2))
+        assert _sent(broken) == _sent(today)
+        assert (after.state, after.answer, after.coverage) == (
+            before.state,
+            before.answer,
+            before.coverage,
+        )
+        failed = [e for e in logs if e["event"] == "document_search_failed"]
+        assert failed == [
+            {"event": "document_search_failed", "kind": "OperationalError", "log_level": "warning"}
+        ]

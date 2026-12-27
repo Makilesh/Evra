@@ -419,7 +419,13 @@ class _Reply:
         documents = 0 if docs is None else docs.ready()
         hits: list[Hit] = []
         if docs is not None and documents > 0:
-            hits = fit_passages(docs.search(question, self.deps.embedder))
+            try:
+                hits = fit_passages(docs.search(question, self.deps.embedder))
+            except LlmCancelled:
+                raise
+            except Exception as e:  # never fails the answer: the meetings answer alone
+                log.warning("document_search_failed", kind=type(e).__name__)
+                documents = 0
         find = line_evidence if detail else note_evidence
         budget = EVIDENCE_TOKENS - passage_cost(hits)
         evidence = find(conn, meetings, question, self.deps.embedder, budget)

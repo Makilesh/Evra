@@ -195,7 +195,9 @@ class DocumentIndex:
         words: list[set[str]] = []
         per_page: dict[tuple[str, int | str], int] = {}
         for c in chunks:
-            doc = docs[c.document_id]
+            doc = docs.get(c.document_id)
+            if doc is None:  # removed since its passages were read
+                continue
             tokens = set(tokenize(c.text))
             cos = cosines.get(c.id)
             if cos is not None:
@@ -218,7 +220,7 @@ class DocumentIndex:
                     ext=doc.ext,
                     page=c.page,
                     heading=c.heading,
-                    part=parts[c.id],
+                    part=parts.get(c.id, 1),
                     text=c.text,
                     cosine=cos,
                 )
