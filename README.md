@@ -56,6 +56,11 @@ no network listener of its own, and its copy of Ollama listens on this PC only.
   - Also: starters, `/` commands (`/promises`, `/week`, `/catchup`, `/general`), Stop,
     Regenerate, Shorter and More detail, and a Chats list with rename, delete with Undo, and
     Don't save.
+- **Documents.** Add PDF, Word (.docx), PowerPoint (.pptx), Markdown and text files on the
+  Documents page. Evra keeps its own copy, reads it in the background (pausing while you record
+  or a note is written), and from then on My meetings answers from your documents too: each
+  point shows the file and the page or slide it came from. Scanned
+  PDFs with no text layer, password-locked files and older .doc/.ppt files are not read.
 - **Main window.** Record and stop, pick a mic (remembered by name), search and browse past
   meetings (Ctrl+K), rename them, click a citation to jump to its transcript line, and choose
   the theme and note model in Settings (Ctrl+,).
@@ -67,6 +72,9 @@ the other person, until echo cancellation lands.
 
 - Meetings, transcripts, notes and chats are stored in a SQLite database on your PC (`.data/`
   inside the repo when running from source; any command takes `--data-dir PATH` to move it).
+- When you add a document, Evra keeps its own copy of the file in `.data/documents` and its
+  text in the same database; nothing about it leaves this PC. Removing it deletes its text and its copy; a copy
+  still open in another program is deleted the next time Evra starts.
 - Recordings are transcribed as they happen. Today the audio itself is not saved, only the
   transcript. Keeping the audio for replay, encrypted and deleted after a set time, is planned.
 - Evra opens no network listener. It talks only to Ollama on this PC (loopback addresses only)
@@ -212,8 +220,7 @@ Project records: [`BUILD.md`](BUILD.md) (design spec) · [`PROGRESS.md`](PROGRES
 1. **Core notes (in progress):** echo cancellation for laptop speakers, crash recovery of
    recordings, speaker separation and voice recognition, edit and regenerate, the rest of
    onboarding (AI model setup is done), tray and hotkeys.
-2. **Knowledge:** a deeper Assistant (look deeper, edit and resend, search and export chats);
-   import documents and PDFs.
+2. **Knowledge:** a deeper Assistant (look deeper, edit and resend, search and export chats).
 3. **Evra Live:** ask "Hey Evra, …" during a meeting and get answers from past meetings,
    documents and the web, on screen and aloud.
 4. **Meet bot:** an assistant the host can admit to a call to speak answers.

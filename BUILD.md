@@ -622,7 +622,7 @@ CREATE VIRTUAL TABLE chunk_fts USING fts5(text, content='chunk', content_rowid='
 CREATE TRIGGER chunk_fts_insert ...; CREATE TRIGGER chunk_fts_delete ...; CREATE TRIGGER chunk_fts_update ...;
 ```
 
-- Evra keeps its own copy of each file as `documents/<id>.<ext>` in the data folder; removing a document deletes its rows and the copy.
+- Evra keeps its own copy of each file as `documents/<id>.<ext>` in the data folder; removing a document deletes its rows, and the copy when Windows allows; a copy still open in another program is left in `.data/documents` and deleted at the next start, as is the copy of a document removed while a read was stuck on it once the read lets go.
 - `chunk.page` is the PDF page or PowerPoint slide, and NULL for Word, Markdown and text. `chunk.vector` is float32, little-endian, unit length (DECISIONS "Documents: `chunk.vector` instead of `chunk_vec`"). `n` is explicit so `VACUUM` can't renumber what the FTS5 index points at.
 - A cited passage is stored in the answer's `answer_json` as `{document_id, chunk_id, name, ext, page, heading, part}`, with no text.
 

@@ -2,12 +2,11 @@
 list shows it, and a message as the thread shows it. A My meetings answer's points, lists,
 ask-back, chips and offer are read from its stored answer exactly as `evra.assistant.answer_json`
 wrote them, and an answer's stages as the reply kept them there. The meetings and lines a point
-cites, and a list's records and meetings, are read from the
-database as the view is built, under their names today; one deleted since is left out. A document
-passage a point cites keeps its chip as stored, its text read while the passage lasts; once its
-document is removed the chip says so, with no text. Promise
-rows go out as ids: the window shows them from its one list of promises (RC7). Everything here
-is the owner's content, for their window only: nothing logs."""
+cites, and a list's records and meetings, are read from the database as the view is built, under
+their names today; one deleted since is left out. A document passage a point cites keeps its chip
+as stored, its text read while the passage lasts; once its document is removed the chip says so,
+with no text. Promise rows go out as ids: the window shows them from its one list of promises
+(RC7). Everything here is the owner's content, for their window only: nothing logs."""
 
 from __future__ import annotations
 

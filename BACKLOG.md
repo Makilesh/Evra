@@ -291,7 +291,6 @@ The full list (100 features, with links) is in `private/research/reports/`.
 - **The plan should know the Ready documents' names,** so a document question isn't taken as General (d10, x05 in the bake-off). Measure it on questions other than those.
 - **Near-miss answers (x02):** a question the documents don't answer can get a confident answer about something close. The floor can't catch it (DECISIONS "Documents: search and floor measured"); it needs the answer step, for example a check that the point answers what was asked.
 - **Answers from a meeting and a document together:** only 2 of 5 bake-off questions asking for both cited both (c02, c04, c05 lost a half or all). Save the dropped points' text in the bake-off first to confirm whether the grounded check is the cause, then fix, measuring on other questions.
-- **A passage label in an answer's words:** one bake-off point ended with "(d:1)" (c07). Strip the labels from a point's text, or tell the prompt not to write them.
+- **Answers from a meeting and a document together, after the "(d:1)" fix:** the label in a point's words no longer drops the point (2026-12-28 fix wave). Re-run `tools/bakeoff_documents.py --answers gemma4:12b` on c01-c07 and d09 before deciding anything else about the combined results.
 - **Reading progress for Word, Markdown and text:** they have no pages, so the row only says Reading.
-- **A cap on retries after crashes:** a document left Reading is queued again at every start, so a file that crashes Evra would be tried forever.
 - **Passage size and floor on real documents:** the made-up pages are all under 1,000 characters, so 1,600 against 1,000 is still unmeasured.
