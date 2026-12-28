@@ -180,13 +180,7 @@ def test_passages_block_headed_with_place() -> None:
     )
     assert evidence.text == f"{NOTES.text}\n\n{block}"
     assert evidence.passages == {f"d:{k}": h for k, h in enumerate(hits, start=1)}
-    assert evidence.texts == {  # the check reads each document's name and heading too
-        **NOTES.texts,
-        "d:1": f"Payments handbook \n{HANDBOOK.text}",
-        "d:2": "Roadmap \nLaunch in March.",
-        "d:3": "Guide Install\nRun the installer.",
-        "d:4": "Notes \nAsk first.",
-    }
+    assert evidence.texts == {**NOTES.texts, **{f"d:{k}": h.text for k, h in enumerate(hits, 1)}}
     assert evidence.aliases == {
         **NOTES.aliases,
         "d:1": "c-7",
@@ -323,6 +317,87 @@ def test_a_documents_name_backs_only_its_own_passage() -> None:
     assert reasons(evidence, borrowed) == {"name_not_cited": 1}
     met = ("The budget for Tallyfern stays at 12,000.", ["m:1"])
     assert reasons(evidence, met) == {"name_not_cited": 1}
+
+
+def titled(k: int, text: str, name: str = "Rollout notes.docx", heading: str = "") -> Hit:
+    return hit(k, text, name=name, ext="docx", page=None, heading=heading)
+
+
+SPECIFICATION = "Payments API version two specification.docx"
+
+
+@pytest.mark.parametrize(
+    ("passage", "text", "reason"),
+    [
+        (
+            titled(1, "A failed request is retried three times by the client.", SPECIFICATION),
+            "A failed request is retried 2 times by the client.",
+            "number_not_cited",
+        ),
+        (
+            titled(1, "The rollout takes three weeks.", heading="Phase four"),
+            "The rollout takes 4 weeks.",
+            "number_not_cited",
+        ),
+        (
+            titled(1, "The rollout takes three weeks.", heading="First steps"),
+            "The rollout takes 1 week.",
+            "number_not_cited",
+        ),
+        (
+            hit(
+                1,
+                "Availability below target earns a credit.",
+                name="Monitoring services agreement.pdf",
+            ),
+            "The monitoring services agreement does not name who is writing the runbook.",
+            "unsupported",
+        ),
+        (  # the value inside the name is part of the name; the same value elsewhere is a claim
+            titled(1, "The API allows three requests at once.", SPECIFICATION),
+            "The version two specification allows 2 requests at once.",
+            "number_not_cited",
+        ),
+        (
+            titled(1, "The API allows three requests at once.", SPECIFICATION),
+            "The version two specification allows two requests at once.",
+            "number_not_cited",
+        ),
+    ],
+)
+def test_a_title_does_not_back_what_a_point_says(passage: Hit, text: str, reason: str) -> None:
+    assert reasons(with_hits(None, [passage]), (text, ["d:1"])) == {reason: 1}
+
+
+@pytest.mark.parametrize(
+    ("passages", "text", "cited"),
+    [
+        (
+            [
+                hit(1, "Ask your manager first.", name="Travel policy.pdf"),
+                hit(2, "Book flights and trains through the portal.", name="Portal.pdf"),
+            ],
+            "Travel must be booked through the portal.",
+            "d:2",
+        ),
+        (
+            [
+                titled(1, "Ask the billing team.", heading="Refunds"),
+                titled(2, "Annual plans can be returned within 45 days of purchase."),
+            ],
+            "Refunds take up to 45 days after purchase of annual plans.",
+            "d:2",
+        ),
+        (
+            [titled(1, "Three teams move to the new office.", heading="Phase two")],
+            "Three teams move to the new office.",
+            "d:1",
+        ),
+    ],
+)
+def test_a_title_never_drops_a_true_point(passages: list[Hit], text: str, cited: str) -> None:
+    """A title is no part of the check's vocabulary, nor of the text it stands over."""
+    assert reasons(with_hits(None, passages), (text, [cited])) == {}
 
 
 def test_passage_text_is_inert() -> None:

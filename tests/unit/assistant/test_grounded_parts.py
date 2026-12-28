@@ -9,10 +9,12 @@ import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 from structlog.testing import capture_logs
 
+from evra.assistant import grounded
 from evra.assistant.compose import EVIDENCE_TOKENS
 from evra.assistant.grounded import (
     DETAIL_MEETINGS,
@@ -277,6 +279,65 @@ def test_the_plans_scope_comes_first(loaded: Loaded) -> None:
     assert evidence is not None
     assert (evidence.searched, evidence.read) == (1, 1)
     assert set(evidence.meeting_of.values()) == {ids["m3"]}
+
+
+CREDIT = "what credit does the monitoring agreement give when availability is below 99.5 percent"
+
+
+@pytest.fixture
+def read_for(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """What the lines were looked for with: the part that gave the evidence, once a meeting."""
+    found: list[str] = []
+    real = grounded.excerpt_ids
+
+    def spy(utterances: Any, question: str, *args: Any, **kwargs: Any) -> set[str]:
+        found.append(question)
+        return real(utterances, question, *args, **kwargs)
+
+    monkeypatch.setattr(grounded, "excerpt_ids", spy)
+    return found
+
+
+@pytest.mark.parametrize(
+    ("question", "outage", "credit"),
+    [
+        (f"{OUTAGE}, and {CREDIT}?", OUTAGE, f"{CREDIT}?"),
+        (f"{CREDIT}, and how long did the outage last?", "how long did the outage last?", CREDIT),
+    ],
+)
+def test_the_best_part_gives_the_evidence_whatever_the_order(
+    loaded: Loaded, read_for: list[str], question: str, outage: str, credit: str
+) -> None:
+    """Both halves of c04 pass here: the one about the meeting scores best."""
+    conn, _ = loaded
+    assert set(question_parts(question)) == {outage, credit}
+    embedder = Embedder(Near("outage", {outage: 0.9, credit: 0.88}), "fake-embed")
+    meetings = meetings_in(conn, Scope())
+    assert part_evidence(conn, meetings, credit, embedder, BUDGET, wider=meetings) is not None
+    read_for.clear()
+    assert part_evidence(conn, meetings, question, embedder, BUDGET) is not None
+    assert set(read_for) == {outage}
+
+
+def test_the_first_of_two_equal_parts_wins(loaded: Loaded, read_for: list[str]) -> None:
+    conn, _ = loaded
+    question = f"{RUNBOOK}, and who is writing the on-call runbook?"
+    assert part_evidence(conn, meetings_in(conn, Scope()), question, None, BUDGET) is not None
+    assert set(read_for) == {RUNBOOK}
+
+
+def test_the_whole_question_comes_first_over_the_wider_meetings(
+    loaded: Loaded, read_for: list[str]
+) -> None:
+    conn, ids = loaded
+    wrong = meetings_in(conn, Scope(meeting_ids=(ids["m7"],)))
+    every = meetings_in(conn, Scope())
+    for whole, expected in ((0.9, ASKED["c04"]), (0.5, OUTAGE)):
+        read_for.clear()
+        embedder = Embedder(Near("outage", {ASKED["c04"]: whole, OUTAGE: 0.95}), "fake-embed")
+        found = part_evidence(conn, wrong, ASKED["c04"], embedder, BUDGET, wider=every)
+        assert found is not None and found.searched == 8
+        assert set(read_for) == {expected}
 
 
 def test_a_failed_embedding_uses_the_word_bar(loaded: Loaded) -> None:

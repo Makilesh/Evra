@@ -7,7 +7,8 @@ and so does "12k"). Conversation carries context across turns, so a name or numb
 three lines from a cited line gets that line added as a citation (the prep brief's check turns
 that off: its sources are meetings, not lines). A typed note cited by its label (n:3, or user.3
 as gemma4 writes it) cites the owner's notes, as [user] does; a brief's m:2 cites a meeting's
-note."""
+note. A cited source may have a title (a document passage's): it backs a name, and a number
+spelled out inside the title's own words, and nothing else."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 import structlog
 
@@ -44,6 +46,7 @@ _ROUND = r"(?:m|d):\d+"  # a meeting's note or a document's passage (A25's d:k)
 _INLINE = re.compile(rf"\s*(?:\[({_CITED_LIST})\]|\(({_ROUND}(?:\s*,\s*{_ROUND})*)\))")
 _WORD = re.compile(rf"[A-Za-z0-9]+(?:['{_RSQUO}][A-Za-z]+)?")
 _NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
+_IN_A_ROW = re.compile(r"[\s_-]*")  # all that may stand between two words of a repeated title
 _CAPITALISED = re.compile(r"\b[A-Z][A-Za-z]+\b")
 _HARD_STOPS = ".!?"  # only these start a new sentence; after : ; ( - a capital is a name
 _LEADING_LABEL = re.compile(r"^(?:[A-Za-z']+ ?){1,3}:\s+")  # "Owner: ", "Them: "
@@ -282,12 +285,17 @@ def _details(
     vocabulary: _Vocabulary,
     nearby: int,
     near_prefix: str | None = None,
+    titles: Mapping[str, str] | None = None,
 ) -> tuple[CheckedBullet | None, str]:
     """Stage 3, numbers and names: each must be in what the claim cites, or said up to `nearby`
-    lines from it (that line is then cited too)."""
+    lines from it (that line is then cited too). The `titles` of what it cites back a name, and
+    a number that is part of a title it repeats (`_title_numbers`)."""
     text, cited = claim.text, list(claim.cited)
     have_numbers, have_names = _facts(claim.source)
-    missing_numbers = _claim_numbers(text) - have_numbers
+    own_titles = [titles[c] for c in cited if c in titles] if titles else []
+    for title in own_titles:
+        have_names |= _facts(title)[1]
+    missing_numbers = _claim_numbers(text, own_titles) - have_numbers
     missing_names = _names(text, vocabulary) - have_names - vocabulary.people
     contexts = _number_contexts(text)
     for extra in _nearby(cited, aliases, utterance_text, nearby, near_prefix):
@@ -318,9 +326,42 @@ def _expand_thousands(text: str) -> str:
     return _THOUSANDS.sub(expand, text)
 
 
-def _claim_numbers(text: str) -> set[str]:
+def _word_pairs(text: str) -> dict[int, tuple[str, str]]:
+    """Each two words in a row, by the first one's position. Punctuation between them ends the
+    row; a space, a hyphen or an underscore (a file name's space) does not."""
+    return {
+        i: (_base(a.group(0)), _base(b.group(0)))
+        for i, (a, b) in enumerate(pairwise(_WORD.finditer(text)))
+        if _IN_A_ROW.fullmatch(text, a.end(), b.start())
+    }
+
+
+def _title_numbers(text: str, words: Sequence[str], titles: Sequence[str]) -> set[int]:
+    """The positions of the number words that only name a title: those where the text repeats two
+    or more of its words in a row ("the version two specification"). A number that goes on
+    outside the title's words ("version two hundred") is another number, and none of it counts."""
+    title_pairs = {pair for title in titles for pair in _word_pairs(title).values()}
+    pairs = [i for i, pair in _word_pairs(text).items() if pair in title_pairs]
+    repeated = {k for i in pairs for k in (i, i + 1)}
+    numbers: list[list[int]] = []  # each spelled-out number's words, as `_spoken_numbers` reads it
+    for i, word in enumerate(words):
+        if word not in _VALUES and word not in _SCALES:
+            continue
+        if numbers and all(w == "and" for w in words[numbers[-1][-1] + 1 : i]):
+            numbers[-1].append(i)
+        else:
+            numbers.append([i])
+    return {i for number in numbers if repeated.issuperset(number) for i in number}
+
+
+def _claim_numbers(text: str, titles: Sequence[str] = ()) -> set[str]:
+    """The numbers a claim must find in what it cites, without those that only name one of the
+    cited `titles`. A title's digits are never read, so written numbers are always needed."""
     numbers = {_norm_number(n) for n in _NUMBER.findall(_expand_thousands(text))}
     words = [w.lower() for w in _WORD.findall(text)]
+    if titles:
+        named = _title_numbers(text, words, titles)
+        words = ["" if i in named else word for i, word in enumerate(words)]
     return numbers | _spoken_numbers(words, lone_ambiguous=False)
 
 
@@ -384,7 +425,9 @@ class Grounder:
     gives (C6): a bullet may say them without a line that does. `nearby` is how many lines
     away a cited line's names and numbers are still found; 0 for sources that are not lines.
     `near_prefix` ("u:") limits those neighbours to the aliases starting with it, when lines are
-    checked beside sources that are not lines (document passages, d:k)."""
+    checked beside sources that are not lines (document passages, d:k). `titles`, by alias, are
+    what cited sources are called: a bullet citing one may name it (`_details`). A title says
+    nothing itself, so the words, the meaning and the vocabulary never read it."""
 
     def __init__(
         self,
@@ -396,6 +439,7 @@ class Grounder:
         people: Iterable[str] = (),
         nearby: int = NEARBY,
         near_prefix: str | None = None,
+        titles: Mapping[str, str] | None = None,
     ) -> None:
         self._aliases = aliases
         self._utterance_text = utterance_text
@@ -403,6 +447,7 @@ class Grounder:
         self._semantic = semantic
         self._nearby = nearby
         self._near_prefix = near_prefix
+        self._titles = {aliases[a]: title for a, title in (titles or {}).items() if a in aliases}
         self._vocabulary = _vocabulary([*utterance_text.values(), user_notes], people)
 
     @property
@@ -448,6 +493,7 @@ class Grounder:
             self._vocabulary,
             self._nearby,
             self._near_prefix,
+            self._titles,
         )
 
     def meaning_pair(self, bullet: NoteBullet) -> tuple[str, str] | None:

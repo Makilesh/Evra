@@ -74,7 +74,7 @@ class Evidence:
     source: Literal["notes", "lines", "passages"]  # "passages": no meeting gave any
     text: str  # the <notes>, then the <lines>, then any <passages> blocks, made inert
     aliases: Mapping[str, str]  # "m:k" → meeting id, "u:k" → utterance id, "d:k" → chunk id
-    texts: Mapping[str, str]  # alias → what the check reads: its note, line or `_checked_text`
+    texts: Mapping[str, str]  # alias → its note, line or passage text, as the check reads it
     meeting_of: Mapping[str, str]  # alias → meeting id (no d: alias has one)
     read: int  # the notes read, or the meetings whose lines were read
     searched: int  # the meetings searched
@@ -444,20 +444,24 @@ def part_evidence(
     wider: Sequence[Mapping[str, Any]] | None = None,
 ) -> Evidence | None:
     """The meeting half of a question whose passages were found but which misses the topic bar
-    as a whole, because its other half is about a document. Each part (`question_parts`) is held
-    to the same bar over `meetings`, and the first that passes gives the evidence: its notes and
-    its best lines (`_part_read`). When none does, the whole question and then each part are held
-    to it over the `wider` meetings, if given. None when nothing passes."""
+    as a whole, because its other half is about a document. The parts (`question_parts`) are held
+    to the same bar over `meetings`, and the best that passes gives the evidence: its notes and
+    its best lines (`_part_read`). When none does, the whole question and then its best part are
+    held to it over the `wider` meetings, if given. None when nothing passes."""
     parts = question_parts(question)
-    looks = [(meetings, parts)]
+    looks: list[tuple[Sequence[Mapping[str, Any]], list[str]]] = [(meetings, [])]
     if wider is not None:
-        looks.append((wider, [question, *parts]))
-    for scope, asked in looks:
+        looks.append((wider, [question]))
+    for scope, whole in looks:
+        asked = [*whole, *parts]
         notes = _notes(conn, scope) if asked else []
         if not notes:
             continue
         scored, bar = _scores(notes, asked, embedder)
-        for part, scores in zip(asked, scored, strict=True):
+        ranked = list(zip(asked, scored, strict=True))
+        first = len(whole)
+        ranked[first:] = sorted(ranked[first:], key=lambda r: -max(r[1]))  # ties: in order
+        for part, scores in ranked:
             if max(scores) >= bar:
                 return _part_read(conn, scope, notes, scores, part, embedder, budget)
     return None
@@ -533,12 +537,10 @@ def passage_cost(hits: Sequence[Hit]) -> int:
     return estimate_tokens(_passages_block(fitted)) + 1 if fitted else 0
 
 
-def _checked_text(hit: Hit) -> str:
-    """What the check reads for a passage: its document's name and heading, then its text, so a
-    point may name the document it cites. Their digits are left out: a number ("slide 40", "2026
-    plan") is backed only by the passage itself."""
-    head = re.sub(r"\d", "", f"{Path(hit.name).stem} {hit.heading}")
-    return f"{head}\n{hit.text}"
+def _title(hit: Hit) -> str:
+    """What the check is told a passage is called: its file's name without the extension, and its
+    heading. A point citing the passage may name it so; the title backs nothing it says."""
+    return f"{Path(hit.name).stem} · {hit.heading}"
 
 
 def with_passages(
@@ -547,14 +549,13 @@ def with_passages(
     """The meetings' evidence with the passages found in `documents` documents after it, as one
     <passages> block (`_passages_block`, cut to fit PASSAGE_TOKENS); None when the meetings gave
     none and no passage was found. Passages alone are source "passages", with `searched` the
-    meetings searched. A passage is checked as a note is, with its document's name
-    (`_checked_text`); it has no meeting."""
+    meetings searched. A passage's text is checked as a note's is; it has no meeting."""
     fitted = fit_passages(hits)
     if evidence is None and not fitted:
         return None
     passages = {f"d:{k}": h for k, h in enumerate(fitted, start=1)}
     found = {alias: h.chunk_id for alias, h in passages.items()}
-    texts = {alias: _checked_text(h) for alias, h in passages.items()}
+    texts = {alias: h.text for alias, h in passages.items()}
     if evidence is None:
         return Evidence(
             source="passages",
@@ -646,9 +647,9 @@ def answer_grounded(
     meetings were with, may be said without a line saying them). Notes and passages stand
     alone, so a name or number in another never counts (nearby=0 with no lines); a line's
     neighbours do, and only lines are ever a line's neighbours (near_prefix "u:"). A point may
-    cite meetings and passages together. "not_found" when the model finds nothing, "unchecked"
-    when no point passes. A cut-off reply raises NoteCutOff, invalid JSON gets one A9 repair,
-    and a stop raises LlmCancelled."""
+    cite meetings and passages together, and may name a document it cites (`_title`).
+    "not_found" when the model finds nothing, "unchecked" when no point passes. A cut-off reply
+    raises NoteCutOff, invalid JSON gets one A9 repair, and a stop raises LlmCancelled."""
     messages, version = _messages(system, turns, evidence, question, now)
     reply = chat_structured(
         provider,
@@ -673,6 +674,7 @@ def answer_grounded(
             people=people,
             nearby=NEARBY if any(a.startswith("u:") for a in evidence.texts) else 0,
             near_prefix="u:",
+            titles={alias: _title(hit) for alias, hit in evidence.passages.items()},
         )
         for checked, reason in grounder.check_all(answer.points):
             if checked is None:

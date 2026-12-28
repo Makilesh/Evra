@@ -516,3 +516,50 @@ def test_near_prefix_keeps_passages_apart() -> None:
     assert kept is not None and kept.citations == ("d:3", "u:2")
     apart = Grounder(aliases=aliases, utterance_text=texts, near_prefix="u:")
     assert apart.check(bullet) == (None, "number_not_cited")
+
+
+TITLED = {"d-1": "The API allows three requests at once.", "d-2": "Ask the platform team."}
+
+
+def titled_verdict(text: str, title: str, *citations: str) -> str:
+    """Why a bullet citing a passage titled `title` is dropped; "" when it is kept."""
+    grounder = Grounder(
+        aliases={"d:1": "d-1", "d:2": "d-2"}, utterance_text=TITLED, titles={"d:1": title}
+    )
+    return grounder.check(b(text, *(citations or ("d:1",))))[1]
+
+
+@pytest.mark.parametrize(
+    ("title", "text"),
+    [
+        ("Payments API version two", "The Payments API allows three requests at once."),
+        ("Payments API version two", "Version two of the API allows three requests at once."),
+        ("payments_api-version_two", "Version two of the API allows three requests at once."),
+        ("Phase twenty-one", "In phase twenty one the API allows three requests."),
+        ("Report Aug 2026", "The August report says the API allows three requests."),
+    ],
+)
+def test_a_title_backs_its_own_name(title: str, text: str) -> None:
+    assert titled_verdict(text, title) == ""
+
+
+@pytest.mark.parametrize(
+    ("title", "text"),
+    [
+        ("API version 2", "API version 2 allows three requests."),  # digits are never read
+        ("Version two", "The API allows two requests at once."),  # one word is no name
+        ("Version two", "The two API requests of a version."),  # not in a row
+        ("Version two", "The API has a version. Two requests are allowed."),
+        ("Version two · Requests", "The API allows two requests at once."),  # across its parts
+        ("Version two", "The API version two hundred requests."),  # another number
+        ("Version two", "The API version two and forty requests."),
+    ],
+)
+def test_a_title_backs_no_other_number(title: str, text: str) -> None:
+    assert titled_verdict(text, title) == "number_not_cited"
+
+
+def test_a_title_counts_only_when_its_passage_is_cited() -> None:
+    text = "The Payments platform team is asked."
+    assert titled_verdict(text, "Payments", "d:2") == "name_not_cited"
+    assert titled_verdict(text, "Payments", "d:2", "d:1") == ""
