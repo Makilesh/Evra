@@ -411,7 +411,7 @@ The spec is `docs/superpowers/specs/2026-12-01-assistant-page-design.md`; step 0
 - **What the owner gets:** an **Assistant** page in the rail (Ctrl+J opens it), a chat over every meeting with a switch beside the box, **My meetings · General** (My meetings by default, kept per chat). Starters on an empty chat: "What did I promise this week?", "What's overdue?", "What did we decide last week?", "Catch me up on {name}" and "What's still open from my last 1:1 with {name}?", each shown only when it has something to find. A `/` in an empty box opens a picker of `/promises`, `/week`, `/catchup {name}` and `/general {question}`. Starters and commands make their plan in code, with no plan call.
 - **My meetings, a reply in steps** (`assistant/reply.py`):
   1. **Fold** (A21) when the chat no longer fits: the oldest turns become a summary of at most 250 words, kept on the chat, so the prompt stays under the budget.
-  2. **Plan** (A14, on A20's system message): one JSON call → `AssistantPlan` (Appendix B). Code checks every number in it against the lists it was given (labels L, meetings M, rows R), reads its date words (`assistant/dates.py`: "last week", "the past month", "since Monday", "Nov 13"), and drops an action the owner didn't ask for. A plan's scope is its dates and labels; its meeting ids only when it has neither.
+  2. **Plan** (A14, on A20's system message): one JSON call → `AssistantPlan` (Appendix B). Code checks every number in it against the lists it was given (labels L, meetings M, rows R), reads its date words (`assistant/dates.py`: "last week", "the past month", "since Monday", "Nov 13"), and drops an action the owner didn't ask for. A plan's scope is its dates and labels; its meeting ids only when it has neither. With a document Ready the call is also given the Ready documents' file names, newest first, in a `<documents>` block after `<rows>`, and A26 after A14, so a question one of them could answer is not sent to General. A name is data: one inert line, cut at 80 characters, the lines at most 600 tokens in all (`DOCUMENT_NAMES_TOKENS`), the names left out counted in a last line ("… and 12 more"). With no document Ready the message and its version are those without documents; if the names can't be read, the plan is made without them (logged by the error's type).
   3. **Answer by kind:**
      - **list:** the rows themselves, by code, with no answer call (`assistant/lookups.py`): promises (`side`, `overdue` against `due_on`; a plan with a side or overdue lists promises only), decisions, open questions or meetings, under a count line written by code ("4 open promises from 3 meetings, 16–22 Nov"; one side or overdue only says so: "13 overdue promises", "4 open promises of yours", "2 open promises to you"). The owner's own words set `side` over the plan's (`plan.side_in_words`): "my promises", "mine", "I promised" or "I owe" is `you` when no one else is in the question (a label's name, he or she, a possessive, "promise me", "owe me", they); promises "with" a label and no side words are both sides of that 1:1; anything else leaves the plan's;
      - **topic** (also research and draft in step 1): the notes of the meetings in scope that score at least the topic bar (below), best first, as `<notes>` blocks headed `[m:k] {title} · {date} · with {name}`, then A15 → `AssistantAnswer`. When no note reaches the bar, there is no answer call: "Searched 8 meetings, all dates: nothing on this.", with **Ask in General**;
@@ -1244,6 +1244,14 @@ The <passages> block holds passages from the owner's documents, each headed [d:<
 3. Write names and numbers exactly as the passage writes them.
 4. Answer about exactly what the question names. When a passage gives the fact for something else, such as another plan, product or agreement, that is not the answer: leave it out, and set "found" to false when nothing else answers.
 5. Write no point that only says something is missing from the evidence.
+```
+
+### A26 — The owner's documents (added to A14)
+
+`a26-v1`. In A14's user message, after A14's text and before `<question>`, only when a document is Ready, with the `<documents>` block of their file names after `<rows>` (§7.12); with none the message is A14's alone.
+
+```
+<documents> lists the file names of the owner's own documents, which are searched beside the meetings. A question that one of them could answer, about its product, its agreement or the team's own rules, is not general: pick its kind by rule 1 as if a meeting had said it. A question about the world, or for advice, is still general. A document is not a meeting: put no M-number in "meetings" for a question about a document.
 ```
 
 ---

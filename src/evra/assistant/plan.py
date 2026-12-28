@@ -1,9 +1,10 @@
 """The plan call (A14) on the My meetings system block (A20), spec §5.5. One JSON call picks
 what kind of answer a question needs and which typed lookups it takes, from numbered lists code
-supplies (the owner's labels L1…, the newest meetings M1…, rows from the conversation R1…). The
-plan is made before any meeting text is read, so nothing said in a meeting can add a lookup or
-an action. Code keeps a number only if it is on its list and reads the owner's date words itself
-(`evra.assistant.dates`). Logs carry the kind, counts and seconds, never text."""
+supplies (the owner's labels L1…, the newest meetings M1…, rows from the conversation R1…). With
+documents Ready it is also given their file names (A26), as data. The plan is made before any
+meeting or document text is read, so nothing said in one can add a lookup or an action. Code keeps
+a number only if it is on its list and reads the owner's date words itself (`evra.assistant.dates`).
+Logs carry the kind, counts and seconds, never text."""
 
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_part
 from evra.llm.provider import ChatMessage, LlmProvider
 from evra.llm.schemas import AssistantPlan, PlanAction, PlanKind, PlanLookup
-from evra.notes.context import as_data
+from evra.notes.context import as_data, estimate_tokens
 from evra.notes.structured import chat_structured
 from evra.store.meetings import MeetingStore
 from evra.store.people import PersonStore
@@ -36,6 +37,8 @@ log = structlog.get_logger(__name__)
 
 RECENT_MEETINGS = 10
 PLAN_OUTPUT_TOKENS = 256
+DOCUMENT_NAMES_TOKENS = 600  # the document names' lines, the count of those left out included
+DOCUMENT_NAME_CHARS = 80
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 _ROW_WORDS = {
     "promise": "promise",
@@ -87,6 +90,7 @@ class PlanLists:
     labels: tuple[Label, ...]
     meetings: tuple[RecentMeeting, ...]
     rows: tuple[Row, ...]
+    documents: tuple[str, ...] = ()  # the Ready documents' file names, newest first
 
 
 @dataclass(frozen=True)
@@ -202,13 +206,28 @@ def _block(tag: str, lines: Sequence[str]) -> str:
     return f"<{tag}>\n" + ("\n".join(lines) or "(none)") + f"\n</{tag}>"
 
 
+def _document_lines(names: Sequence[str]) -> list[str]:
+    """One inert line a name, cut short; past DOCUMENT_NAMES_TOKENS in all, the rest are counted
+    in a last line."""
+    lines = [_one_line(name)[:DOCUMENT_NAME_CHARS] for name in names]
+    kept = len(lines)
+    shown = lines
+    while estimate_tokens("\n".join(shown)) > DOCUMENT_NAMES_TOKENS:
+        kept -= 1
+        shown = [*lines[:kept], f"… and {len(lines) - kept} more"]
+    return shown
+
+
 def plan_messages(
     system: str, turns: Sequence[Turn], lists: PlanLists, question: str, now: datetime
 ) -> tuple[list[ChatMessage], str]:
     """The system block, the earlier turns (questions and final answers), then one user message:
-    the lists, the time, A14's task and the question. Only the last message changes between two
-    questions on the same turns, so Ollama reuses the rest."""
+    the lists, the time, A14's task and the question; with a document Ready, the documents' names
+    after the rows and A26 after A14. Only the last message changes between two questions on the
+    same turns, so Ollama reuses the rest."""
     a14 = load_part("a14_plan")
+    a26 = load_part("a26_documents") if lists.documents else None
+    documents = [_block("documents", _document_lines(lists.documents))] if a26 else []
     when = f"{now:%Y-%m-%d} {_WEEKDAYS[now.weekday()][:3]} {now:%H:%M}"
     last = "\n".join(
         [
@@ -217,16 +236,19 @@ def plan_messages(
             ),
             _block("meetings", [_meeting_line(m) for m in lists.meetings]),
             _block("rows", [_row_line(r) for r in lists.rows]),
+            *documents,
             f"<now>{when}</now>",
             "",
             a14.render(schema=json.dumps(AssistantPlan.model_json_schema(), separators=(",", ":"))),
             "",
+            *([a26.render(), ""] if a26 else []),
             f"<question>\n{as_data(question)}\n</question>",
         ]
     )
-    return compose(
-        system, turns, last
-    ).messages, f"{load_part('a20_meetings').version}+{a14.version}"
+    version = f"{load_part('a20_meetings').version}+{a14.version}"
+    if a26:
+        version = f"{version}+{a26.version}"
+    return compose(system, turns, last).messages, version
 
 
 def _kept(numbers: Sequence[int], known: dict[int, str]) -> tuple[tuple[str, ...], int]:

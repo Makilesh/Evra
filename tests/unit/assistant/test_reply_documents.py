@@ -76,6 +76,10 @@ class FakeDocs:
     hits: list[Hit] = field(default_factory=list)
     forbid: bool = False  # a search fails the test
     asked: list[tuple[str, Embedder | None]] = field(default_factory=list)
+    file_names: list[str] = field(default_factory=list)  # what `names` gives the plan call
+
+    def names(self) -> list[str]:
+        return list(self.file_names)
 
     def ready(self) -> int:
         return self.count
@@ -534,3 +538,44 @@ def test_a_failing_document_search_answers_from_the_meetings_alone(db: Db) -> No
         assert failed == [
             {"event": "document_search_failed", "kind": "OperationalError", "log_level": "warning"}
         ]
+
+
+NAMED = "Salary review of Priya Raman.pdf"
+
+
+class UnreadableNames(FakeDocs):
+    def names(self) -> list[str]:
+        raise sqlite3.OperationalError(f"database is locked reading {NAMED}")
+
+
+def test_the_plan_call_is_given_the_documents_names_and_none_are_logged(db: Db) -> None:
+    path, _ = db
+    docs = FakeDocs(1, [hit(7, RATE)], file_names=[NAMED])
+    provider = FakeProvider(
+        [plan_reply(kind="topic", standalone=PAYMENTS), points_reply((RATE, ["d:1"]))]
+    )
+    with capture_logs() as logs:
+        outcome, _ = run(provider, path, ask(PAYMENTS), documents=docs)
+    assert f"<documents>\n{NAMED}\n</documents>" in provider.calls[0][-1].content
+    assert outcome.state == "answered"
+    assert NAMED not in repr(logs)
+
+
+def test_names_that_cannot_be_read_leave_the_plan_without_them(db: Db) -> None:
+    path, _ = db
+    replies = [plan_reply(kind="general")]
+    today, broken = FakeProvider(list(replies)), FakeProvider(list(replies))
+    before, _ = run(today, path, ask(PAYMENTS))
+    with capture_logs() as logs:
+        after, _ = run(broken, path, ask(PAYMENTS), documents=UnreadableNames(1))
+    assert _sent(broken) == _sent(today)
+    assert (after.state, after.kind, after.prompt_version) == (
+        before.state,
+        before.kind,
+        before.prompt_version,
+    )
+    failed = [e for e in logs if e["event"] == "document_names_failed"]
+    assert failed == [
+        {"event": "document_names_failed", "kind": "OperationalError", "log_level": "warning"}
+    ]
+    assert NAMED not in repr(logs)

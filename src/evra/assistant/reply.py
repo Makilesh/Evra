@@ -347,7 +347,7 @@ class _Reply:
                 model=self.deps.llm.model,
                 system=system,
                 turns=turns,
-                lists=plan_lists(conn, rows),
+                lists=dataclasses.replace(plan_lists(conn, rows), documents=self._document_names()),
                 question=request.text,
                 now=self.now,
                 cancel=self.cancel,
@@ -360,6 +360,17 @@ class _Reply:
         # proposed only: recorded for the card step 3 adds, and nothing changes
         action = {"action": plan.action, "rows": list(plan.row_refs)}
         return dataclasses.replace(outcome, action=action)
+
+    def _document_names(self) -> tuple[str, ...]:
+        """The Ready documents' names for the plan call; none when they can't be read."""
+        docs = self.deps.documents
+        if docs is None:
+            return ()
+        try:
+            return tuple(docs.names())
+        except Exception as e:  # never fails the answer: it is planned without them
+            log.warning("document_names_failed", kind=type(e).__name__)
+            return ()
 
     def _by_kind(
         self,
