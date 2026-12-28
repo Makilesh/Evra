@@ -73,7 +73,9 @@ for a point that cites that passage:
 - when the point repeats two or more of the title's words in a row, a number spelled out among them
   is part of the name and needs no other backing ("The Payments API version two specification…"),
   but only right after a content word in that run, as in "version two" or "phase two". A count has
-  none before it ("in two weeks", "the two plans") and still needs the passage.
+  none before it ("in two weeks", "the two plans") and still needs the passage. Known limit: a
+  count right after a content word ("Give clients two weeks") reads as a name, so a point that
+  repeats that title and cites its passage keeps the title's "two" even if the passage says three.
   Digits in a title are never read ("Plan 2026.pdf", "slide 40"), and a number anywhere else in the
   point still has to be in the passage ("retried 2 times").
 
