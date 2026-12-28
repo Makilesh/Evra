@@ -55,7 +55,8 @@ Anti-goals
   in every document question, and notes about other subjects beside each passage.
 - **B. Ask about each part of the question (chosen).** When passages were found and the whole
   question misses the bar, each of its parts is held to the same bar. Costs one more embedding
-  call, only then.
+  call, only then, and the first time a part passes the transcripts it reads are embedded too (the
+  session keeps them).
 - **C. Have the plan call split the question.** The most general, but it changes the plan's schema
   for every question, including those with no document.
 
@@ -69,15 +70,19 @@ The check is told each passage's title: the file's name without its extension, a
 title says what a document is called, not what it says, so it does two things and no more, and only
 for a point that cites that passage:
 
-- it backs a name in the point ("The Tallyfern team plan…");
-- when the point repeats two or more of the title's words in a row, a number spelled out among them
-  is part of the name and needs no other backing ("The Payments API version two specification…"),
-  but only right after a content word in that run, as in "version two" or "phase two". A count has
-  none before it ("in two weeks", "the two plans") and still needs the passage. Known limit: a
-  count right after a content word ("Give clients two weeks") reads as a name, so a point that
-  repeats that title and cites its passage keeps the title's "two" even if the passage says three.
-  Digits in a title are never read ("Plan 2026.pdf", "slide 40"), and a number anywhere else in the
-  point still has to be in the passage ("retried 2 times").
+- it backs a name in the point ("The Tallyfern team plan…"), the file's extension included ("the
+  Team Handbook PDF");
+- it backs a number that is part of the name, spelled out or in digits, in two cases. The point
+  repeats two or more of the title's words in a row and the number comes right after a content word
+  in that run, as in "version two", "phase two" or "ISO 27001"; or the point repeats a title's word
+  that joins letters and digits, as in "Q3" or "v2".
+
+A count has no content word before it ("in two weeks", "the two plans", "40 dollars") and still needs
+the passage, and so does the same number anywhere else in the point ("retried 2 times"). Known
+limits: a count right after a content word ("Give clients two weeks") reads as a name, so a point
+that repeats that title and cites its passage keeps the title's "two" even if the passage says three;
+and a name said in another order than the title's ("the 2026 Services agreement" for "Services
+agreement 2026.pdf") is still dropped.
 
 The passage's text alone is what the word overlap, the numbers and the check's vocabulary read, as
 before. (The first version put the title in front of the text. Review showed that this let "retried 2
@@ -96,7 +101,8 @@ when the whole question misses the bar in the plan's scope:
    evidence (the first of two equals), so the order of the halves does not matter.
 3. If none does and the scope came only from the plan's meeting numbers (no date, no person), hold
    the whole question and then, as in step 2, its parts to the bar over every meeting. A date or a person is the
-   owner's own word and is never widened.
+   owner's own word and is never widened, and neither is a meeting the owner picked when asked
+   "which meeting?": only a plan made in this reply is a guess.
 4. A part that passes brings its notes, and beside them the best lines for that part, from up to
    three meetings (`DETAIL_MEETINGS`), so a fact only the transcript holds is there. Lines take at
    most 2,400 tokens (`PART_LINES_TOKENS`) and come out of what the passages leave of
@@ -109,9 +115,12 @@ If no part passes, the passages stand alone, as today.
 
 A **detail** has no bar, so it always brings lines. Once the planner knows the documents (5.3), many
 document questions are details over every meeting, and reading 7,600 tokens of lines beside the
-passages took about 3 seconds more. So when passages were found a detail's lines share the same
-`PART_LINES_TOKENS` among the meetings it reads: 2,400 for one, 800 each for three. With no passage
-found a detail reads what it reads today.
+passages took about 3 seconds more. So when passages were found **and no note reaches the topic bar
+for the question**, a detail's lines share the same `PART_LINES_TOKENS` among the meetings it reads:
+2,400 for one, 800 each for three. When a note does reach the bar the question is about a meeting, and
+its lines get all that the passages leave, as when no passage was found. (The first version capped
+every detail with passages. On the 60-minute test call that found 10 of 13 facts instead of 13, and
+loosely related passages are common.)
 
 ### 5.3 The planner knows the documents
 When at least one document is Ready the plan call's last message gains, after `<rows>`, a
