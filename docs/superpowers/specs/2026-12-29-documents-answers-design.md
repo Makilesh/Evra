@@ -85,9 +85,10 @@ can't tell which. A wrong figure shown as checked is worse than a true point lef
 
 Known limits. Dropped though true, as on main: a point that says a document's name with digits in it
 ("The Q3 roadmap says…"), or a short spelled-out one ("In phase two, …"), when the passage doesn't
-hold them. Kept though wrong: a point that repeats
-a title's words around a spelled-out number when the passage contradicts its own title ("Give clients
-two weeks").
+hold them. Kept though wrong: a point that repeats a title's words around a spelled-out number the passage
+doesn't give ("Give clients two weeks"; "The phase two budget was 40,000 dollars" from `Phase two
+budget.docx` over a passage about the phase one budget), and a capitalised word of the title that is
+really a number or a season ("Phase II", "First Quarter", "Spring").
 
 The passage's text alone is what the word overlap, the numbers and the check's vocabulary read, as
 before. (The first version put the title in front of the text. Review showed that this let "retried 2
