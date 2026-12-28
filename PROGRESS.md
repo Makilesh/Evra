@@ -2,6 +2,12 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-29 - The speech engine without GPL code (branch `speech-licence`, not merged)
+
+- **Found:** sherpa-onnx 1.13.8 links espeak-ng (GPL-3.0) into its binaries while its label says Apache-2.0, against D11 (DECISIONS "sherpa-onnx 2.0.4: the speech engine without GPL code").
+- **Fixed:** both sherpa packages move to 2.0.4 (6ed94b2), with no change to how Evra calls them. The licence gate now looks inside native binaries (cd80d63, ab75ad6): on 1.13.8 it fails naming both files; on 2.0.4 it reads 394 native files and finds 0 problems.
+- **Checked:** two hours of English with known transcripts through both versions: the same word errors within the noise, fewer on very quiet speech, and pieces that come back with no words 15 times in 3,042 against 9. `evra transcribe` on four sample files; timings in DECISIONS. None of the 7 hardware tests works from a file (they need audio devices, the Windows credential store or Ollama), so they were not run. `tools/check.py` passes. No microphone was used, so a live recording on 2.0.4 is still to be tried by the owner.
+
 ## 2026-12-25 - Phase 2, documents (branch `knowledge`, not merged)
 
 - **Built:** PDF, Word, PowerPoint, Markdown and text files can be added on a new Documents page (Ctrl D). Evra keeps its own copy, reads one file at a time in the background (it waits while a recording or a note is being made), cuts it into passages, and searches them by words (FTS5) and by meaning (stored vectors). A My meetings topic, detail, research or draft answer can cite document passages beside meetings (schema 0007, prompt A25). Spec and plan: `docs/superpowers/specs/2026-12-12-knowledge-documents-design.md`, `docs/superpowers/plans/2026-12-12-knowledge-documents.md`.

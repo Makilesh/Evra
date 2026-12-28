@@ -51,6 +51,8 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 - `.gitattributes`: `*.bat text eol=crlf`, `*.cmd text eol=crlf`.
 - Bridge: isolate JS event handlers (one throwing handler must not block others); document that `EventBus.emit` blocks and must not run on the GUI thread.
 - Test: assert the percent-encoded `file://` URL converts back to the same file.
+- **Speech that comes back with no words:** Parakeet now and then returns nothing for a clear piece of speech (15 of 3,042 pieces on sherpa-onnx 2.0.4, 9 on 1.13.8; DECISIONS 2026-12-29), and the transcript simply lacks it. In the ten whole clips that one version or the other lost, 0.3 s of silence in front brought the words back every time, so one more try with silence added is the first thing to test.
+- **Notices for libraries linked inside a wheel:** sherpa-onnx 2.x carries kissfft (BSD-3-Clause), utf8proc (MIT), kaldifst and others, but its wheel ships only its own LICENSE, so the register names only sherpa-onnx. Their notices have to be in a build we give to others.
 - **Packaging milestone:** lock DEBUG/devtools off in release builds; include the built UI in the bundle; full licence texts in the register; single-instance guard (M6).
 - sounddevice 0.5.6 raises a NumPy 2.5 DeprecationWarning (setting array shape) inside its callback path; watch for a sounddevice release before NumPy removes it.
 

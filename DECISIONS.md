@@ -1427,3 +1427,31 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A start that finds a document left Reading puts it back to Waiting with `reason = 'interrupted'` (no schema change; the reader keeps the mark while it reads, a finished read clears it). The second start that finds it so fails it as `damaged` (`documents_recovered` logs both counts). A read that lets go because Evra is closing goes back to Waiting as it was, so closing mid-read never counts as an interruption; only a read that never lets go (a hang, a crash) does.
   - When a cancelled read lets go of a document removed meanwhile, its copy is deleted then. Each start also deletes files in `.data/documents` that have no document, but only names Evra gives its copies (`<32-hex id>.<ext>` and `<32-hex>.part`); anything else is left alone, and the log carries a count only.
 - **Consequences:** a document that hung or crashed the reader twice shows "Couldn't read" and the owner can remove it. A file that is honestly huge but closed twice mid-read is unaffected. A copy open in another program at Remove can stay until the next start.
+
+## sherpa-onnx 2.0.4: the speech engine without GPL code (2026-12-29)
+- **Context:** sherpa-onnx 1.13.8's wheel says Apache-2.0, but `_sherpa_onnx.cp312-win_amd64.pyd` and `sherpa-onnx-c-api.dll` have espeak-ng linked in, which is GPL-3.0. D11 allows no GPL. Evra never calls that code (it speaks text; Evra only listens), but it ships in the package. The licence gate read package labels only, so it passed.
+- **Evidence:**
+  - Upstream removed espeak-ng and piper-phonemize in 2.0.0 (k2-fsa/sherpa-onnx PR 4055). The five libraries linked instead are Apache-2.0 (kaldifst, kaldi-native-io, kaldi-hmm-gmm), BSD-3-Clause (kissfft) and MIT (utf8proc).
+  - espeak-ng's own symbols and messages are in 1.13.8's two binaries and in none of 2.0.4's. The word "espeak" alone proves nothing: 2.0.4 still has it in deprecation messages, and "Offlin**eSpeak**erDiarization" contains it.
+  - Smart App Control loads 2.0.4.
+  - Evra calls both versions the same way; no code changed. The words are not always the same: 2.0.0 also changed how sound is prepared for NeMo models such as Parakeet, to match how they were trained (PR 3999). Both versions, on the same two hours of read English with known transcripts (Mini LibriSpeech dev-clean-2, CC BY 4.0, 20,138 words, used for testing only and not in the repo):
+
+    | | 1.13.8 | 2.0.4 |
+    | --- | --- | --- |
+    | Word errors through Evra's own speech cutting, 0.7 s pauses | 3.51% | 3.58% |
+    | The same with no pauses | 3.81% | 3.64% |
+    | Whole clips with noise at 10 dB (273 clips) | 6.04% | 5.98% |
+    | Quiet speech, -45 dBFS (121 clips) | 2.7% | 2.5% |
+    | Very quiet speech, -55 dBFS | 3.2% | 2.6% |
+    | Pieces of speech that came back with no words, of 3,042 | 9 | 15 |
+
+  - The first two differences are inside the noise (95% ranges -0.11 to +0.29 and -0.49 to +0.05 points). The pieces with no words are a weakness of both versions, mostly in short pieces, and 8 of the 15 come from one of the readers. On whole clips cut tight at the first word, 2.0.4 lost 9 of 1,089 and 1.13.8 lost 3; with 0.3 s of silence in front, both read all ten of them.
+  - Four sample sentences (English, German, Spanish, French) in 44 variations each, 2,860 words: 77 word errors on 1.13.8, 93 on 2.0.4. English had none on either; most were Spanish accents. Too few sentences to say more about those languages.
+  - Finding speech gave the same pieces, but for one end 22 ms later in one of 76 long channels.
+  - Seconds, 1.13.8 → 2.0.4, medians of 15 runs (3 for loading) with nothing else running: load 1.46 → 1.46; English sample 0.117 → 0.117; German 0.092 → 0.092; Spanish 0.150 → 0.150; French 0.143 → 0.145; finding speech in the 52.4 s channel 0.207 → 0.210.
+- **Decision:** `sherpa-onnx` and `sherpa-onnx-core` are pinned together at 2.0.4, and a test keeps them from going below 2. The licence gate now also searches every `.dll`, `.pyd` and `.so` the installed Python packages list for libraries marked in `tools/license_policy.yaml` (`native_markers`; espeak-ng is the first). It fails on a hit, and when it finds no native file at all.
+- **Consequences:**
+  - The scan finds only libraries it has markers for. It is a guard against this mistake coming back, not a proof that every binary is clean.
+  - A piece of speech can still come back with no words, now slightly more often, and nothing tells the owner (BACKLOG).
+  - Installs already on 1.13.8 change with the next `uv sync`. The speech models are the same files.
+  - Speaking (Phase 3) can use sherpa-onnx's voices without bringing espeak-ng back. Some of them read English from word lists on 2.x and skip words the list lacks (upstream issue 4139), which matters when a voice is chosen.
