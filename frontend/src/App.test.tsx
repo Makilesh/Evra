@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "@/App";
 import { emit, setApiForTests, type MeetingSummary } from "@/bridge";
-import { DETAIL, MEETING, SETTINGS, makeFakeApi } from "@/test/fakeApi";
+import { DETAIL, DOCUMENT, MEETING, SETTINGS, makeFakeApi } from "@/test/fakeApi";
 
 afterEach(() => setApiForTests(null));
 
@@ -176,6 +176,25 @@ it("closes Settings back to the page it was opened from", async () => {
   expect(screen.getByRole("button", { name: "Promises" })).toHaveAttribute("aria-current", "page");
 });
 
+it("opens Documents from the rail and with Ctrl+D, which the window's own shortcut never takes", async () => {
+  const api = makeFakeApi({ list_documents: vi.fn(async () => [DOCUMENT]) });
+  setApiForTests(api);
+  render(<App />);
+  await screen.findByText("Launch moves to October 14.");
+  const event = new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true, cancelable: true });
+  act(() => {
+    window.dispatchEvent(event);
+  });
+  expect(event.defaultPrevented).toBe(true);
+  expect(await screen.findByRole("heading", { level: 1, name: "Documents" })).toBeInTheDocument();
+  expect(await screen.findByText("Pricing.pdf")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Documents" })).toHaveAttribute("aria-current", "page");
+  await userEvent.click(screen.getByRole("button", { name: /Weekly 1:1/ }));
+  expect(await screen.findByText("Launch moves to October 14.")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Documents" }));
+  expect(screen.getByRole("heading", { level: 1, name: "Documents" })).toBeInTheDocument();
+});
+
 it("turns dark at once and saves it", async () => {
   const api = makeFakeApi();
   setApiForTests(api);
@@ -204,17 +223,17 @@ it("says so when Python can't be reached", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("couldn't reach its Python side");
 });
 
-it("welcomes a first run with what Record does and the three shortcuts", async () => {
+it("welcomes a first run with what Record does and the four shortcuts", async () => {
   setApiForTests(makeFakeApi({ list_meetings: async () => [] }));
   render(<App />);
   const title = await screen.findByRole("heading", { name: "Press Record when the call starts." });
   // the window never scrolls as a whole (index.css): the welcome scrolls in its own scroller
   expect(title.closest(".overflow-y-auto")).not.toBeNull();
-  // in the rail's order: search, the Assistant, Settings
+  // in the rail's order: search, the Assistant, Documents, Settings
   const shortcuts = within(screen.getByRole("list", { name: "Shortcuts" }))
     .getAllByRole("listitem")
     .map((item) => item.textContent);
-  expect(shortcuts).toEqual(["Ctrl KSearch your meetings", "Ctrl JAssistant", "Ctrl ,Settings"]);
+  expect(shortcuts).toEqual(["Ctrl KSearch your meetings", "Ctrl JAssistant", "Ctrl DDocuments", "Ctrl ,Settings"]);
 });
 
 it("greets the owner by the name the welcome asked", async () => {

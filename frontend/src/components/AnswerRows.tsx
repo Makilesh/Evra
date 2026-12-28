@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { getApi, type AnswerPoint, type AskFailureReason, type ChatMessage, type ChatMode, type Chip, type Choice, type ItemStatus, type Steer, type WebSource } from "@/bridge";
+import { getApi, type AnswerPoint, type AskFailureReason, type ChatMessage, type ChatMode, type Chip, type Choice, type CitedPassage, type ItemStatus, type Steer, type WebSource } from "@/bridge";
 import { copyText } from "@/clipboard";
 import { AlertIcon, CheckIcon, ChevronIcon, CopyIcon, RegenerateIcon } from "@/components/icons";
 import { Line, ListRows, META, MeetingRow, TimeTab } from "@/components/ListRows";
 import { MeetingLink } from "@/components/PromiseSections";
-import { dateRange, dayLabel, meetingLine } from "@/format";
+import { dateRange, dayLabel, meetingLine, passagePlace } from "@/format";
 import { cn } from "@/lib/utils";
 import { Markdown } from "@/markdown";
 import { askFailureText, canAskAgain, strings } from "@/strings";
@@ -40,9 +40,9 @@ const SMALL_PRIMARY =
 const QUIET =
   "inline-flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-[13px] leading-5 font-semibold text-muted transition-colors enabled:hover:bg-band enabled:hover:text-ink disabled:cursor-not-allowed";
 
-/** What an answer read: notes, or the lines of meetings (a detail). An answer with no coverage yet
- *  goes by its kind (ruling C4). */
-type Source = "notes" | "lines";
+/** What an answer read: notes, the lines of meetings (a detail), or documents' passages alone. An
+ *  answer with no coverage yet goes by its kind (ruling C4). */
+type Source = "notes" | "lines" | "passages";
 const sourceOf = (m: ChatMessage): Source => m.coverage?.source ?? (m.kind === "detail" ? "lines" : "notes");
 
 type Stages = ChatMessage["stages"];
@@ -147,7 +147,7 @@ function answerRows({ message, question, last, actions }: AnswerRowsProps): { fi
 /** What was searched, with nothing found on it. */
 function searched(m: ChatMessage, now: number): string {
   const c = m.coverage;
-  return c ? strings.notFound(c.searched, dateRange(c.from, c.to, now)) : strings.notInMeetings;
+  return c ? strings.notFound(c.searched, dateRange(c.from, c.to, now), c.source, c.documents) : strings.notInMeetings;
 }
 
 const stoppedText = (m: ChatMessage) => (m.reason === "recording" ? strings.stoppedRecording : strings.stopped);
@@ -450,7 +450,7 @@ function Points({ message, source, actions }: { message: ChatMessage; source: So
     <>
       {c && (
         <Lead
-          text={strings.coverage(c.searched, dateRange(c.from, c.to, actions.now()), c.read, c.source)}
+          text={strings.coverage(c.searched, dateRange(c.from, c.to, actions.now()), c.read, c.source, c.documents)}
           stages={message.stages}
           source={source}
         />
@@ -467,7 +467,7 @@ function Points({ message, source, actions }: { message: ChatMessage; source: So
 }
 
 /** A point: a detail's has its lines' time tabs on the rule and the lines on the far side; a topic's
- *  or a catch-up's has its meetings there as stacked links. */
+ *  or a catch-up's has its meetings there as stacked links. The passages it cites follow. */
 function Point({ point, actions }: { point: AnswerPoint; actions: AnswerActions }) {
   const { onOpenMeeting, now } = actions;
   const lines = point.lines.filter((line, n) => point.lines.findIndex((l) => l.utterance_id === line.utterance_id) === n);
@@ -500,7 +500,49 @@ function Point({ point, actions }: { point: AnswerPoint; actions: AnswerActions 
             ))}
           </div>
         )}
+        {point.passages && point.passages.length > 0 && (
+          <div className="mt-1 flex flex-col items-start gap-1">
+            {point.passages.map((passage) => (
+              <Passage key={passage.chunk_id} passage={passage} />
+            ))}
+          </div>
+        )}
       </div>
     </li>
+  );
+}
+
+/** A cited passage's chip: pressed, it shows the passage under it, as a detail shows its lines,
+ *  with its file to open; pressed again, it closes. A removed document's says only that. */
+function Passage({ passage }: { passage: CitedPassage }) {
+  const [open, setOpen] = useState(false);
+  const [notOpened, setNotOpened] = useState(false);
+  if (passage.removed) return <span className="text-[13px] leading-5 text-muted">{strings.removedDocument}</span>;
+  const openFile = async () => {
+    setNotOpened(false);
+    try {
+      setNotOpened(!(await (await getApi()).open_document(passage.document_id)).ok);
+    } catch {
+      setNotOpened(true);
+    }
+  };
+  return (
+    <>
+      <MeetingLink
+        label={`${passage.name} · ${passagePlace(passage)}`}
+        expanded={open}
+        onOpen={() => setOpen((shown) => !shown)}
+      />
+      {open && (
+        <>
+          {/* whole, not cut at a line's four: it was asked for */}
+          <p className="quote line-clamp-none whitespace-pre-line">
+            <q>{passage.text}</q>
+          </p>
+          <MeetingLink label={strings.openFile} onOpen={() => void openFile()} />
+          {notOpened && <p className={META}>{strings.documentNotOpened}</p>}
+        </>
+      )}
+    </>
   );
 }

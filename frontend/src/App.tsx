@@ -2,6 +2,7 @@ import { type CSSProperties, type Ref, useCallback, useEffect, useLayoutEffect, 
 import { AssistantView } from "@/components/AssistantView";
 import { notesOff } from "@/bridge";
 import { Banner } from "@/components/Banner";
+import { DocumentsView } from "@/components/DocumentsView";
 import { MeetingList } from "@/components/MeetingList";
 import { MeetingView } from "@/components/MeetingView";
 import { PromisesView } from "@/components/PromisesView";
@@ -12,6 +13,7 @@ import { WelcomeCard } from "@/components/WelcomeCard";
 import { padLines } from "@/notepad";
 import { strings } from "@/strings";
 import { initialTheme } from "@/theme";
+import { useDocuments } from "@/useDocuments";
 import { useEvra } from "@/useEvra";
 import { useSetup } from "@/useSetup";
 
@@ -22,7 +24,7 @@ interface Opened {
 }
 
 // The main window: the green rail on the left; on the pad, the open meeting, the Promises
-// page, the Assistant or Settings. Until setup is behind the owner, the welcome card sits over it.
+// page, the Assistant, Documents or Settings. Until setup is behind the owner, the welcome card sits over it.
 export default function App() {
   const {
     state,
@@ -56,6 +58,7 @@ export default function App() {
     openDataFolder,
   } = useEvra();
   const setup = useSetup(reloadSettings);
+  const documents = useDocuments(); // kept while other pages are open: a removal's hold runs on
   const [page, setPage] = useState<Page>("meeting");
   const [setupOpen, setSetupOpen] = useState(false); // the setup page, opened from Settings
   const [opened, setOpened] = useState<Opened | null>(null);
@@ -129,6 +132,9 @@ export default function App() {
       } else if (chord && event.key.toLowerCase() === "j") {
         event.preventDefault(); // WebView2's own Ctrl+J opens its downloads
         openPage("assistant");
+      } else if (chord && event.key.toLowerCase() === "d") {
+        event.preventDefault(); // as Ctrl+J: the web view never acts on it itself
+        openPage("documents");
       } else if (event.key === "Escape" && page === "settings") {
         if (setupOpen) setSetupOpen(false);
         else closeSettings();
@@ -206,6 +212,8 @@ export default function App() {
               ollamaApp={state.settings?.ollama_app === true}
               webAnswers={state.settings?.web_answers}
             />
+          ) : page === "documents" ? (
+            <DocumentsView docs={documents} />
           ) : page === "promises" ? (
             <PromisesView
               promises={promises}
@@ -294,6 +302,7 @@ function Welcome({ name, ref }: { name: string; ref?: Ref<HTMLHeadingElement> })
   const shortcuts = [
     { keys: strings.searchShortcut, label: strings.searchShortcutHelp },
     { keys: strings.assistantShortcut, label: strings.assistant },
+    { keys: strings.documentsShortcut, label: strings.documents },
     { keys: strings.settingsShortcut, label: strings.settings },
   ];
   return (

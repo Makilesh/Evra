@@ -5,8 +5,10 @@ import type {
   AskFailureReason,
   AskRefusal,
   AssistantRefusal,
+  DocumentInfo,
   EngineKind,
   NoteFailureReason,
+  RefusalCode,
   SetupFailure,
   SetupRefusal,
   SetupStepKind,
@@ -37,8 +39,42 @@ const skipReason = (why: string) => SKIP_REASONS[why] ?? "something went wrong r
 
 const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** What an Assistant answer read: meetings' notes, or their lines (a detail). */
-type Source = "notes" | "lines";
+/** What an Assistant answer read: meetings' notes, their lines (a detail), or documents' passages
+ *  alone. */
+type Source = "notes" | "lines" | "passages";
+
+/** "9 meetings", or "9 meetings and 2 documents" when documents were searched too. */
+const searchedCount = (meetings: number, documents: number) =>
+  `${counted(meetings, "meeting")}${documents > 0 ? ` and ${counted(documents, "document")}` : ""}`;
+
+const DOCUMENT_TYPES: Record<DocumentInfo["ext"], string> = {
+  pdf: "PDF",
+  docx: "Word",
+  pptx: "PowerPoint",
+  md: "Markdown",
+  txt: "Text",
+};
+
+/** "120 pages", "14 slides": a PowerPoint file counts slides. */
+const pagesOf = (n: number, ext: DocumentInfo["ext"]) => counted(n, ext === "pptx" ? "slide" : "page");
+
+/** Why a document couldn't be read, after "Couldn't read: ". */
+const DOCUMENT_FAILURES: Record<string, string> = {
+  no_text: "there's no text in it to read",
+  locked: "it's protected by a password",
+  damaged: "the file may be damaged",
+};
+
+/** Why a file was not added, one plain line each. */
+const DOCUMENT_REFUSALS: Record<RefusalCode, (name: string) => string> = {
+  wrong_type: (name) => `${name} isn't a file ${APP} can read. Add a PDF, Word, PowerPoint, Markdown or text file.`,
+  too_big: (name) => `${name} is over 50 MB.`,
+  too_many_pages: (name) => `${name} has more than 2,000 pages.`,
+  locked: (name) => `${name} is protected by a password.`,
+  damaged: (name) => `${name} couldn't be opened. It may be damaged.`,
+  duplicate: (name) => `${name} is already in your documents.`,
+  full: (name) => `${name} wasn't added: ${APP} keeps up to 200 documents. Remove one first.`,
+};
 
 /** What a list answer counts, one and many. */
 const LISTED: Record<AnswerList["what"], [string, string]> = {
@@ -61,6 +97,8 @@ function assistantStage(stage: Stage, count: number | null, source: Source): str
     case "searching":
       return count === null ? "Looking it up" : `Looking up ${counted(count, "source")}`;
     case "reading":
+      // no meeting read: the answer rests on documents alone
+      if (source === "passages" || count === 0) return "Reading documents";
       if (count === null) return "Reading notes";
       return source === "lines" ? `Reading lines from ${counted(count, "meeting")}` : `Reading ${counted(count, "note")}`;
     case "checking":
@@ -277,12 +315,18 @@ export const strings = {
   answerReady: "Answer ready",
   assistantStage,
   steps: "Steps",
-  coverage: (searched: number, range: string, read: number, source: Source) =>
-    source === "lines"
-      ? `Searched ${counted(searched, "meeting")} · ${range} · read lines from ${counted(read, "meeting")}`
-      : `Searched ${counted(searched, "meeting")} · ${range} · read ${counted(read, "note")}`,
+  coverage: (searched: number, range: string, read: number, source: Source, documents = 0) => {
+    if (source === "passages") return `Searched ${counted(documents, "document")}`;
+    const what = source === "lines" ? `read lines from ${counted(read, "meeting")}` : `read ${counted(read, "note")}`;
+    return `Searched ${searchedCount(searched, documents)} · ${range} · ${what}`;
+  },
   allDates: "all dates",
-  notFound: (searched: number, range: string) => `Searched ${counted(searched, "meeting")}, ${range}: nothing on this.`,
+  notFound: (searched: number, range: string, source: Source = "notes", documents = 0) =>
+    source === "passages"
+      ? `Searched ${counted(documents, "document")}: nothing on this.`
+      : `Searched ${searchedCount(searched, documents)}, ${range}: nothing on this.`,
+  removedDocument: "Removed document",
+  openFile: "Open file",
   askInGeneral: "Ask in General",
   askMyMeetings: "Ask My meetings instead",
   notInMeetings: "This isn't in your meetings.",
@@ -332,7 +376,9 @@ export const strings = {
   declineMood: `${APP} doesn't guess how people felt. Ask what was said, and you'll get their words.`,
   declinePerformance: `${APP} doesn't build a case about a person from meetings.`,
   pointsRemoved: (n: number, source: Source) =>
-    `${counted(n, "point")} removed: ${source === "lines" ? "not in what was said" : "not in the notes"}`,
+    `${counted(n, "point")} removed: ${
+      source === "lines" ? "not in what was said" : source === "passages" ? "not in the documents" : "not in the notes"
+    }`,
   answerRemoved: "An answer that used a deleted meeting was removed",
   cpuSlow: "The model is partly on the CPU, so answers will be slow.",
   stopped: "Stopped",
@@ -522,6 +568,33 @@ export const strings = {
   micCantOpen: `${APP} couldn't open this microphone.`,
   micCantOpenHint: "Choose another one, or check that Windows lets desktop apps use the microphone.",
   openMicSettings: "Open microphone settings",
+  // --- The Documents page ---
+  documents: "Documents",
+  documentsShortcut: "Ctrl D",
+  addFiles: "Add files",
+  documentsEmpty:
+    "Add documents for the Assistant to search alongside your meetings: PDF, Word, PowerPoint, Markdown or text files.",
+  /** A row's meta line: its type, its pages or slides (none for Word, Markdown, text), when added. */
+  documentType: (ext: DocumentInfo["ext"]) => DOCUMENT_TYPES[ext],
+  documentPages: (n: number, ext: DocumentInfo["ext"]) => pagesOf(n, ext),
+  addedOn: (day: string) => `Added ${day}`,
+  documentWaiting: "Waiting",
+  documentReading: "Reading",
+  documentReadingAt: (done: number, total: number, ext: DocumentInfo["ext"]) =>
+    `Reading · ${ext === "pptx" ? "slide" : "page"} ${done} of ${total}`,
+  documentUnderstanding: (percent: number) => `Understanding ${percent}%`,
+  documentReady: "Ready",
+  documentReadySkipped: (n: number, ext: DocumentInfo["ext"]) => `Ready, ${pagesOf(n, ext)} skipped`,
+  documentFailed: (reason: string | null) => `Couldn't read: ${DOCUMENT_FAILURES[reason ?? ""] ?? DOCUMENT_FAILURES.damaged}`,
+  documentWordsOnly: "Search by words only until the AI engine runs",
+  documentUpdating: "Updating for the new AI model",
+  openDocument: "Open",
+  openDocumentLabel: (name: string) => `Open ${name}`,
+  removeDocument: "Remove",
+  removeDocumentLabel: (name: string) => `Remove ${name}`,
+  removed: "Removed",
+  documentNotOpened: `${APP} couldn't open it. Windows may have no program for this type of file.`,
+  documentRefused: (name: string, reason: RefusalCode) => DOCUMENT_REFUSALS[reason](name),
 };
 
 /** A download size in plain units: "740 MB", "9.9 GB", "120 GB" (decimal, as models are published). */

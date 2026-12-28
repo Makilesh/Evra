@@ -10,7 +10,7 @@ from evra.assistant import answer_json
 from evra.assistant.commands import code_plan
 from evra.assistant.compose import answer_text
 from evra.assistant.dates import DateRange, resolve_range
-from evra.assistant.grounded import Point
+from evra.assistant.grounded import CitedPassage, Point
 from evra.assistant.lookups import ListAnswer, Scope, scope_of
 from evra.assistant.plan import Row, plan_from_json, plan_to_json
 from evra.store.people import Person
@@ -135,6 +135,42 @@ def test_coverage_line() -> None:
     }
     undated = answer_json.coverage(searched=8, read=0, dates=None, source="lines")
     assert (undated["from"], undated["to"], undated["source"]) == (None, None, "lines")
+
+
+def test_coverage_documents_only_when_searched() -> None:
+    line = answer_json.coverage(searched=9, read=3, dates=None, source="notes", documents=2)
+    assert line["documents"] == 2
+    for searched in ({}, {"documents": 0}):
+        assert "documents" not in answer_json.coverage(
+            searched=9, read=3, dates=None, source="notes", **searched
+        )
+
+
+def test_points_answer_writes_passages_only_when_cited() -> None:
+    plan = a_plan(kind="topic", standalone="How many requests?")
+    cited = CitedPassage("doc-1", "c-7", "Payments handbook.pdf", "pdf", 4, "", 1)
+    points = [
+        Point("It ships on Tuesday.", ("m6",), ()),
+        Point("It allows 300 requests a minute.", (), (), (cited,)),
+    ]
+    first, second = answer_json.points_answer(points, plan, [])["points"]
+    assert "passages" not in first
+    assert second == {
+        "text": "It allows 300 requests a minute.",
+        "meeting_ids": [],
+        "utterance_ids": [],
+        "passages": [
+            {
+                "document_id": "doc-1",
+                "chunk_id": "c-7",
+                "name": "Payments handbook.pdf",
+                "ext": "pdf",
+                "page": 4,
+                "heading": "",
+                "part": 1,
+            }
+        ],
+    }
 
 
 def test_rows_are_the_last_list_answers_rows() -> None:

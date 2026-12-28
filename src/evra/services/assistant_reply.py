@@ -28,6 +28,7 @@ from evra.assistant.reply import AnswerKind, Deps, Outcome, Request, Stage, run_
 from evra.assistant.title import propose_title
 from evra.assistant.views import message_view
 from evra.config import LlmSettings
+from evra.documents.search import DocumentSearch
 from evra.llm.cancel import Cancel
 from evra.llm.provider import ChatChunk, ChatMessage, ChatResult, LlmError, LlmProvider, Sampling
 from evra.notes.ask import ask_settings
@@ -80,6 +81,7 @@ class Env:
     recording_busy: Callable[[], bool]
     ended: Callable[[Reply], None]  # the service lets go of the reply and frees the slot
     web: Callable[[], WebSources | None] = lambda: None  # asked per reply: Web answers on or off
+    documents: Callable[[], DocumentSearch | None] = lambda: None  # what My meetings searches
 
 
 @dataclass(frozen=True)
@@ -231,6 +233,7 @@ class Reply:
                 embedder=self._env.embedder(provider, settings.embedding_model),
                 now=self._env.now,
                 web=self._env.web(),
+                documents=self._env.documents(),
             )
             outcome = run_reply(
                 deps,

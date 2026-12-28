@@ -1367,3 +1367,63 @@ One entry per decision. Format: context · evidence · decision · consequences.
 - **Consequences:**
   - Installs that already verified the old files keep them: `is_ready` checks the marker, not the hashes, so nothing re-downloads.
   - A release tag can be overwritten, so this can happen again; moving the speech models to a source that cannot change under us is in BACKLOG.
+
+## Documents: libraries and the file dialog (2026-12-13)
+- **Context:** Phase 2 lets the owner add documents (PDF, Word, PowerPoint, text) to My meetings. Reading them needs a PDF and a Word reader; adding them needs a file picker.
+- **Decision:**
+  - **Libraries:** `pypdf` 7.3.1 (BSD-3-Clause) and `python-docx` 1.2.0 (MIT). Both are pure Python; python-docx's only extras are `lxml` (already installed) and `typing-extensions`, so no new compiled package. The licence gate passes (254 components, 0 problems) and the register lists both. Smart App Control check: `import pypdf, docx` loads.
+  - **Open dialog (pywebview, read from the installed source):** `window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True, file_types=("Documents (*.pdf;*.docx;*.pptx;*.txt;*.md)",))`. It returns a tuple of full paths, or `None` if cancelled. A filter must match `Description (*.ext;*.ext)`, with word characters and spaces only in the description, or pywebview raises `ValueError`.
+  - **Drag and drop:** on the EdgeChromium backend a dropped file does get a full path (`pywebviewFullPath`), but only after Python registers a DOM handler: `window.dom.document.events.drop += DOMEventHandler(fn, prevent_default=True, stop_propagation=True)`. Without a registered listener the WebView2 "FilesDropped" message is ignored. The handler runs on its own thread and reads `event["dataTransfer"]["files"][i]["pywebviewFullPath"]`; paths are matched to files by name, so two dropped files with one name can mix up. **Drop not used in this step:** it needs that Python-side registration after the page loads and the name matching is fragile; the picker is the way to add documents.
+- **Consequences:**
+  - `name`, `heading` and `passage` join the redacted log keys. The one existing log call that passed `name=` (the bridge's dropped-event debug line) now passes `event_name=`.
+
+## Documents: search and floor measured (2026-12-25)
+- **Context:** a passage joins the evidence only above a relevance floor (spec §6, §8 item 4). The floor was a provisional 0.45, to be set from a bake-off on made-up documents: a contract PDF, a slide deck with notes, a Word specification and a Markdown handbook, with 25 questions a document answers, 10 about the meeting fixture's meetings (c01 to c07 also expect a document passage, c08 to c10 the meetings alone) and 5 that nothing answers (near misses: close to the documents' topics). Tool: `tools/bakeoff_documents.py`.
+- **Evidence, retrieval** (`qwen3-embedding:0.6b`):
+  - At 0.45 the right passage was among those kept for 25 of 25 questions, and only 1 of the 5 unanswerable questions got no passage.
+  - No floor separates the near misses from the answers. Four of the five have nearest passages scoring 0.55 to 0.71, inside the range of the right passages (0.53 to 0.83); the fifth, at 0.42, is the one the floor drops. No floor gives both 22 of 25 found and 4 of 5 empty: 0.70 gives 4 of 5 empty but only 11 of 25 found.
+  - 1,600 and 1,000 characters a passage gave identical results. This says nothing about the size: every made-up page, slide and section is under 1,000 characters, so both cut the same 45 passages.
+- **Evidence, answers** (gemma4:12b, floor 0.45, one run, judged by hand):
+  - 23 of 25 answered questions cite the right passage (target 22). Missed: d09 (the grounded check dropped the point, so the answer is unchecked) and d10 (the plan took it as a General question, so no document was searched).
+  - 4 of the 5 unanswerable questions cite no document (target 4): x01, x03 and x04 say not found, and x05 was taken as General. **x02 is a confident wrong answer:** asked a price from the slide deck that the deck doesn't give, it answered with the contract's host fees and cited the contract. The points say what they cite, so the names-and-numbers check passes them; they answer a different question.
+  - **Questions needing a meeting and a document together did poorly.** Five ask for a fact from each (c02 to c05, c07), and only c03 and c07 cite both. c02 is unchecked, with both points dropped. c04 gives the agreement's credit and not the outage's length. c05 gives the handbook's time and not who is writing the runbook. Likely cause: the grounded check, since c02, c04 and c05 are the three with dropped points (2, 1 and 1); the dropped text wasn't saved, so this is not confirmed. c01 and c06 ask only for a document fact about something discussed in a meeting, and both cite it.
+  - **Re-run after the "(d:1)" fix (2026-12-28, gemma4:12b):** the same 35 answered, 2 unchecked, 3 not found; c07's point no longer carries "(d:1)"; the dropped counts are unchanged (c02 2, c04 1, c05 1, d09 1) and x02 is still a confident wrong answer. So the label was not what dropped the meeting halves; the cause is still open.
+  - States over the 40 questions: 35 answered, 2 unchecked, 3 not found.
+  - First word: median 3.95 s without documents, 8.22 s with them (worst 12.2 s and 16.8 s).
+  - Reading the 12-page PDF: about 88,000 pages a minute for the text alone, 1,946 with embedding.
+- **Decision:** `PASSAGE_MIN_COSINE` stays 0.45 and passages stay about 1,600 characters. The floor only drops unrelated passages: similarity can't tell a near miss from an answer. Keeping an unanswerable question empty is the answer step's job (the model saying it isn't there, and the grounded check). Nothing else was tuned on the test questions.
+- **Consequences:**
+  - A near-miss question is given passages that don't answer it, and only the answer step protects the owner. x02 shows that it can fail (BACKLOG).
+  - The plan doesn't know which documents exist, so a question about something named only in a document can be taken as General (d10, x05; BACKLOG).
+  - The numbers come from one run on short made-up documents. Passage size, and the floor on long real documents, are unmeasured.
+
+## Documents: `chunk.vector` instead of `chunk_vec` (2026-12-25)
+- **Context:** BUILD.md §8.2 planned a `chunk_vec` table, which meant a `sqlite-vec` index.
+- **Evidence:** `sqlite-vec` is a loadable DLL that Smart App Control may block, it is pre-1.0, and it isn't needed below about 100,000 passages. 20,000 passages are about 80 MB of float32 at 1,024 dimensions, which numpy searches in milliseconds (spec §3).
+- **Decision:** migration 0007 gives `chunk` a nullable `vector` column (float32, little-endian, unit length) and its `embed_model`. `DocumentIndex` loads the current model's vectors into one normalised matrix on the first search, keeps it until the passages change, and ranks by dot product. Words are searched by SQLite's own FTS5 (`chunk_fts`), and the two rankings are fused. `chunk` has an explicit integer key `n` for FTS5 to point at, because `VACUUM` may renumber an implicit rowid.
+- **Consequences:** no new compiled package. A passage with no vector, or with another model's, is judged by words alone until it is embedded again. Memory grows with the number of passages; an index comes back into question near 100,000.
+
+## Documents: Ctrl D, limits and what a citation stores (2026-12-25)
+- **Decision:**
+  - The Documents page is in the rail, with Ctrl D.
+  - Limits: 50 MB a file, 2,000 pages (PDF) or slides (PowerPoint) a file, 200 documents. Five types: PDF, Word (.docx), PowerPoint (.pptx), Markdown and text.
+  - A point stored in an answer's `answer_json` gains `passages`, each `{document_id, chunk_id, name, ext, page, heading, part}`. `ext` says whether `page` is a page or a slide. `part` is the passage's position among those with the same page and heading, for a file with neither a page nor a heading ("Part n"). The passage's text is not stored there: the view reads it from `chunk` while it exists, and marks the passage removed once it doesn't.
+- **Consequences:** an old answer keeps its words and the name of what it cited after a document is removed, but not the passage. The name and heading stay in the local database and are never logged.
+
+## Documents: security limits (2026-12-25)
+- **Context:** a document usually comes from someone else. A Word or PowerPoint file is a zip that can unpack far past its size, and a copy of a downloaded file can lose the mark that makes Word and Acrobat open it in Protected View.
+- **Decision:**
+  - Word and PowerPoint files are unpacked and counted before they are read: at most 100 MB a part and 200 MB in all, counted from the bytes that really come out, not from the sizes the file declares.
+  - A part whose real size differs from its declared size (a forged size) is refused as damaged.
+  - Only stored or deflate compression is accepted. bzip2 and lzma parts can't be read in capped pieces, so they are refused before anything is unpacked.
+  - Evra's copy keeps the file's downloaded-from-the-internet mark (NTFS `Zone.Identifier`), read through the long-path form. If the mark exists but can't be read or copied, the copy gets the Internet-zone mark. If no mark can be written at all, the file is still added and the log says `document_mark_lost` with its id.
+  - Drag and drop is left out (DECISIONS 2026-12-13, "Documents: libraries and the file dialog").
+- **Consequences:** an unusual but honest Office file over the caps, or compressed another way, shows as damaged. On a drive that can't hold the mark, Open may show a downloaded file without Protected View.
+
+## Documents: Remove, stuck reads and copies left behind (2026-12-28)
+- **Context:** the final review found that Remove waited with no limit for the reader to let go of a document, holding the lock Add needs, while one engine call can take 600 s and one bad PDF page has no limit at all. A document left Reading was queued again at every start, so a file that never finishes (or crashes Evra) came back forever, and a copy Windows would not delete at Remove stayed in `.data/documents` for good.
+- **Decision:**
+  - Remove waits at most `CANCEL_WAIT_S` (5 s) for the reader, outside the service lock, then deletes anyway (`document_remove_did_not_wait`). This is safe because every write the reader could still make finds no row: passages hit the foreign key, the other writes are UPDATEs by id, and `_fail` looks for the row first. Tests pin each of them.
+  - A start that finds a document left Reading puts it back to Waiting with `reason = 'interrupted'` (no schema change; the reader keeps the mark while it reads, a finished read clears it). The second start that finds it so fails it as `damaged` (`documents_recovered` logs both counts). A read that lets go because Evra is closing goes back to Waiting as it was, so closing mid-read never counts as an interruption; only a read that never lets go (a hang, a crash) does.
+  - When a cancelled read lets go of a document removed meanwhile, its copy is deleted then. Each start also deletes files in `.data/documents` that have no document, but only names Evra gives its copies (`<32-hex id>.<ext>` and `<32-hex>.part`); anything else is left alone, and the log carries a count only.
+- **Consequences:** a document that hung or crashed the reader twice shows "Couldn't read" and the owner can remove it. A file that is honestly huge but closed twice mid-read is unaffected. A copy open in another program at Remove can stay until the next start.

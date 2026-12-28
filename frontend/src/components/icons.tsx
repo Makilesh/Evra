@@ -116,6 +116,17 @@ export function ChatIcon(props: IconProps) {
   );
 }
 
+// A sheet with its corner folded and two lines of text: Documents in the rail.
+export function DocumentIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M9.25 1.75H4.5a1.25 1.25 0 0 0-1.25 1.25v10a1.25 1.25 0 0 0 1.25 1.25h7a1.25 1.25 0 0 0 1.25-1.25V5.25z" />
+      <path d="M9.25 1.75v3.5h3.5" />
+      <path d="M5.75 8.5h4.5M5.75 11h3" />
+    </Icon>
+  );
+}
+
 export function PlusIcon(props: IconProps) {
   return (
     <Icon {...props}>

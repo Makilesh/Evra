@@ -46,6 +46,6 @@ class EventBus:
         try:
             runner.run_js(script)
         except Exception as exc:  # a window that is closing; the event only mattered to it
-            log.debug("event_dropped", name=name, error=type(exc).__name__)
+            log.debug("event_dropped", event_name=name, error=type(exc).__name__)
             return False
         return True

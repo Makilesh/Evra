@@ -262,11 +262,12 @@ export function PromisePlace({
 }
 
 /** A row's 13px link to a meeting on the sheet's far side: muted with a faint rule underline, ink
- *  while its row is hovered or holds the focus. */
-export function MeetingLink({ label, onOpen }: { label: string; onOpen: () => void }) {
+ *  while its row is hovered or holds the focus. `expanded` makes it a toggle. */
+export function MeetingLink({ label, onOpen, expanded }: { label: string; onOpen: () => void; expanded?: boolean }) {
   return (
     <button
       type="button"
+      aria-expanded={expanded}
       onClick={onOpen}
       className="rounded-sm text-left text-[13px] leading-5 text-muted underline decoration-rule/50 underline-offset-[3px] group-focus-within/row:text-ink group-hover/row:text-ink hover:decoration-rule hover:decoration-2"
     >

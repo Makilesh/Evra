@@ -499,3 +499,20 @@ def test_the_person_on_the_call_is_a_known_name() -> None:
     curly = f"O{chr(0x2019)}Brien will send the budget deck by Friday."  # a typographic one
     surname = NoteDraft(summary=[b(curly)], sections=[])
     assert check_note(surname, **common, people=["Sinead O'Brien"]).kept == 1
+
+
+def test_near_prefix_keeps_passages_apart() -> None:
+    """A document passage d:3 sits beside no line: with near_prefix "u:" a number said only in
+    u:2 is not borrowed for a bullet citing d:3, as the old default (positions by number alone)
+    would borrow it."""
+    texts = {
+        "u:1": "Support answered the tickets.",
+        "u:2": "The budget is 4000 dollars for travel.",
+        "d:3": "The handbook sets the travel budget.",
+    }
+    aliases = {alias: alias for alias in texts}
+    bullet = b("The handbook sets the travel budget at 4000 dollars.", "d:3")
+    kept, _ = Grounder(aliases=aliases, utterance_text=texts).check(bullet)
+    assert kept is not None and kept.citations == ("d:3", "u:2")
+    apart = Grounder(aliases=aliases, utterance_text=texts, near_prefix="u:")
+    assert apart.check(bullet) == (None, "number_not_cited")

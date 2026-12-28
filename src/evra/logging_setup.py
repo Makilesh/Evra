@@ -41,6 +41,9 @@ CONTENT_KEYS = frozenset(
         "url",
         "place",
         "source",
+        "name",
+        "heading",
+        "passage",
     }
 )
 # Last line of a formatted traceback: "ValueError: message" -> keep only the type.

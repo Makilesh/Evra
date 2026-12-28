@@ -68,22 +68,38 @@ def points_answer(
     *,
     offer: Offer | None = None,
 ) -> dict[str, Any]:
-    """The checked points with what each cites; "offer" only when there is one (RULING 16)."""
+    """The checked points with what each cites, "passages" only on a point that cites any;
+    "offer" only when there is one (RULING 16)."""
     answer: dict[str, Any] = {
-        "points": [
-            {
-                "text": p.text,
-                "meeting_ids": list(p.meeting_ids),
-                "utterance_ids": list(p.utterance_ids),
-            }
-            for p in points
-        ],
+        "points": [_point(p) for p in points],
         "plan": plan_to_json(plan),
         "chips": [dict(c) for c in chips],
     }
     if offer is not None:
         answer["offer"] = offer
     return answer
+
+
+def _point(point: Point) -> dict[str, Any]:
+    stored: dict[str, Any] = {
+        "text": point.text,
+        "meeting_ids": list(point.meeting_ids),
+        "utterance_ids": list(point.utterance_ids),
+    }
+    if point.passages:
+        stored["passages"] = [
+            {
+                "document_id": p.document_id,
+                "chunk_id": p.chunk_id,
+                "name": p.name,
+                "ext": p.ext,
+                "page": p.page,
+                "heading": p.heading,
+                "part": p.part,
+            }
+            for p in point.passages
+        ]
+    return stored
 
 
 def ask_answer(ask: Ask, choices: Sequence[Mapping[str, Any]], plan: CheckedPlan) -> dict[str, Any]:
@@ -196,16 +212,22 @@ def named_people(
     return list(named.values())
 
 
-def coverage(*, searched: int, read: int, dates: DateRange | None, source: str) -> dict[str, Any]:
+def coverage(
+    *, searched: int, read: int, dates: DateRange | None, source: str, documents: int = 0
+) -> dict[str, Any]:
     """The line above a grounded answer (spec §5.5): how many meetings were searched, over which
-    dates (null for all dates), and how many notes, or meetings' lines, were read."""
-    return {
+    dates (null for all dates), and how many notes, or meetings' lines, were read; "documents",
+    how many documents were searched, only when any were."""
+    line: dict[str, Any] = {
         "searched": searched,
         "read": read,
         "from": None if dates is None else dates.start.isoformat(),
         "to": None if dates is None else dates.end.isoformat(),
         "source": source,
     }
+    if documents > 0:
+        line["documents"] = documents
+    return line
 
 
 def last_rows(history: Sequence[Message]) -> tuple[Row, ...]:

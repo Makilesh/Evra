@@ -4,7 +4,7 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 
 ## Phases already planned (see BUILD.md §3)
 
-- **Phase 2 — Knowledge:** hybrid search (SQLite FTS5 + vectors), document/PDF import.
+- **Phase 2 — Knowledge:** built on branch `knowledge` (PROGRESS 2026-12-25); what it leaves out is under "Documents, later".
 - **Phase 3 — Evra Live:** starts with **Solo mode** (voice conversation with Evra as a thinking partner, saved as a note); then wake phrase, answers from meetings + documents + web + LLM, high-quality TTS, overlay.
 - **Phase 4 — Google Meet bot:** joins only when the host admits it; speaks answers as an SME agent.
 
@@ -279,3 +279,19 @@ The decision is DECISIONS 2026-12-06, "The welcome moves inside the main window"
 The full list (100 features, with links) is in `private/research/reports/`.
 - **Switch the microphone during a recording.** The picker is locked while recording, so a headset that drops can't be swapped mid-call.
 - **Gaps with no plan yet** that comparable apps cover: exporting files (PDF, text, Markdown), importing an older audio file, and detecting a meeting and asking first. (One action-item list across meetings is now the Promises page, 2026-11-27.)
+
+## Documents, later (2026-12-25)
+- **OCR:** scanned pages have no text layer and are skipped; the Documents page says how many.
+- **.doc and .ppt:** the old Office formats are refused.
+- **Spreadsheets:** not read.
+- **Folder watching:** files are added by hand, one or several at once.
+- **Documents in General:** only My meetings searches them.
+- **Documents with dates:** a date in a question narrows meetings only; every document is searched.
+- **Drag and drop:** left out because pywebview gives a dropped file's path only after a Python-side handler, matched by file name (DECISIONS 2026-12-13).
+- **The plan should know the Ready documents' names,** so a document question isn't taken as General (d10, x05 in the bake-off). Measure it on questions other than those.
+- **Near-miss answers (x02):** a question the documents don't answer can get a confident answer about something close. The floor can't catch it (DECISIONS "Documents: search and floor measured"); it needs the answer step, for example a check that the point answers what was asked.
+- **Answers from a meeting and a document together:** only 2 of 5 bake-off questions asking for both cited both (c02, c04, c05 lost a half or all). Save the dropped points' text in the bake-off first to confirm whether the grounded check is the cause, then fix, measuring on other questions.
+- **Answers from a meeting and a document together, after the "(d:1)" fix:** re-run 2026-12-28; nothing changed (dropped c02 2, c04 1, c05 1, d09 1), so the label was not the cause. Next: save the dropped points' text and the check's reason in the bake-off, then find the cause (item above).
+- **Remove just as a read starts:** if the reader takes a document a moment before Remove's cancel registers, the read keeps a Word or PowerPoint file open and its copy stays until the next start's sweep. Delete the copy whenever a read ends and its row is gone, not only after a cancel (final re-review N1).
+- **Reading progress for Word, Markdown and text:** they have no pages, so the row only says Reading.
+- **Passage size and floor on real documents:** the made-up pages are all under 1,000 characters, so 1,600 against 1,000 is still unmeasured.

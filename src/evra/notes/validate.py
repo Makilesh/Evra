@@ -36,10 +36,12 @@ CITATION_RE = re.compile(r"^(u:[\w-]+|user|n:[\w-]+|m:\d+|d:\d+|w:\d+|g)$")
 # Either cites the notes, as "user" does.
 _NOTE_LABEL = r"(?:n|user)[.:]\d+"
 _NOTE_CITATION = re.compile(rf"^{_NOTE_LABEL}$")
-_CITED = rf"(?:u:[\w-]+|m:\d+|{_NOTE_LABEL}|user)"
+_CITED = rf"(?:u:[\w-]+|m:\d+|d:\d+|{_NOTE_LABEL}|user)"
 _CITED_LIST = rf"{_CITED}(?:\s*,\s*{_CITED})*"
-# "[u:3]" or "(m:2)" in the text moves out; round brackets hold m: only, so "(user)" stays text
-_INLINE = re.compile(rf"\s*(?:\[({_CITED_LIST})\]|\((m:\d+(?:\s*,\s*m:\d+)*)\))")
+_ROUND = r"(?:m|d):\d+"  # a meeting's note or a document's passage (A25's d:k)
+# "[u:3]", "(m:2)" or "(d:1)" in the text moves out; round brackets hold m: and d: only, so
+# "(user)" stays text
+_INLINE = re.compile(rf"\s*(?:\[({_CITED_LIST})\]|\(({_ROUND}(?:\s*,\s*{_ROUND})*)\))")
 _WORD = re.compile(rf"[A-Za-z0-9]+(?:['{_RSQUO}][A-Za-z]+)?")
 _NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
 _CAPITALISED = re.compile(r"\b[A-Z][A-Za-z]+\b")
@@ -279,6 +281,7 @@ def _details(
     utterance_text: Mapping[str, str],
     vocabulary: _Vocabulary,
     nearby: int,
+    near_prefix: str | None = None,
 ) -> tuple[CheckedBullet | None, str]:
     """Stage 3, numbers and names: each must be in what the claim cites, or said up to `nearby`
     lines from it (that line is then cited too)."""
@@ -287,7 +290,7 @@ def _details(
     missing_numbers = _claim_numbers(text) - have_numbers
     missing_names = _names(text, vocabulary) - have_names - vocabulary.people
     contexts = _number_contexts(text)
-    for extra in _nearby(cited, aliases, utterance_text, nearby):
+    for extra in _nearby(cited, aliases, utterance_text, nearby, near_prefix):
         if not missing_numbers and not missing_names:
             break
         line = utterance_text[extra]
@@ -352,9 +355,16 @@ def _nearby(
     aliases: Mapping[str, str],
     utterance_text: Mapping[str, str],
     nearby: int,
+    near_prefix: str | None = None,
 ) -> list[str]:
-    """Utterances within `nearby` lines of the cited ones, closest first."""
-    position = {uid: int(alias[2:]) for alias, uid in aliases.items() if alias[2:].isdigit()}
+    """Utterances within `nearby` lines of the cited ones, closest first. A position is the
+    number in an alias, so with `near_prefix` only aliases starting with it have one: a
+    document passage d:3 is then never beside line u:2 or u:4."""
+    position = {
+        uid: int(alias[2:])
+        for alias, uid in aliases.items()
+        if alias[2:].isdigit() and (near_prefix is None or alias.startswith(near_prefix))
+    }
     by_position = {n: uid for uid, n in position.items()}
     anchors = [position[c] for c in cited if c in position]
     found: list[str] = []
@@ -372,7 +382,9 @@ class Grounder:
     `check_all` also keeps a bullet whose words fall short of what it cites but whose meaning
     is close enough to it. `people` are the names of who was on the call, which every prompt
     gives (C6): a bullet may say them without a line that does. `nearby` is how many lines
-    away a cited line's names and numbers are still found; 0 for sources that are not lines."""
+    away a cited line's names and numbers are still found; 0 for sources that are not lines.
+    `near_prefix` ("u:") limits those neighbours to the aliases starting with it, when lines are
+    checked beside sources that are not lines (document passages, d:k)."""
 
     def __init__(
         self,
@@ -383,12 +395,14 @@ class Grounder:
         semantic: SemanticCheck | None = None,
         people: Iterable[str] = (),
         nearby: int = NEARBY,
+        near_prefix: str | None = None,
     ) -> None:
         self._aliases = aliases
         self._utterance_text = utterance_text
         self._user_notes = user_notes
         self._semantic = semantic
         self._nearby = nearby
+        self._near_prefix = near_prefix
         self._vocabulary = _vocabulary([*utterance_text.values(), user_notes], people)
 
     @property
@@ -427,7 +441,14 @@ class Grounder:
         return verdicts
 
     def _details(self, claim: _Claim) -> tuple[CheckedBullet | None, str]:
-        return _details(claim, self._aliases, self._utterance_text, self._vocabulary, self._nearby)
+        return _details(
+            claim,
+            self._aliases,
+            self._utterance_text,
+            self._vocabulary,
+            self._nearby,
+            self._near_prefix,
+        )
 
     def meaning_pair(self, bullet: NoteBullet) -> tuple[str, str] | None:
         """The (claim, what it cites) pair the meaning check scores; None when the bullet is

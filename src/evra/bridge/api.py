@@ -13,7 +13,7 @@ import re
 import sqlite3
 import sys
 import urllib.parse
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Protocol, TypedDict
@@ -230,6 +230,18 @@ class Setup(Protocol):
     def skip(self) -> dict[str, Any]: ...
 
 
+class DocumentControl(Protocol):
+    """The Documents page's service (`evra.services.documents.DocumentService`)."""
+
+    def list(self) -> list[dict[str, Any]]: ...
+
+    def add(self, paths: Sequence[str]) -> dict[str, Any]: ...
+
+    def remove(self, document_id: object) -> dict[str, bool]: ...
+
+    def open(self, document_id: object) -> dict[str, bool]: ...
+
+
 class OwnerOllama(Protocol):
     """The Ollama the owner installed (`evra.setup.engine.Engine`)."""
 
@@ -251,6 +263,8 @@ class BridgeApi:
         assistant: Assistant | None = None,
         setup: Setup | None = None,
         ollama: OwnerOllama | None = None,
+        documents: DocumentControl | None = None,
+        pick_files: Callable[[], list[str] | None] = lambda: None,
         title_bar: TitleBar | None = None,
         mic_lister: Callable[[], MicList] = list_mics,
         folder_opener: Callable[[Path], None] = open_folder,
@@ -266,6 +280,8 @@ class BridgeApi:
         self._assistant = assistant
         self._setup = setup
         self._ollama = ollama
+        self._documents = documents
+        self._pick_files = pick_files
         self._title_bar = title_bar
         self._db_path = db_path
         self._mic_lister = mic_lister
@@ -661,6 +677,29 @@ class BridgeApi:
         if self._setup is None:
             return {"ok": False}
         return self._setup.skip()
+
+    def list_documents(self) -> list[dict[str, Any]]:
+        return [] if self._documents is None else self._documents.list()
+
+    def add_documents(self) -> dict[str, Any]:
+        """Asks Windows for files (the picker is the only source of paths) and adds them."""
+        if self._documents is None:
+            return {"added": [], "refused": []}
+        paths = self._pick_files()
+        if not paths:  # cancelled
+            return {"added": [], "refused": []}
+        return self._documents.add(paths)
+
+    def remove_document(self, document_id: str) -> dict[str, Any]:
+        if self._documents is None or not isinstance(document_id, str):
+            return {"ok": False}
+        return self._documents.remove(document_id)
+
+    def open_document(self, document_id: str) -> dict[str, Any]:
+        """The stored copy, in the program Windows uses for its type."""
+        if self._documents is None or not isinstance(document_id, str):
+            return {"ok": False}
+        return self._documents.open(document_id)
 
     def open_data_folder(self) -> dict[str, Any]:
         try:

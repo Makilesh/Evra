@@ -42,6 +42,11 @@ class AppPaths:
         """The AI models of Evra's own engine copy: an Ollama models folder."""
         return self.models_dir / "llm"
 
+    @property
+    def documents_dir(self) -> Path:
+        """Evra's own copies of the documents the owner added, each stored as `<id>.<ext>`."""
+        return self.data_dir / "documents"
+
     @classmethod
     def for_user(cls) -> AppPaths:
         return cls(
@@ -56,7 +61,13 @@ class AppPaths:
         return cls(data_dir=root / "data", config_dir=root / "config", log_dir=root / "logs")
 
     def ensure(self) -> None:
-        for directory in (self.data_dir, self.config_dir, self.log_dir, self.models_dir):
+        for directory in (
+            self.data_dir,
+            self.config_dir,
+            self.log_dir,
+            self.models_dir,
+            self.documents_dir,
+        ):
             directory.mkdir(parents=True, exist_ok=True)
 
 

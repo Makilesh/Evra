@@ -85,3 +85,13 @@ export function dateRange(from: string | null, to: string | null, now: number): 
 export function dueOf(promise: OpenPromise): string | null {
   return promise.due && !promise.text.toLowerCase().includes(promise.due.toLowerCase()) ? promise.due : null;
 }
+
+/** A passage's place on its chip, as Python's `documents.passages.place` words it: "p. 4",
+ *  "slide 7", a Word or Markdown file's last heading, else "Part 2". */
+export function passagePlace({ ext, page, heading, part }: { ext: string; page: number | null; heading: string; part: number }): string {
+  const kind = ext.toLowerCase().replace(/^\.+/, "");
+  if (kind === "pdf" && page !== null) return `p. ${page}`;
+  if (kind === "pptx" && page !== null) return `slide ${page}`;
+  if ((kind === "docx" || kind === "md") && heading) return heading.split(" \u203a ").at(-1) as string;
+  return `Part ${part}`;
+}

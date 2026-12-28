@@ -28,6 +28,7 @@ from evra.assistant.reply import Request
 from evra.assistant.title import first_title
 from evra.assistant.views import chat_summary, message_view
 from evra.config import LlmSettings
+from evra.documents.search import DocumentSearch
 from evra.llm.ollama import OllamaProvider
 from evra.llm.provider import ChatMessage, LlmProvider
 from evra.notes.semantic import Embedder
@@ -108,6 +109,7 @@ class AssistantService:
         now: Callable[[], datetime] = datetime.now,
         clock: Callable[[], float] = time.monotonic,
         web: Callable[[], WebSources | None] = lambda: None,
+        documents: Callable[[], DocumentSearch | None] = lambda: None,
     ) -> None:
         self._paths = paths
         self._llm = llm
@@ -119,6 +121,7 @@ class AssistantService:
         self._now = now
         self._clock = clock
         self._web = web  # the lookups General may use, or None while Web answers is off
+        self._documents = documents  # the owner's documents, searched by My meetings' topics
         self._memory = MemoryChats()  # "Don't save this chat"
         self._lock = threading.Lock()
         self._running: Reply | None = None
@@ -492,6 +495,7 @@ class AssistantService:
             recording_busy=self._recording_busy,
             ended=self._ended,
             web=self._web,
+            documents=self._documents,
         )
 
     def _ended(self, reply: Reply) -> None:
