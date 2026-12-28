@@ -82,7 +82,8 @@ the passage, and so does the same number anywhere else in the point ("retried 2 
 limits: a count right after a content word ("Give clients two weeks") reads as a name, so a point
 that repeats that title and cites its passage keeps the title's "two" even if the passage says three;
 and a name said in another order than the title's ("the 2026 Services agreement" for "Services
-agreement 2026.pdf"), or a full date in a file name ("Board minutes 2026-11-20"), is still dropped.
+agreement 2026.pdf"), a full date in a file name ("Board minutes 2026-11-20"), or a name that begins with a digit ("the 5G
+rollout plan"), is still dropped.
 
 The passage's text alone is what the word overlap, the numbers and the check's vocabulary read, as
 before. (The first version put the title in front of the text. Review showed that this let "retried 2
