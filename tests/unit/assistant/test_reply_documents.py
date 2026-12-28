@@ -145,7 +145,7 @@ def test_topic_answer_cites_a_passage(db: Db) -> None:
     assert (outcome.coverage["source"], outcome.coverage["documents"]) == ("notes", 2)
     last = provider.calls[1][-1].content
     assert last.index("<notes>") < last.index("<passages>\n[d:1] Payments handbook.pdf · p. 4")
-    assert outcome.prompt_version.endswith("+a25-v1")
+    assert outcome.prompt_version.endswith("+a25-v2")
 
 
 def test_detail_searches_documents_too(db: Db) -> None:
