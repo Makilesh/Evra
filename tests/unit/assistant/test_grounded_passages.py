@@ -421,6 +421,11 @@ SPECIFICATION = "Payments API version two specification.docx"
             "Failed requests are retried 2 times.",
             "number_not_cited",
         ),
+        (  # an amount written as one word names nothing
+            titled(1, "The team answers within 45 minutes.", heading="Answer within 30min"),
+            "The team answers within 30min.",
+            "number_not_cited",
+        ),
         (  # an extension is no part of the name's numbers
             hit(1, RETRY, name="Team call.mp3", ext="mp3"),
             "In the Team Call MP3, clients must retry failed requests.",

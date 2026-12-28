@@ -48,6 +48,8 @@ _WORD = re.compile(rf"[A-Za-z0-9]+(?:['{_RSQUO}][A-Za-z]+)?")
 _NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
 # a word of a title, or of a point that may repeat it, with any number in it whole ("v2.1")
 _TITLE_WORD = re.compile(rf"[A-Za-z0-9]+(?:(?<=\d)[.,:]\d[A-Za-z0-9]*)*(?:['{_RSQUO}][A-Za-z]+)?")
+# an amount in a title ("45k"), which names nothing; the 2K of "Y2K" is no amount
+_AMOUNT = re.compile(r"(?<![A-Za-z0-9])\d[\d.,]*\s?[kK]\b")
 _IN_A_ROW = re.compile(r"[\s_-]*")  # all that may stand between two words of a repeated title
 _CAPITALISED = re.compile(r"\b[A-Z][A-Za-z]+\b")
 _HARD_STOPS = ".!?"  # only these start a new sentence; after : ; ( - a capital is a name
@@ -342,8 +344,9 @@ def _word_pairs(text: str) -> dict[int, tuple[str, str]]:
     }
 
 
-def _joins_letters_and_digits(word: str) -> bool:
-    return any(c.isdigit() for c in word) and any(c.isalpha() for c in word)
+def _numbered_name(word: str) -> bool:
+    """A word that begins with a letter and holds digits ("Q3", "v2"); "30min" is an amount."""
+    return word[0].isalpha() and any(c.isdigit() for c in word)
 
 
 def _goes_on(words: Sequence[str], last: int, i: int) -> bool:
@@ -357,11 +360,12 @@ def _goes_on(words: Sequence[str], last: int, i: int) -> bool:
 def _without_named_numbers(text: str, titles: Sequence[str]) -> str:
     """The text with each number that only names one of the `titles` crossed out: one it repeats in
     a row with the content word right before it ("version two", "ISO 27001"), and one inside a word
-    of a title that joins letters and digits ("Q3", "v2"). A count has no such word ("in two
-    weeks", "the two plans", "40 dollars"), and a number that goes on outside the title's words
-    ("version two hundred", "version 2.5") is another number: neither is part of a name."""
+    of a title that begins with a letter ("Q3", "v2", never "30min" or "45k"). A count has no such
+    word ("in two weeks", "the two plans", "40 dollars"), and a number that goes on outside the
+    title's words ("version two hundred", "version 2.5") is another number: neither is part of a
+    name."""
     text = _expand_thousands(text)  # "40k" is an amount here, as it is where numbers are read
-    titles = [_expand_thousands(title) for title in titles]
+    titles = [_expand_thousands(_AMOUNT.sub(" · ", title)) for title in titles]
     title_pairs = {pair for title in titles for pair in _word_pairs(title).values()}
     title_words = {_base(word) for title in titles for word in _TITLE_WORD.findall(title)}
     repeated = {i for i, pair in _word_pairs(text).items() if pair in title_pairs}
@@ -383,9 +387,7 @@ def _without_named_numbers(text: str, titles: Sequence[str]) -> str:
         and _is_content(words[number[0] - 1])
         for i in number
     }
-    named |= {
-        i for i, word in enumerate(words) if word in title_words and _joins_letters_and_digits(word)
-    }
+    named |= {i for i, word in enumerate(words) if word in title_words and _numbered_name(word)}
     for i in named:  # with a word as long, so what stands around it is never read as one number
         start, end = found[i].span()
         text = f"{text[:start]}{'x' * (end - start)}{text[end:]}"

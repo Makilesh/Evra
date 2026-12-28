@@ -543,11 +543,12 @@ def titled_verdict(text: str, title: str, *citations: str) -> str:
         ("ISO 27001 policy", "Under the ISO 27001 policy the API allows three requests."),
         ("Rollout_phase-2", "In rollout phase 2 the API allows three requests at once."),
         ("Release 2.1 notes", "Release 2.1 of the API allows three requests."),
-        ("Budget 40k", "The Budget 40k allows the API three requests."),
-        # a word that joins letters and digits, wherever the point says it
+        # a word that begins with a letter and holds digits, wherever the point says it
         ("Q4 roadmap", "The Q4 roadmap says the API allows three requests."),
         ("Payments API v2", "The Payments API v2 allows three requests at once."),
         ("Payments API v2.1", "V2.1 of the API allows three requests at once."),
+        ("H1 plan", "The API allows three requests in H1."),
+        ("Y2K plan", "The Y2K plan says the API allows three requests."),
     ],
 )
 def test_a_title_backs_its_own_name(title: str, text: str) -> None:
@@ -587,6 +588,12 @@ def test_a_title_backs_its_own_name(title: str, text: str) -> None:
         ("API v2.1", "API v2 allows three requests."),
         ("API 27001 2022", "The API 27001 2022 allows three requests."),
         ("Budget 40k", "The API allows 40k requests at once."),
+        # a word that begins with a digit is an amount, alone or in a row with the word before it
+        ("Answer 30min", "The API allows three requests every 30min."),
+        ("Answer within 30min", "The API allows three requests within 30min."),
+        ("API 5G guide", "The API 5G guide allows three requests."),
+        ("Budget 45k", "The Budget 45k allows the API three requests."),
+        ("Budget 45 k", "The Budget 45k allows the API three requests."),
     ],
 )
 def test_a_title_backs_no_other_number(title: str, text: str) -> None:
