@@ -349,6 +349,19 @@ def test_documents_follow_the_rows_and_a26_follows_a14() -> None:
     assert version == "a20-v1+a14-v5+a26-v1"
 
 
+def test_a_repaired_plan_with_documents_names_every_prompt() -> None:
+    plan = make_plan(
+        FakeProvider(["not json", reply(kind="general")]),
+        model="fake:1b",
+        system=SYSTEM,
+        turns=[],
+        lists=dataclasses.replace(lists(), documents=NAMES),
+        question="Hi",
+        now=NOW,
+    )
+    assert plan.prompt_version == "a20-v1+a14-v5+a26-v1+a9-v1"
+
+
 def test_only_the_last_message_changes_with_documents() -> None:
     turns = [Turn("What did I promise?", "Three things.")]
     held = dataclasses.replace(lists(), documents=NAMES)

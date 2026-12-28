@@ -338,3 +338,18 @@ def test_plan_cases_can_run_with_the_made_up_documents_listed(
     assert main(["fake:1b", "--plans", *flags]) == 0
     assert len(seen) > 50  # the warm call and every case
     assert set(seen) == {held}
+
+
+@pytest.mark.parametrize("argv", [["fake:1b", "--questions"], ["--check"]])
+def test_documents_without_the_plan_cases_is_refused(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    def never(*_: Any, **__: Any) -> Any:
+        raise AssertionError("ran")
+
+    for name in ("run_plans", "run_questions", "fresh_database"):
+        monkeypatch.setattr(bakeoff, name, never)
+    with pytest.raises(SystemExit) as refused:
+        main([*argv, "--documents"])
+    assert refused.value.code == 2
+    assert "--documents goes with the plan cases" in capsys.readouterr().err

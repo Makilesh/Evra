@@ -10,7 +10,8 @@ laid out as a data folder. Scores are counts, never percentages.
     uv run python tools/bakeoff_documents.py --speed                          (embedding model)
 
 --answers prints each point the check dropped, with its reason and what it cites. --save also
-writes each question's plan, evidence, note scores and the model's points before the check.
+writes each question's plan, evidence, note scores (and those of the part of it that gave the
+evidence, if one did) and the model's points before the check; its file must be under private/.
 """
 
 from __future__ import annotations
@@ -75,7 +76,8 @@ from tools.documents_specs import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNS = ROOT / "private" / "scratch" / "documents" / "bakeoff"
+PRIVATE = ROOT / "private"
+RUNS = PRIVATE / "scratch" / "documents" / "bakeoff"
 DOCUMENTS = (CONTRACT, DECK, SPEC, HANDBOOK)
 SIZES = (PASSAGE_CHARS, 1000)
 COUNTS = {"document": 25, "meetings": 10, "absent": 5}
@@ -343,7 +345,9 @@ class Watched:
 
     plan: CheckedPlan | None = None
     note_scores: dict[str, float] | None = None  # by meeting id
-    note_bar: float = 0.0  # what a topic's best note must reach (a detail has no bar)
+    note_bar: float = 0.0  # what a topic's best note must reach, and the part's below
+    part: str | None = None  # the part of the question that gave the evidence, when one did
+    part_scores: dict[str, float] | None = None  # and its note scores, by meeting id
     evidence: Evidence | None = None
     reply: AssistantAnswer | None = None  # as the model wrote it, before the check
     repaired: bool = False  # its first reply was not valid JSON (a point with no citation, say)
@@ -358,6 +362,10 @@ def watching() -> Iterator[Watched]:
     reply_names, grounded_names = vars(reply_module), vars(grounded_module)
     real_plan, real_answer = reply_names["make_plan"], reply_names["answer_grounded"]
     real_scores, real_call = grounded_names["_note_scores"], grounded_names["chat_structured"]
+    real_part = grounded_names["_part_read"]
+
+    def by_meeting(notes: Sequence[Any], scores: Sequence[float]) -> dict[str, float]:
+        return {str(n.meeting["id"]): score for n, score in zip(notes, scores, strict=True)}
 
     def make_plan(*args: Any, **kw: Any) -> CheckedPlan:
         plan: CheckedPlan = real_plan(*args, **kw)
@@ -367,10 +375,16 @@ def watching() -> Iterator[Watched]:
     def note_scores(notes: Sequence[Any], *args: Any) -> tuple[list[float], float]:
         scores: list[float]
         scores, seen.note_bar = real_scores(notes, *args)
-        seen.note_scores = {
-            str(n.meeting["id"]): score for n, score in zip(notes, scores, strict=True)
-        }
+        seen.note_scores = by_meeting(notes, scores)
         return scores, seen.note_bar
+
+    def part_read(
+        conn: Any, meetings: Any, notes: Any, scores: Any, part: str, *args: Any
+    ) -> Evidence | None:
+        evidence: Evidence | None = real_part(conn, meetings, notes, scores, part, *args)
+        if evidence is not None:
+            seen.part, seen.part_scores = part, by_meeting(notes, scores)
+        return evidence
 
     def answer_grounded(*args: Any, **kw: Any) -> GroundedResult:
         seen.evidence = kw["evidence"]
@@ -392,14 +406,20 @@ def watching() -> Iterator[Watched]:
 
     reply_names.update(make_plan=make_plan, answer_grounded=answer_grounded)
     grounded_names.update(
-        _note_scores=note_scores, chat_structured=chat_structured, Grounder=WatchedGrounder
+        _note_scores=note_scores,
+        _part_read=part_read,
+        chat_structured=chat_structured,
+        Grounder=WatchedGrounder,
     )
     try:
         yield seen
     finally:
         reply_names.update(make_plan=real_plan, answer_grounded=real_answer)
         grounded_names.update(
-            _note_scores=real_scores, chat_structured=real_call, Grounder=Grounder
+            _note_scores=real_scores,
+            _part_read=real_part,
+            chat_structured=real_call,
+            Grounder=Grounder,
         )
 
 
@@ -420,14 +440,18 @@ def _record(
     def named(ids: Sequence[str]) -> list[str]:
         return [keys.get(i, i) for i in ids]
 
-    plan = evidence = notes = None
+    def scored(scores: Mapping[str, float]) -> dict[str, float]:
+        return {keys.get(m, m): round(score, 3) for m, score in scores.items()}
+
+    plan = evidence = notes = part = None
     if seen.plan is not None:
         plan = plan_to_json(seen.plan)
         plan["labels"] = named(plan.pop("person_ids"))
         plan["meetings"] = named(plan.pop("meeting_ids"))
     if seen.note_scores is not None:
-        scores = {keys.get(m, m): round(score, 3) for m, score in seen.note_scores.items()}
-        notes = {"bar": seen.note_bar, "scores": scores}
+        if seen.part_scores is not None:
+            part = {"text": seen.part, "scores": scored(seen.part_scores)}
+        notes = {"bar": seen.note_bar, "scores": scored(seen.note_scores), "part": part}
     if (found := seen.evidence) is not None:
         evidence = {
             "source": found.source,
@@ -593,6 +617,8 @@ def run_answers(
 
 
 def _save(path: Path, model: str, questions: Sequence[Mapping[str, Any]]) -> None:
+    """The record so far, written beside `path` and then put in its place: a run killed while
+    writing keeps the last whole one."""
     record = {
         "model": model,
         "floor": search_module.PASSAGE_MIN_COSINE,
@@ -601,7 +627,9 @@ def _save(path: Path, model: str, questions: Sequence[Mapping[str, Any]]) -> Non
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(record, ensure_ascii=False, indent=2)
-    path.write_text(text + "\n", encoding="utf-8", newline="\n")
+    beside = path.with_name(f"{path.name}.tmp")
+    beside.write_text(text + "\n", encoding="utf-8", newline="\n")
+    beside.replace(path)
 
 
 def run_speed(base: LlmSettings, provider: LlmProvider | None = None) -> int:
@@ -671,6 +699,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.answers and (args.only or args.save):
         parser.error("--only and --save go with --answers")
+    if args.save and not args.save.resolve().is_relative_to(PRIVATE.resolve()):
+        parser.error(f"--save: the file must be under {PRIVATE}, which git ignores")
     if unknown := set(args.only or ()) - {q.key for q in QUESTIONS}:
         parser.error(f"--only: no question {', '.join(sorted(unknown))}")
     base = LlmSettings(ollama_url=args.ollama_url)

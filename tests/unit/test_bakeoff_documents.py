@@ -17,6 +17,7 @@ from evra.documents import search
 from evra.documents.passages import PASSAGE_CHARS
 from evra.llm.provider import ChatMessage, ChatResult
 from tests.unit.assistant.reply_harness import plan_reply, points_reply
+from tests.unit.assistant.test_grounded_parts import outage_provider
 from tests.unit.notes.fakes import FakeProvider
 from tools import bakeoff_documents as bakeoff
 from tools.documents_specs import CONTRACT, QUESTIONS, Question
@@ -124,6 +125,7 @@ def _patched() -> list[Any]:
         vars(grounded)["chat_structured"],
         vars(grounded)["Grounder"],
         vars(grounded)["_note_scores"],
+        vars(grounded)["_part_read"],
     ]
 
 
@@ -193,6 +195,7 @@ def test_only_asks_the_chosen_questions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(bakeoff, "RUNS", tmp_path)
+    monkeypatch.setattr(bakeoff, "PRIVATE", tmp_path)
     monkeypatch.setattr(bakeoff, "OllamaProvider", lambda llm: Answering([]))
     saved = tmp_path / "answers.json"
     argv = ["--answers", "fake:1b", "--only", "c04", "d02", "--save", str(saved)]
@@ -216,6 +219,88 @@ def test_only_and_save_refuse_what_they_cannot_do(
     with pytest.raises(SystemExit):
         bakeoff.main(argv)
     assert "unrecognized" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("path", ["answers.json", "private/../answers.json", "private2/a.json"])
+def test_save_refuses_a_path_outside_private(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], path: str
+) -> None:
+    def never(*_: Any, **__: Any) -> Any:
+        raise AssertionError("ran")
+
+    monkeypatch.setattr(bakeoff, "run_answers", never)
+    monkeypatch.setattr(bakeoff, "PRIVATE", tmp_path / "private")
+    with pytest.raises(SystemExit) as refused:
+        bakeoff.main(["--answers", "fake:1b", "--save", str(tmp_path / path)])
+    assert refused.value.code == 2
+    assert "--save: the file must be under" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_save_stopped_half_way_keeps_the_last_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = tmp_path / "answers.json"
+    bakeoff._save(saved, "fake:1b", [{"key": "d01"}])
+    whole = saved.read_bytes()
+    real = Path.write_text
+
+    def killed(self: Path, text: str, **kw: Any) -> int:
+        real(self, text[: len(text) // 2], **kw)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "write_text", killed)
+    with pytest.raises(KeyboardInterrupt):
+        bakeoff._save(saved, "fake:1b", [{"key": "d01"}, {"key": "d02"}])
+    assert saved.read_bytes() == whole
+    monkeypatch.undo()
+    bakeoff._save(saved, "fake:1b", [{"key": "d01"}, {"key": "d02"}])
+    assert len(json.loads(saved.read_text(encoding="utf-8"))["questions"]) == 2
+    assert list(tmp_path.iterdir()) == [saved]  # nothing left beside it
+
+
+class Halves(FakeProvider):
+    """Plans c04 as a topic and embeds as measured: the whole question under the bar, its half
+    about the outage over it, and one passage near the whole."""
+
+    def __init__(self) -> None:
+        super().__init__([])
+        self.near = outage_provider()
+
+    def embed(self, model: str, texts: Sequence[str]) -> list[list[float]]:
+        return [
+            self.near.embed(model, [f"{t} outage" if "Service credits" in t else t])[0]
+            for t in texts
+        ]
+
+    def chat_json(
+        self, model: str, messages: Sequence[ChatMessage], schema: Mapping[str, Any], **kw: Any
+    ) -> ChatResult:
+        planning = "kind" in schema["properties"]
+        plan = plan_reply(kind="topic", standalone=C04)
+        self.replies = [plan if planning else points_reply(found=False)]
+        return super().chat_json(model, messages, schema, **kw)
+
+
+C04 = next(q.text for q in QUESTIONS if q.key == "c04")
+
+
+def test_answers_saves_the_part_that_gave_the_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The note scores saved are the whole question's, under the bar; the part's stand beside."""
+    monkeypatch.setattr(bakeoff, "RUNS", tmp_path)
+    monkeypatch.setattr(bakeoff, "QUESTIONS", [q for q in QUESTIONS if q.key == "c04"])
+    before = _patched()
+    saved = tmp_path / "answers.json"
+    assert bakeoff.run_answers("fake:1b", LlmSettings(), Halves(), save=saved) == 0
+    assert _patched() == before
+    asked = json.loads(saved.read_text(encoding="utf-8"))["questions"][0]
+    notes = asked["with_documents"]["notes"]
+    assert max(notes["scores"].values()) < notes["bar"]
+    assert notes["part"]["text"] == "How long did the outage last"
+    assert notes["part"]["scores"]["m5"] == max(notes["part"]["scores"].values()) >= notes["bar"]
+    assert asked["without_documents"]["notes"]["part"] is None
 
 
 def test_speed_reports_pages_a_minute(

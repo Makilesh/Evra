@@ -4,9 +4,11 @@ fresh database under private/scratch/assistant/bakeoff/. Scores are counts, neve
 
     uv run python tools/bakeoff_assistant.py --check                  (no Ollama)
     uv run python tools/bakeoff_assistant.py gemma4:12b [MODEL ...] [--plans] [--questions] [--show]
+        [--documents]
 
 With neither --plans nor --questions it scores the plans; with both, both. --documents gives the
-plan cases the names of document search's four made-up documents, as if they were Ready.
+plan cases the names of document search's four made-up documents, as if they were Ready; it is
+refused when the plan cases don't run.
 """
 
 from __future__ import annotations
@@ -379,6 +381,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--show", action="store_true", help="print each plan and answer")
     parser.add_argument("--ollama-url", default=LlmSettings().ollama_url, help="another Ollama")
     args = parser.parse_args(argv)
+    plans = not args.check and (args.plans or not args.questions)
+    if args.documents and not plans:
+        parser.error("--documents goes with the plan cases (--plans)")
     base = LlmSettings(ollama_url=args.ollama_url)
     if args.check:
         conn, ids, _ = fresh_database(f"{time.strftime('%Y%m%d-%H%M%S')}-check")
@@ -397,7 +402,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.models:
         parser.error("name at least one model, or use --check")
     for model in args.models:
-        if args.plans or not args.questions:
+        if plans:
             run_plans(model, show=args.show, base=base, documents=args.documents)
         if args.questions:
             run_questions(model, show=args.show, base=base)
