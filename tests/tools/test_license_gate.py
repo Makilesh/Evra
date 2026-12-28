@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from tools import license_gate
 from tools.license_gate import (
     Component,
     Policy,
@@ -10,9 +11,11 @@ from tools.license_gate import (
     evaluate,
     licence_ok,
     model_components,
+    native_files,
     npm_components,
     python_components,
     render_register,
+    scan_native,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -195,3 +198,80 @@ def test_register_shows_overridden_licence(policy: Policy) -> None:
     register = render_register([_c("UNKNOWN", name="weird")], overridden)
     assert "| weird | 1.0 | MIT |" in register
     assert "UNKNOWN" not in register
+
+
+def _binary(folder: Path, name: str, content: bytes) -> Path:
+    path = folder / name
+    path.write_bytes(b"MZ\x00\x00" + content + b"\x00")
+    return path
+
+
+def test_a_binary_carrying_espeak_ng_is_reported(policy: Policy, tmp_path: Path) -> None:
+    dll = _binary(tmp_path, "speech.dll", b"\x00espeak_Initialize\x00ESPEAK_DATA_PATH\x00")
+    [(package, path, library)] = scan_native([("some-speech", dll)], policy.native_markers)
+    assert (package, path) == ("some-speech", dll)  # one row, however many markers hit
+    assert (library.name, library.licence) == ("espeak-ng", "GPL-3.0-or-later")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"OfflineSpeakerDiarization", b"has_espeak", b"espeak-ng is no longer used"],
+)
+def test_the_word_espeak_alone_is_not_espeak_ng(
+    policy: Policy, tmp_path: Path, content: bytes
+) -> None:
+    dll = _binary(tmp_path, "speech.dll", content)
+    assert scan_native([("some-speech", dll)], policy.native_markers) == []
+
+
+def test_a_policy_without_native_markers_has_none(tmp_path: Path) -> None:
+    path = tmp_path / "policy.yaml"
+    path.write_text("allowed_runtime: [MIT]\nallowed_dev_extra: []\n", encoding="utf-8")
+    assert Policy.load(path).native_markers == ()
+
+
+def test_native_files_finds_the_speech_binaries() -> None:
+    found = native_files()
+    assert any(n == "sherpa-onnx" and p.name.startswith("_sherpa_onnx") for n, p in found)
+    assert any(n == "sherpa-onnx-core" and p.name == "onnxruntime.dll" for n, p in found)
+    assert all(p.suffix.lower() in {".dll", ".pyd", ".so"} for _, p in found)
+    assert len({p for _, p in found}) == len(found)  # each file once
+
+
+def _run_gate(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    files: list[tuple[str, Path]],
+) -> int:
+    """main() with no packages to list and a current register, so only the native scan can fail."""
+    register = tmp_path / "register.md"
+    register.write_text(render_register([]), encoding="utf-8", newline="\n")
+    monkeypatch.setattr(license_gate, "REGISTER", register)
+    monkeypatch.setattr(license_gate, "collect", lambda: [])
+    monkeypatch.setattr(license_gate, "native_files", lambda: files)
+    return license_gate.main([])
+
+
+def test_the_gate_fails_on_a_marked_binary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dll = _binary(tmp_path, "speech.dll", b"espeak_ng_Synthesize")
+    assert _run_gate(monkeypatch, tmp_path, [("some-speech", dll)]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL native:some-speech speech.dll - contains espeak-ng (GPL-3.0-or-later)" in out
+    assert "1 native files, 1 problems" in out
+
+
+def test_the_gate_passes_a_clean_binary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dll = _binary(tmp_path, "speech.dll", b"OfflineSpeakerDiarization")
+    assert _run_gate(monkeypatch, tmp_path, [("some-speech", dll)]) == 0
+    assert "1 native files, 0 problems" in capsys.readouterr().out
+
+
+def test_the_gate_fails_when_the_scan_finds_no_native_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run_gate(monkeypatch, tmp_path, []) == 1
+    assert "FAIL native: no native file found" in capsys.readouterr().out

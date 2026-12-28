@@ -33,6 +33,13 @@ aliases:
   "Mozilla Public License 2.0 (MPL 2.0)": MPL-2.0
   "The Unlicense (Unlicense)": Unlicense
   "zlib/libpng License": Zlib
+# Libraries that must not be inside any .dll/.pyd/.so an installed package ships, whatever its
+# wheel says. Markers are strings only the library's own code leaves (symbols, its data path
+# variable), matched as ASCII bytes. Never its bare name: "OfflineSpeakerDiarization" has "espeak".
+native_markers:
+  espeak-ng:
+    licence: GPL-3.0-or-later
+    markers: [espeak_Initialize, espeak_ng_, phonemize_eSpeak, ESPEAK_DATA_PATH]
 # When metadata is missing or wrong: {kind: {name: {licence: SPDX, source: URL}}}.
 # Only record what the project's own LICENSE file says, with the URL you checked.
 overrides:

@@ -1,6 +1,9 @@
 """Licence gate (BUILD.md §9.2): Python + npm packages, models and artwork; writes
 THIRD_PARTY_LICENSES.md.
 
+It also looks inside the native binaries the Python packages install, since a wheel's label says
+nothing about what was linked into them. Only libraries with markers in the policy are found.
+
 Usage:
     uv run python tools/license_gate.py                    # check (CI and tools/check.py)
     uv run python tools/license_gate.py --write-register   # regenerate THIRD_PARTY_LICENSES.md
@@ -9,6 +12,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import json
 import re
 import shutil
@@ -24,6 +28,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 REGISTER = ROOT / "THIRD_PARTY_LICENSES.md"
 Kind = Literal["python", "npm", "model", "artwork"]
+NATIVE_SUFFIXES = frozenset({".dll", ".pyd", ".so"})
 
 
 @dataclass(frozen=True)
@@ -37,12 +42,22 @@ class Component:
 
 
 @dataclass(frozen=True)
+class NativeLibrary:
+    """A library no shipped binary may hold, and the strings only its own code leaves in one."""
+
+    name: str
+    licence: str
+    markers: tuple[bytes, ...]
+
+
+@dataclass(frozen=True)
 class Policy:
     allowed_runtime: frozenset[str]
     allowed_dev_extra: frozenset[str]
     lgpl_allowed: Mapping[str, str]
     aliases: Mapping[str, str]
     overrides: Mapping[str, Mapping[str, Mapping[str, str]]] = field(default_factory=dict)
+    native_markers: tuple[NativeLibrary, ...] = ()
 
     @classmethod
     def load(cls, path: Path) -> Policy:
@@ -53,6 +68,12 @@ class Policy:
             lgpl_allowed=dict(raw.get("lgpl_allowed") or {}),
             aliases=dict(raw.get("aliases") or {}),
             overrides={k: dict(v or {}) for k, v in (raw.get("overrides") or {}).items()},
+            native_markers=tuple(
+                NativeLibrary(
+                    name, str(entry["licence"]), tuple(m.encode("ascii") for m in entry["markers"])
+                )
+                for name, entry in (raw.get("native_markers") or {}).items()
+            ),
         )
 
 
@@ -208,6 +229,30 @@ def artwork_components(catalogue: Mapping[str, Any]) -> list[Component]:
     ]
 
 
+def native_files() -> list[tuple[str, Path]]:
+    """(package, path) of every native binary an installed Python package lists as its file."""
+    found: dict[Path, str] = {}
+    for dist in importlib.metadata.distributions():
+        for file in dist.files or []:  # None when a distribution records no file list
+            if file.suffix.lower() not in NATIVE_SUFFIXES:
+                continue
+            path = Path(str(dist.locate_file(file))).resolve()
+            if path.is_file():
+                found[path] = _normalise_name(dist.metadata["Name"])
+    return sorted((name, path) for path, name in found.items())
+
+
+def scan_native(
+    files: Sequence[tuple[str, Path]], libraries: Sequence[NativeLibrary]
+) -> list[tuple[str, Path, NativeLibrary]]:
+    """One row per file and library whose markers the file's bytes hold."""
+    hits: list[tuple[str, Path, NativeLibrary]] = []
+    for package, path in files:
+        data = path.read_bytes()
+        hits += [(package, path, lib) for lib in libraries if any(m in data for m in lib.markers)]
+    return hits
+
+
 def render_register(components: Sequence[Component], policy: Policy | None = None) -> str:
     lines = [
         "# Third-party licences",
@@ -301,8 +346,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("FAIL THIRD_PARTY_LICENSES.md is stale: run tools/license_gate.py --write-register")
         failures.append((Component("python", "register", "", "", False), "stale"))
 
-    print(f"licence gate: {len(comps)} components, {len(failures)} problems")
-    return 1 if failures else 0
+    binaries = native_files()
+    hits = scan_native(binaries, policy.native_markers)
+    for package, path, library in hits:
+        print(f"FAIL native:{package} {path.name} - contains {library.name} ({library.licence})")
+    problems = len(failures) + len(hits)
+    if not binaries:  # numpy alone has several, so an empty list means the scan is broken
+        print("FAIL native: no native file found in the installed packages, so nothing was scanned")
+        problems += 1
+
+    print(
+        f"licence gate: {len(comps)} components, {len(binaries)} native files, {problems} problems"
+    )
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":
