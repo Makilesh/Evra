@@ -18,6 +18,7 @@ from evra.assistant import grounded
 from evra.assistant.compose import EVIDENCE_TOKENS
 from evra.assistant.grounded import (
     DETAIL_MEETINGS,
+    DETAIL_WINDOW_TOKENS,
     PART_LINES_TOKENS,
     PASSAGE_TOKENS,
     TOPIC_TASK,
@@ -431,10 +432,11 @@ def test_the_whole_evidence_fits_its_budget(empty: sqlite3.Connection) -> None:
 
 @pytest.mark.parametrize("count", [1, 2, 3, 5])
 def test_a_details_lines_share_their_own_budget(empty: sqlite3.Connection, count: int) -> None:
-    """Beside passages, 2,400 tokens for one meeting, 800 each for three (the most it reads)."""
+    """Beside passages, and with no note reaching the topic bar, 2,400 tokens for one meeting,
+    800 each for three (the most it reads)."""
     said = ["The runbook is being written by Ravi, who asked for two more days."] * 120
     for k in range(count):
-        add_meeting(empty, f"Meeting {k}", ["Ravi is writing the on-call runbook."], said)
+        add_meeting(empty, f"Meeting {k}", ["The week was a quiet one."], said)
     meetings = meetings_in(empty, Scope())
     evidence = line_evidence(empty, meetings, RUNBOOK, None, BUDGET, within=PART_LINES_TOKENS)
     assert evidence is not None
@@ -445,6 +447,26 @@ def test_a_details_lines_share_their_own_budget(empty: sqlite3.Connection, count
         assert share * 0.6 < estimate_tokens(block) <= share
     small = line_evidence(empty, meetings, RUNBOOK, None, 900, within=PART_LINES_TOKENS)
     assert small is not None and estimate_tokens(small.text) <= 900  # never more than is left
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 5])
+def test_a_detail_whose_note_reaches_the_bar_gets_what_the_passages_leave(
+    empty: sqlite3.Connection, count: int
+) -> None:
+    """One note about the runbook is enough, by the bar a topic has; the blocks, heads and all,
+    still fit what full passages leave."""
+    said = ["The runbook is being written by Ravi, who asked for two more days."] * 300
+    title = "Meeting " + "about a great many things " * 8
+    for k in range(count):
+        point = "Ravi is writing the on-call runbook." if k == 0 else "The week was a quiet one."
+        add_meeting(empty, title, [point], said)
+    meetings = meetings_in(empty, Scope())
+    evidence = line_evidence(empty, meetings, RUNBOOK, None, BUDGET, within=PART_LINES_TOKENS)
+    assert evidence is not None and evidence.read == min(count, DETAIL_MEETINGS)
+    share = min(DETAIL_WINDOW_TOKENS, BUDGET // evidence.read)
+    for block in evidence.text.split("\n\n"):
+        assert max(PART_LINES_TOKENS // evidence.read, share * 0.6) < estimate_tokens(block)
+    assert estimate_tokens(evidence.text) <= BUDGET
 
 
 def test_a_detail_with_no_meeting_in_scope_is_none(empty: sqlite3.Connection) -> None:

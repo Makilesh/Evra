@@ -422,10 +422,10 @@ class _Reply:
         """A topic from the notes, a detail from the lines, of the meetings in the plan's scope,
         with the passages that answer it from every Ready document (dates narrow the meetings
         only). The passages are found first and the meetings get what of EVIDENCE_TOKENS they
-        leave: a detail's lines at most PART_LINES_TOKENS of it, and a topic the notes miss as a
-        whole is looked for by its parts. With no document Ready, no search: the evidence is the
-        meetings' alone. Nothing covering it anywhere: not found, saying what was searched, with
-        no answer call."""
+        leave: a detail's lines at most PART_LINES_TOKENS of it when no note reaches the topic
+        bar, and a topic the notes miss as a whole is looked for by its parts. With no document
+        Ready, no search: the evidence is the meetings' alone. Nothing covering it anywhere: not
+        found, saying what was searched, with no answer call."""
         detail = plan.kind == "detail"
         scope = scope_of(plan)
         meetings = meetings_in(conn, scope)
@@ -449,9 +449,11 @@ class _Reply:
         else:
             evidence = note_evidence(conn, meetings, question, embedder, budget)
             if evidence is None and hits:
-                # only the plan's own guess at the meetings is widened: a date or a person is the
-                # owner's word, and with either the scope holds no meeting ids
-                wider = meetings_in(conn, Scope()) if scope.meeting_ids else None
+                # only meetings this reply's own plan call named are widened: they are a guess. A
+                # stored plan's may be the owner's pick ("which meeting?"), and a date or a person
+                # is the owner's word (with either the scope holds no meeting ids)
+                guessed = self.request.plan is None and bool(scope.meeting_ids)
+                wider = meetings_in(conn, Scope()) if guessed else None
                 evidence = part_evidence(conn, meetings, question, embedder, budget, wider=wider)
         if documents > 0:
             evidence = with_passages(evidence, hits, searched=len(meetings), documents=documents)

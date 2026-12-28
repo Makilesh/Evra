@@ -59,7 +59,8 @@ DETAIL_MEETINGS = 3
 DETAIL_WINDOW_TOKENS = 3000
 ANSWER_OUTPUT_TOKENS = 1024
 PASSAGE_TOKENS = 2400  # of EVIDENCE_TOKENS, the most the <passages> block may take
-PART_LINES_TOKENS = 2400  # and the most the <lines> blocks may take beside passages
+# and the most the <lines> blocks may take beside passages, unless a detail's notes reach the bar
+PART_LINES_TOKENS = 2400
 # A question's parts end at a sentence's end, or before an "and" or "but" that starts another
 # question. Lower case only: "Sam and Will" is not two questions.
 _PART_END = re.compile(
@@ -340,8 +341,9 @@ def _pick_lines(
     """The lines that best match the question (A12's window search) in the DETAIL_MEETINGS
     meetings with the best `score_of` (ties go to the given order), newest first; a meeting with
     none is left out. Each has DETAIL_WINDOW_TOKENS of lines, or a DETAIL_MEETINGS share of
-    `budget` when that is less. With `within` (beside passages) the meetings picked share that
-    instead, their heads and tags counted, so the blocks never take more than it or `budget`."""
+    `budget` when that is less. With `within` (beside passages) the meetings picked share that,
+    or `budget` when that is less, with their heads and tags counted, so the blocks never take
+    more; still at most DETAIL_WINDOW_TOKENS of lines each."""
     ranked = sorted(range(len(meetings)), key=lambda i: -score_of.get(str(meetings[i]["id"]), 0.0))
     picked = sorted(ranked[:DETAIL_MEETINGS], key=lambda i: (-_started(meetings[i]), i))
     store = MeetingStore(conn)
@@ -352,7 +354,8 @@ def _pick_lines(
         if within is not None:
             bare, _ = _lines_block("m:100", meetings[i], (), set(), 1)  # with no line in it
             room = min(within, budget) // len(picked)
-            window = room - estimate_tokens(bare) - 1  # and the blank line after
+            room -= estimate_tokens(bare) + 1  # and the blank line after
+            window = min(DETAIL_WINDOW_TOKENS, room)
         chosen = excerpt_ids(utterances, question, window, embedder=embedder)
         if chosen:
             found.append(_Lines(meetings[i], utterances, chosen))
@@ -413,11 +416,15 @@ def line_evidence(
     within: int | None = None,
 ) -> Evidence | None:
     """The lines that answer a detail question, from the meetings whose notes score best for it
-    (a meeting with no note scores 0), within `budget`, or `within` when that is given too
-    (`_pick_lines`). <lines> blocks headed as notes are (`_head`), m:1 the newest
-    (`_read_lines`). None when no window scores above 0."""
+    (a meeting with no note scores 0), within `budget` (`_pick_lines`). `within`, given beside
+    passages, is the most they may take when no note reaches the topic bar: the question is then
+    hardly about a meeting. When one does, the lines get all of `budget`. <lines> blocks headed
+    as notes are (`_head`), m:1 the newest (`_read_lines`). None when no window scores above 0."""
     notes = _notes(conn, meetings)
-    score_of = _score_of(notes, _note_scores(notes, question, embedder)[0])
+    scores, bar = _note_scores(notes, question, embedder)
+    if within is not None and max(scores, default=0.0) >= bar:
+        within = budget
+    score_of = _score_of(notes, scores)
     picked = _pick_lines(conn, meetings, score_of, question, embedder, budget, within)
     read, found = len(picked), bool(picked)
     log.info("evidence_read", source="lines", searched=len(meetings), read=read, found=found)

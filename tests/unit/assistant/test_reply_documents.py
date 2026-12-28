@@ -14,6 +14,7 @@ import pytest
 from structlog.testing import capture_logs
 
 from evra.assistant import reply as reply_module
+from evra.assistant.answer_json import apply_choice
 from evra.assistant.compose import EVIDENCE_TOKENS
 from evra.assistant.grounded import (
     PART_LINES_TOKENS,
@@ -24,6 +25,7 @@ from evra.assistant.grounded import (
     passage_cost,
 )
 from evra.assistant.lookups import Scope, meetings_in
+from evra.assistant.plan import plan_from_json
 from evra.assistant.reply import Request
 from evra.assistant.views import message_view
 from evra.documents.search import Hit
@@ -43,8 +45,10 @@ from tests.unit.assistant.reply_harness import (
     run,
     stored,
 )
+from tests.unit.assistant.test_grounded import Down
 from tests.unit.assistant.test_grounded_parts import ASKED, Near, outage_provider
 from tests.unit.notes.fakes import FakeProvider
+from tools.assistant_fixture import NOW
 
 PAYMENTS = "What did we discuss about the payments API?"
 OUTAGE = "How long did the outage last?"
@@ -381,6 +385,27 @@ def test_a_wrong_meeting_from_the_plan_is_widened(db: Db) -> None:
     assert (outcome.state, outcome.meeting_ids) == ("answered", (ids["m3"],))
 
 
+def test_a_meeting_the_owner_picked_is_never_widened(db: Db) -> None:
+    """The plan asked which meeting, and the owner's choice fills the same numbers a plan's guess
+    does: the picked meeting is searched alone, as it is with no document."""
+    path, ids = db
+    question = ASKED["c05"]
+    asking = plan_reply(
+        kind="ask_back", ask="which_meeting", lookups=["notes"], standalone=question
+    )
+    docs = FakeDocs(4, [hit(1, PAGE)])
+    asked, _ = run(FakeProvider([asking]), path, ask(question), documents=docs)
+    assert asked.answer is not None
+    [choice] = [c for c in asked.answer["choices"] if c["meeting_id"] == ids["m7"]]
+    plan = apply_choice(plan_from_json(asked.answer["plan"]), choice, NOW)
+    provider = FakeProvider([points_reply((PAGE, ["d:1"]))])
+    outcome, _ = run(provider, path, ask(choice["title"], plan=plan), documents=docs)
+    assert outcome.coverage is not None
+    assert (outcome.coverage["searched"], outcome.coverage["source"]) == (1, "passages")
+    [sent] = provider.calls
+    assert sent[-1].content.startswith("<passages>\n[d:1] ")  # the runbook is m3's, not picked
+
+
 @pytest.mark.parametrize(
     ("scope", "searched"),
     [
@@ -440,17 +465,46 @@ def test_only_a_topic_the_notes_miss_is_looked_for_by_parts(
         assert len(provider.calls) == 2
 
 
-def test_a_details_lines_are_fewer_only_beside_passages(db: Db) -> None:
+@pytest.mark.parametrize(
+    ("question", "near", "about_a_meeting"),
+    [
+        (OUTAGE, 0.65, True),  # a note reaches the bar, by its words and its meaning
+        (REFUNDS, 0.1, False),  # none does
+        (PAYMENTS, None, True),  # and both by words alone, the embedder down
+        (OUTAGE, None, False),
+    ],
+)
+def test_a_details_lines_are_fewer_only_beside_passages_no_note_is_about(
+    db: Db, question: str, near: float | None, about_a_meeting: bool
+) -> None:
+    """A weak passage beside a question the notes are about takes none of its lines."""
     path, _ = db
     lines: list[str] = []
     for docs in (None, FakeDocs(2, []), FakeDocs(2, [hit(7, RATE)])):
-        provider = FakeProvider([plan_reply(kind="detail", standalone=OUTAGE), points_reply()])
-        run(provider, path, ask(OUTAGE), documents=docs)
+        provider = FakeProvider([plan_reply(kind="detail", standalone=question), points_reply()])
+        meaning = Down([]) if near is None else Near("outage", {question: near})
+        embedder = Embedder(meaning, "fake-embed")
+        run(provider, path, ask(question), documents=docs, embedder=embedder)
         sent = provider.calls[1][-1].content
         lines.append(sent[: sent.rindex("\n</lines>")])
     today, none_found, beside = lines
     assert none_found == today
-    assert estimate_tokens(beside) <= PART_LINES_TOKENS < estimate_tokens(today)
+    if about_a_meeting:
+        assert beside == today
+    else:
+        assert estimate_tokens(beside) <= PART_LINES_TOKENS < estimate_tokens(today)
+
+
+def test_a_detail_beside_passages_embeds_nothing_more(db: Db) -> None:
+    """The notes are scored once, for which meetings to read and for the bar alike."""
+    path, _ = db
+    asked: list[int] = []
+    for docs in (None, FakeDocs(2, [hit(7, RATE)])):
+        provider = FakeProvider([plan_reply(kind="detail", standalone=OUTAGE), points_reply()])
+        embeds = outage_provider()
+        run(provider, path, ask(OUTAGE), documents=docs, embedder=Embedder(embeds, "fake-embed"))
+        asked.append(len(embeds.embed_calls))
+    assert asked[0] == asked[1]
 
 
 def _cite_a_stored_passage(path: Path) -> tuple[str, str, Message]:
