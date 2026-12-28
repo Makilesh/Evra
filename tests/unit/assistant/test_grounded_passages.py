@@ -256,6 +256,7 @@ PRICING = hit(
     ext="pptx",
     page=10,
 )
+RETRY = "Clients must retry failed requests with a delay."
 LIMITS = hit(
     11,
     "Requests for each client: 300 requests a minute\nWhole platform: 1,500 requests a second",
@@ -278,6 +279,19 @@ LIMITS = hit(
         (
             titled(1, "Three teams move to the new office.", heading="Phase two"),
             "Phase two moves three teams to the new office.",
+        ),
+        (hit(1, RETRY, name="Q3 roadmap.pptx"), "The Q3 roadmap says failed requests are retried."),
+        (
+            hit(1, RETRY, name="Payments API v2.pdf"),
+            "The Payments API v2 says clients must retry failed requests.",
+        ),
+        (
+            hit(1, RETRY, name="ISO 27001 policy.pdf"),
+            "Under the ISO 27001 policy, clients must retry failed requests.",
+        ),
+        (
+            hit(1, RETRY, name="Team handbook.pdf"),
+            "In the Team Handbook PDF, clients must retry failed requests.",
         ),
     ],
 )
@@ -380,6 +394,36 @@ SPECIFICATION = "Payments API version two specification.docx"
         (
             titled(1, "The three offices open in May.", heading="The two plans"),
             "The two offices open in May.",
+            "number_not_cited",
+        ),
+        (  # the name's words in another order
+            hit(1, RETRY, name="Services agreement 2026.pdf"),
+            "The 2026 Services agreement says clients must retry failed requests.",
+            "number_not_cited",
+        ),
+        (
+            titled(1, "The fee is set each year.", heading="40 dollars"),
+            "The fee is 40 dollars.",
+            "number_not_cited",
+        ),
+        (
+            titled(1, "The fee is set each year.", heading="Section 40"),
+            "The fee is 40 dollars.",
+            "number_not_cited",
+        ),
+        (
+            hit(1, RETRY, name="Payments API v2.pdf"),
+            "Failed requests are retried 2 times.",
+            "number_not_cited",
+        ),
+        (
+            hit(1, RETRY, name="Payments API version 2.pdf"),
+            "Failed requests are retried 2 times.",
+            "number_not_cited",
+        ),
+        (  # an extension is no part of the name's numbers
+            hit(1, RETRY, name="Team call.mp3", ext="mp3"),
+            "In the Team Call MP3, clients must retry failed requests.",
             "number_not_cited",
         ),
     ],

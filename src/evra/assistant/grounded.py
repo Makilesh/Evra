@@ -546,7 +546,8 @@ def passage_cost(hits: Sequence[Hit]) -> int:
 
 def _title(hit: Hit) -> str:
     """What the check is told a passage is called: its file's name without the extension, and its
-    heading. A point citing the passage may name it so; the title backs nothing it says."""
+    heading. A point citing the passage may name it so; the title backs nothing it says. The
+    extension is told apart (`Hit.ext`): it backs a name ("the Handbook PDF"), never a number."""
     return f"{Path(hit.name).stem} · {hit.heading}"
 
 
@@ -682,6 +683,7 @@ def answer_grounded(
             nearby=NEARBY if any(a.startswith("u:") for a in evidence.texts) else 0,
             near_prefix="u:",
             titles={alias: _title(hit) for alias, hit in evidence.passages.items()},
+            kinds={alias: hit.ext for alias, hit in evidence.passages.items()},
         )
         for checked, reason in grounder.check_all(answer.points):
             if checked is None:

@@ -538,6 +538,16 @@ def titled_verdict(text: str, title: str, *citations: str) -> str:
         ("Phase twenty-one", "In phase twenty one the API allows three requests."),
         ("Rollout · Phase two", "In phase two the API allows three requests at once."),
         ("Report Aug 2026", "The August report says the API allows three requests."),
+        # digits by the same rule, a written number read whole
+        ("API version 2", "API version 2 allows three requests."),
+        ("ISO 27001 policy", "Under the ISO 27001 policy the API allows three requests."),
+        ("Rollout_phase-2", "In rollout phase 2 the API allows three requests at once."),
+        ("Release 2.1 notes", "Release 2.1 of the API allows three requests."),
+        ("Budget 40k", "The Budget 40k allows the API three requests."),
+        # a word that joins letters and digits, wherever the point says it
+        ("Q4 roadmap", "The Q4 roadmap says the API allows three requests."),
+        ("Payments API v2", "The Payments API v2 allows three requests at once."),
+        ("Payments API v2.1", "V2.1 of the API allows three requests at once."),
     ],
 )
 def test_a_title_backs_its_own_name(title: str, text: str) -> None:
@@ -547,7 +557,6 @@ def test_a_title_backs_its_own_name(title: str, text: str) -> None:
 @pytest.mark.parametrize(
     ("title", "text"),
     [
-        ("API version 2", "API version 2 allows three requests."),  # digits are never read
         ("Version two", "The API allows two requests at once."),  # one word is no name
         ("Version two", "The two API requests of a version."),  # not in a row
         ("Version two", "The API has a version. Two requests are allowed."),
@@ -559,10 +568,48 @@ def test_a_title_backs_its_own_name(title: str, text: str) -> None:
         ("The two plans", "The two API requests are allowed at once."),
         ("Two requests", "The API allows two requests at once."),
         ("Two requests", "Two requests are allowed by the API at once."),
+        # digits: another order, a count, or the same value said again outside the name
+        ("Services agreement 2026", "The 2026 Services agreement allows three API requests."),
+        ("40 dollars", "The API requests are 40 dollars."),
+        ("Section 40", "The API allows 40 requests."),
+        ("Version 2 · Requests", "The API allows 2 requests at once."),
+        ("API version 2", "The API allows three requests, retried 2 times."),
+        ("API version 2", "API version 2 allows 2 requests at once."),
+        ("Payments API v2", "The API allows three requests, retried 2 times."),
+        ("Payments API v2", "The Payments API v2 allows 2 requests at once."),
+        ("Payments API v2", "One and v2 two API requests."),  # not 1 + 2, the passage's 3
+        # another number, or an amount
+        ("API version 2", "API version 2.5 allows three requests."),
+        ("API version 2", "The API version 2,000 requests."),
+        ("API version 2", "The API version 2 hundred requests."),
+        ("API version 2", "The API version 2 k requests."),
+        ("API v2", "API v2.5 allows three requests."),
+        ("API v2.1", "API v2 allows three requests."),
+        ("API 27001 2022", "The API 27001 2022 allows three requests."),
+        ("Budget 40k", "The API allows 40k requests at once."),
     ],
 )
 def test_a_title_backs_no_other_number(title: str, text: str) -> None:
     assert titled_verdict(text, title) == "number_not_cited"
+
+
+@pytest.mark.parametrize(
+    ("kind", "text", "reason"),
+    [
+        ("pdf", "The Handbook PDF allows three API requests at once.", ""),
+        ("docx", "The Handbook PDF allows three API requests at once.", "name_not_cited"),
+        ("mp4", "The Handbook MP4 allows three API requests at once.", "number_not_cited"),
+        ("7z", "The Handbook 7z allows three API requests at once.", "number_not_cited"),
+    ],
+)
+def test_a_files_kind_backs_a_name_and_never_a_number(kind: str, text: str, reason: str) -> None:
+    grounder = Grounder(
+        aliases={"d:1": "d-1"},
+        utterance_text=TITLED,
+        titles={"d:1": "Handbook"},
+        kinds={"d:1": kind},
+    )
+    assert grounder.check(b(text, "d:1"))[1] == reason
 
 
 def test_a_title_counts_only_when_its_passage_is_cited() -> None:
