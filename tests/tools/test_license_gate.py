@@ -1,4 +1,7 @@
+import importlib.metadata
 import json
+from collections.abc import Callable
+from importlib.metadata import PathDistribution
 from pathlib import Path
 
 import pytest
@@ -213,6 +216,26 @@ def test_a_binary_carrying_espeak_ng_is_reported(policy: Policy, tmp_path: Path)
     assert (library.name, library.licence) == ("espeak-ng", "GPL-3.0-or-later")
 
 
+# Written out here, not read from the policy, so that dropping or misspelling a marker fails.
+@pytest.mark.parametrize(
+    "marker",
+    [
+        b"espeak_Initialize",
+        b"espeak_ng_",
+        b"phonemize_eSpeak",
+        b"ESPEAK_DATA_PATH",
+        b"The espeak-ng library has not been initialized",
+        b"Wrong version of espeak-ng-data",
+    ],
+)
+def test_each_espeak_ng_marker_is_enough_alone(
+    policy: Policy, tmp_path: Path, marker: bytes
+) -> None:
+    dll = _binary(tmp_path, "speech.dll", marker)
+    [(_, _, library)] = scan_native([("some-speech", dll)], policy.native_markers)
+    assert library.name == "espeak-ng"
+
+
 @pytest.mark.parametrize(
     "content",
     [b"OfflineSpeakerDiarization", b"has_espeak", b"espeak-ng is no longer used"],
@@ -238,17 +261,58 @@ def test_native_files_finds_the_speech_binaries() -> None:
     assert len({p for _, p in found}) == len(found)  # each file once
 
 
+def _installed(folder: Path, name: str, record: str | None) -> PathDistribution:
+    """A dist-info folder as an installer leaves it; `record` is its RECORD file, if any."""
+    info = folder / f"{name}-1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text(f"Name: {name}\nVersion: 1.0\n", encoding="utf-8")
+    if record is not None:
+        (info / "RECORD").write_text(record, encoding="utf-8")
+    return PathDistribution(info)
+
+
+def test_what_cannot_be_scanned_is_noted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _binary(tmp_path, "here.dll", b"")
+    dists = [
+        _installed(tmp_path, "no-list", None),
+        _installed(tmp_path, "half-gone", "here.dll,,\ngone.pyd,,\ngone.py,,\n"),
+    ]
+    monkeypatch.setattr(importlib.metadata, "distributions", lambda: dists)
+    notes: list[str] = []
+    assert native_files(notes) == [("half-gone", (tmp_path / "here.dll").resolve())]
+    assert notes == [
+        "half-gone: listed file gone.pyd is not on disk, so it was not scanned",
+        "no-list: no file list, so its files were not scanned",
+    ]
+
+
+def test_the_gate_prints_notes_without_failing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dll = _binary(tmp_path, "speech.dll", b"")
+
+    def files(notes: list[str]) -> list[tuple[str, Path]]:
+        notes.append("some-package: no file list, so its files were not scanned")
+        return [("some-speech", dll)]
+
+    assert _run_gate(monkeypatch, tmp_path, [], files) == 0
+    out = capsys.readouterr().out
+    assert "note: some-package: no file list, so its files were not scanned" in out
+    assert "0 problems" in out
+
+
 def _run_gate(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     files: list[tuple[str, Path]],
+    finder: Callable[[list[str]], list[tuple[str, Path]]] | None = None,
 ) -> int:
     """main() with no packages to list and a current register, so only the native scan can fail."""
     register = tmp_path / "register.md"
     register.write_text(render_register([]), encoding="utf-8", newline="\n")
     monkeypatch.setattr(license_gate, "REGISTER", register)
     monkeypatch.setattr(license_gate, "collect", lambda: [])
-    monkeypatch.setattr(license_gate, "native_files", lambda: files)
+    monkeypatch.setattr(license_gate, "native_files", finder or (lambda notes: files))
     return license_gate.main([])
 
 

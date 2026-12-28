@@ -39,7 +39,14 @@ aliases:
 native_markers:
   espeak-ng:
     licence: GPL-3.0-or-later
-    markers: [espeak_Initialize, espeak_ng_, phonemize_eSpeak, ESPEAK_DATA_PATH]
+    markers:
+      - espeak_Initialize
+      - espeak_ng_
+      - phonemize_eSpeak
+      - ESPEAK_DATA_PATH
+      # Its own messages, which stay when a static link exports no function names.
+      - The espeak-ng library has not been initialized
+      - Wrong version of espeak-ng-data
 # When metadata is missing or wrong: {kind: {name: {licence: SPDX, source: URL}}}.
 # Only record what the project's own LICENSE file says, with the URL you checked.
 overrides:

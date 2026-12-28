@@ -718,7 +718,7 @@ CREATE TRIGGER chunk_fts_insert ...; CREATE TRIGGER chunk_fts_delete ...; CREATE
 | Hardware | Human checkpoints (§10) | Per milestone |
 
 - **One command runs all checks** (`tools/check.py`): ruff (lint + format check), mypy, pytest, eslint, tsc, vitest, and the licence gate.
-- **Licence gate** (`tools/license_gate.py`): Python packages via `pip-licenses`, npm packages via a licence checker, and every model in `models.yaml` against its Hugging Face card or release page. Allowed: MIT, BSD, Apache-2.0, ISC, PSF, Unlicense, zlib, CC-BY-4.0, CC0, SIL OFL (fonts); MPL-2.0 dev-only; LGPL only for explicitly listed, dynamically loaded libraries (e.g. libsndfile). Anything non-commercial, AGPL, GPL without exception, OpenRAIL or custom fails unless listed with a `DECISIONS.md` reference.
+- **Licence gate** (`tools/license_gate.py`): Python packages via `pip-licenses`, npm packages via a licence checker, and every model in `models.yaml` against its Hugging Face card or release page. Allowed: MIT, BSD, Apache-2.0, ISC, PSF, Unlicense, zlib, CC-BY-4.0, CC0, SIL OFL (fonts); MPL-2.0 dev-only; LGPL only for explicitly listed, dynamically loaded libraries (e.g. libsndfile). Anything non-commercial, AGPL, GPL without exception, OpenRAIL or custom fails unless listed with a `DECISIONS.md` reference. The gate also searches the native binaries Python packages install for GPL libraries marked in the policy; it finds only libraries it has markers for.
 
 ### 9.3 Public repository rules (D20)
 

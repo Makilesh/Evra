@@ -12,6 +12,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import csv
 import importlib.metadata
 import json
 import re
@@ -229,16 +230,35 @@ def artwork_components(catalogue: Mapping[str, Any]) -> list[Component]:
     ]
 
 
-def native_files() -> list[tuple[str, Path]]:
-    """(package, path) of every native binary an installed Python package lists as its file."""
+def native_files(notes: list[str] | None = None) -> list[tuple[str, Path]]:
+    """(package, path) of every native binary an installed Python package lists as its file.
+
+    What could not be scanned is added to `notes`, one line each. RECORD is read directly because
+    `Distribution.files` silently drops listed files that are missing.
+    """
     found: dict[Path, str] = {}
+    skipped: set[str] = set()
     for dist in importlib.metadata.distributions():
-        for file in dist.files or []:  # None when a distribution records no file list
-            if file.suffix.lower() not in NATIVE_SUFFIXES:
+        name = _normalise_name(dist.metadata["Name"])
+        record = dist.read_text("RECORD")
+        files: list[str]
+        if record is not None:
+            files = [row[0] for row in csv.reader(record.splitlines()) if row]
+        elif dist.files is not None:  # an egg-info install
+            files = [str(file) for file in dist.files]
+        else:
+            skipped.add(f"{name}: no file list, so its files were not scanned")
+            continue
+        for file in files:
+            if Path(file).suffix.lower() not in NATIVE_SUFFIXES:
                 continue
             path = Path(str(dist.locate_file(file))).resolve()
             if path.is_file():
-                found[path] = _normalise_name(dist.metadata["Name"])
+                found[path] = name
+            else:
+                skipped.add(f"{name}: listed file {file} is not on disk, so it was not scanned")
+    if notes is not None:
+        notes += sorted(skipped)
     return sorted((name, path) for path, name in found.items())
 
 
@@ -346,7 +366,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("FAIL THIRD_PARTY_LICENSES.md is stale: run tools/license_gate.py --write-register")
         failures.append((Component("python", "register", "", "", False), "stale"))
 
-    binaries = native_files()
+    notes: list[str] = []
+    binaries = native_files(notes)
+    for note in notes:
+        print(f"note: {note}")
     hits = scan_native(binaries, policy.native_markers)
     for package, path, library in hits:
         print(f"FAIL native:{package} {path.name} - contains {library.name} ({library.licence})")
