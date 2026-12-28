@@ -75,14 +75,14 @@ for a point that cites that passage:
 - it backs a number that is part of the name, spelled out or in digits, in two cases. The point
   repeats two or more of the title's words in a row and the number comes right after a content word
   in that run, as in "version two", "phase two" or "ISO 27001"; or the point repeats a title's word
-  that joins letters and digits, as in "Q3" or "v2".
+  that begins with a letter and holds digits, as in "Q3" or "v2" ("30min" is an amount, not a name).
 
 A count has no content word before it ("in two weeks", "the two plans", "40 dollars") and still needs
 the passage, and so does the same number anywhere else in the point ("retried 2 times"). Known
 limits: a count right after a content word ("Give clients two weeks") reads as a name, so a point
 that repeats that title and cites its passage keeps the title's "two" even if the passage says three;
 and a name said in another order than the title's ("the 2026 Services agreement" for "Services
-agreement 2026.pdf") is still dropped.
+agreement 2026.pdf"), or a full date in a file name ("Board minutes 2026-11-20"), is still dropped.
 
 The passage's text alone is what the word overlap, the numbers and the check's vocabulary read, as
 before. (The first version put the title in front of the text. Review showed that this let "retried 2
