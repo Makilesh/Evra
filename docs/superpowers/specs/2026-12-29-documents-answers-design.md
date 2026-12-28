@@ -64,11 +64,22 @@ were answered in all of them that need both.
 
 ## 5. Design
 
-### 5.1 The check reads a passage's document name and heading
-In `with_passages`, the text the check reads for a `d:k` alias is the file's name without its
-extension, then the heading, then the passage's text. Digits are taken out of the name and the
-heading, so a number is still backed only by the passage itself ("slide 40", "2026 plan"). What
-the model is sent does not change.
+### 5.1 A point may name the document it cites
+The check is told each passage's title: the file's name without its extension, and the heading. A
+title says what a document is called, not what it says, so it does two things and no more, and only
+for a point that cites that passage:
+
+- it backs a name in the point ("The Tallyfern team plan…");
+- when the point repeats two or more of the title's words in a row, a number spelled out among them
+  is part of the name and needs no other backing ("The Payments API version two specification…").
+  Digits in a title are never read ("Plan 2026.pdf", "slide 40"), and a number anywhere else in the
+  point still has to be in the passage ("retried 2 times").
+
+The passage's text alone is what the word overlap, the numbers and the check's vocabulary read, as
+before. (The first version put the title in front of the text. Review showed that this let "retried 2
+times" be backed by "version two", let a title's words carry an unsupported point past the overlap,
+and dropped true points elsewhere that began with another title's word.) What the model is sent
+does not change, and a caller that gives no titles is checked exactly as before.
 
 ### 5.2 The meeting half
 Only when passages were found, only for a topic (not a detail, see the end of this section), and only
@@ -77,9 +88,10 @@ when the whole question misses the bar in the plan's scope:
 1. Split the question into parts: at a sentence end, and before "and" or "but" when a question word
    or a helper verb follows ("…, and what credit does…"). A part shorter than three words is left
    out. One part means the question is not split.
-2. Hold each part to the bar in the plan's scope. The first that passes gives the evidence.
+2. Hold each part to the bar in the plan's scope. The one that scores best, if it passes, gives the
+   evidence (the first of two equals), so the order of the halves does not matter.
 3. If none does and the scope came only from the plan's meeting numbers (no date, no person), hold
-   the whole question and then each part to the bar over every meeting. A date or a person is the
+   the whole question and then, as in step 2, its parts to the bar over every meeting. A date or a person is the
    owner's own word and is never widened.
 4. A part that passes brings its notes, and beside them the best lines for that part, from up to
    three meetings (`DETAIL_MEETINGS`), so a fact only the transcript holds is there. Lines take at

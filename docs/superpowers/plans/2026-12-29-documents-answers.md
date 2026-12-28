@@ -19,14 +19,16 @@ knows the documents; a near miss is "not found".
   before every commit.
 
 ## Task 1: the check reads a passage's document name (spec 5.1)
-`with_passages` builds `texts[d:k]` as `"{stem} {heading}\n{text}"` with the digits taken out of the
-stem and the heading (one small helper, `_checked_text(hit)`). `Evidence.text` does not change;
-update the `texts` comment.
+`texts[d:k]` is the passage's text alone. `Grounder` takes an optional alias-to-title mapping, empty
+for every other caller, and uses it as spec 5.1 says: names, and a spelled-out number inside a
+repeated run of the title's words, for a point that cites that passage. Never the overlap, the
+other numbers or the vocabulary.
 Tests: the real dropped points are kept, "The Tallyfern team plan is 40 dollars a host a month."
 citing the slide 10 passage, and "The Payments API version two specification allows for 1,500
-requests a second for the whole platform." citing Limits; a name in neither the document's name nor
-its text still drops; a number only in a file name ("Plan 2026.pdf", heading "Section 40") still
-drops as `number_not_cited`; a passage's name backs only its own alias.
+requests a second for the whole platform." citing Limits; a name in neither the title nor the text
+still drops; a number only in a file name ("Plan 2026.pdf", heading "Section 40") still drops as
+`number_not_cited`; a passage's title backs only its own alias; each case in the review of
+2026-12-29 (four false points dropped, three true points kept).
 
 ## Task 2: the meeting half (spec 5.2)
 - `question_parts(question) -> list[str]` in `grounded.py`: pure, tested on the bake-off's shapes
