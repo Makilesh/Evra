@@ -84,7 +84,8 @@ incident 1042". A noun with its number is a name and an ordinary claim at once, 
 can't tell which. A wrong figure shown as checked is worse than a true point left out.
 
 Known limits. Dropped though true, as on main: a point that says a document's name with digits in it
-("The Q3 roadmap says…") when the passage doesn't hold them. Kept though wrong: a point that repeats
+("The Q3 roadmap says…"), or a short spelled-out one ("In phase two, …"), when the passage doesn't
+hold them. Kept though wrong: a point that repeats
 a title's words around a spelled-out number when the passage contradicts its own title ("Give clients
 two weeks").
 
