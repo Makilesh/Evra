@@ -71,7 +71,7 @@ heading, so a number is still backed only by the passage itself ("slide 40", "20
 the model is sent does not change.
 
 ### 5.2 The meeting half
-Only when passages were found, only for a topic (not a detail, whose lines have no bar), and only
+Only when passages were found, only for a topic (not a detail, see the end of this section), and only
 when the whole question misses the bar in the plan's scope:
 
 1. Split the question into parts: at a sentence end, and before "and" or "but" when a question word
@@ -90,6 +90,12 @@ when the whole question misses the bar in the plan's scope:
 6. The nearby rule holds for lines whenever the evidence has any, and never for notes or passages.
 
 If no part passes, the passages stand alone, as today.
+
+A **detail** has no bar, so it always brings lines. Once the planner knows the documents (5.3), many
+document questions are details over every meeting, and reading 7,600 tokens of lines beside the
+passages took about 3 seconds more. So when passages were found a detail's lines share the same
+`PART_LINES_TOKENS` among the meetings it reads: 2,400 for one, 800 each for three. With no passage
+found a detail reads what it reads today.
 
 ### 5.3 The planner knows the documents
 When at least one document is Ready the plan call's last message gains, after `<rows>`, a

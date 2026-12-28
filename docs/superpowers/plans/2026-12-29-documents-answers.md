@@ -41,8 +41,11 @@ drops as `number_not_cited`; a passage's name backs only its own alias.
 - `reply.py:_grounded` calls it only when passages were found, the plan is not a detail, and
   `note_evidence` gave None. `Evidence.source` stays "notes"; `searched` counts the meetings of the
   scope that was used.
+- A detail with passages found shares `PART_LINES_TOKENS` among the meetings `line_evidence` reads
+  (at most `DETAIL_MEETINGS`), never more than the budget left; with no passage found nothing changes.
 - `answer_grounded`: nearby is NEARBY whenever the evidence has a `u:` alias, with near_prefix "u:".
-Tests: c04 and c05 shapes with a fake embedder; a date or a person scope is never widened; no
+Tests: c04 and c05 shapes with a fake embedder; a detail's lines with passages for one, two and
+three meetings, and unchanged without; a date or a person scope is never widened; no
 passages → no second look (count the embedder's calls); numbering is shared between a meeting's
 <notes> and <lines>; a `u:` citation gives its meeting and its line on the point; the whole evidence
 fits EVIDENCE_TOKENS with long notes, long lines and full passages; a failed embedding uses the
