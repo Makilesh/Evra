@@ -4,7 +4,7 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 
 ## Phases already planned (see BUILD.md §3)
 
-- **Phase 2 — Knowledge:** built on branch `knowledge` (PROGRESS 2026-12-25); what it leaves out is under "Documents, later".
+- **Phase 2 — Knowledge:** built on branch `knowledge` and merged into main as PR #20 on 2026-12-28 (PROGRESS 2026-12-25); what it leaves out is under "Documents, later".
 - **Phase 3 — Evra Live:** starts with **Solo mode** (voice conversation with Evra as a thinking partner, saved as a note); then wake phrase, answers from meetings + documents + web + LLM, high-quality TTS, overlay.
 - **Phase 4 — Google Meet bot:** joins only when the host admits it; speaks answers as an SME agent.
 
