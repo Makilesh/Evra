@@ -1,6 +1,7 @@
 """A month's short form read as the month, for the name check (BUILD.md §7.5, `notes/validate`):
 the check reads a claim and everything it is checked against through `months_written_out`, so
-"Oct 14" in one and "October 14" in the other are one date."""
+"Oct 14" in one and "October 14" in the other are one date. And the words that make a date, months
+and weekdays, which a document's title never backs (`is_date_word`)."""
 
 from __future__ import annotations
 
@@ -15,6 +16,17 @@ _SHORT_MONTH = "|".join(sorted(_MONTHS, key=len, reverse=True))  # "sept" before
 _DAY = r"(?:3[01]|[12]\d|0?[1-9])(?:st|nd|rd|th)?"
 _MONTH_THEN_NUMBER = re.compile(rf"\b({_SHORT_MONTH})\.?(?=\s+(?:{_DAY}|\d{{4}})\b)", re.IGNORECASE)
 _DAY_THEN_MONTH = re.compile(rf"(\b{_DAY}\s+)({_SHORT_MONTH})\b", re.IGNORECASE)
+
+_WEEKDAY = r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?|mon|tues?|weds?|thu(?:rs?)?|fri|sat|sun"
+_DATE_WORD = re.compile(
+    rf"{_MONTH_NAMES.replace(' ', '|')}|may|{_SHORT_MONTH}|{_WEEKDAY}", re.IGNORECASE
+)
+
+
+def is_date_word(word: str) -> bool:
+    """Whether the word is a month or a weekday, in full or short. "May", "march" or "sun" said as
+    an ordinary word counts too: the check that asks would rather drop than keep a wrong date."""
+    return _DATE_WORD.fullmatch(word) is not None
 
 
 def _spelled(short: str) -> str:

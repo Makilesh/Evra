@@ -426,6 +426,31 @@ SPECIFICATION = "Payments API version two specification.docx"
             "The team answers within 30min.",
             "number_not_cited",
         ),
+        (  # a quarter, a version or a date alone is a claim, whatever the file is called
+            hit(1, "The importer ships in Q4.", name="Q3 roadmap.pptx", ext="pptx"),
+            "The importer ships in Q3.",
+            "number_not_cited",
+        ),
+        (
+            hit(1, "Revenue doubled in H2.", name="H1 results.pdf"),
+            "Revenue doubled in H1.",
+            "number_not_cited",
+        ),
+        (
+            hit(1, "The old endpoints stay until v3 is released.", name="Payments API v2.pdf"),
+            "The old endpoints stay until v2 is released.",
+            "number_not_cited",
+        ),
+        (
+            hit(1, "The new prices start in January 2027.", name="Price list March 2026.pdf"),
+            "The new prices start in March 2026.",
+            "number_not_cited",
+        ),
+        (
+            hit(1, "The new prices start on 1 April 2026.", name="Price list March 2026.pdf"),
+            "The new prices start in March 2026.",
+            "name_not_cited",
+        ),
         (  # an extension is no part of the name's numbers
             hit(1, RETRY, name="Team call.mp3", ext="mp3"),
             "In the Team Call MP3, clients must retry failed requests.",

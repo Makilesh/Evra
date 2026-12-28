@@ -537,17 +537,16 @@ def titled_verdict(text: str, title: str, *citations: str) -> str:
         ("payments_api-version_two", "Version two of the API allows three requests at once."),
         ("Phase twenty-one", "In phase twenty one the API allows three requests."),
         ("Rollout · Phase two", "In phase two the API allows three requests at once."),
-        ("Report Aug 2026", "The August report says the API allows three requests."),
         # digits by the same rule, a written number read whole
         ("API version 2", "API version 2 allows three requests."),
         ("ISO 27001 policy", "Under the ISO 27001 policy the API allows three requests."),
         ("Rollout_phase-2", "In rollout phase 2 the API allows three requests at once."),
         ("Release 2.1 notes", "Release 2.1 of the API allows three requests."),
-        # a word that begins with a letter and holds digits, wherever the point says it
+        # a word that begins with a letter and holds digits, with the content word beside it
         ("Q4 roadmap", "The Q4 roadmap says the API allows three requests."),
         ("Payments API v2", "The Payments API v2 allows three requests at once."),
-        ("Payments API v2.1", "V2.1 of the API allows three requests at once."),
-        ("H1 plan", "The API allows three requests in H1."),
+        ("Payments API v2.1", "The Payments API v2.1 allows three requests at once."),
+        ("H1 plan", "The H1 plan says the API allows three requests."),
         ("Y2K plan", "The Y2K plan says the API allows three requests."),
     ],
 )
@@ -579,6 +578,16 @@ def test_a_title_backs_its_own_name(title: str, text: str) -> None:
         ("Payments API v2", "The API allows three requests, retried 2 times."),
         ("Payments API v2", "The Payments API v2 allows 2 requests at once."),
         ("Payments API v2", "One and v2 two API requests."),  # not 1 + 2, the passage's 3
+        # a quarter, a half or a version on its own is something the point says
+        ("Payments API v2.1", "V2.1 of the API allows three requests at once."),
+        ("H1 plan", "The API allows three requests in H1."),
+        ("Launch in Q4", "The API requests launch in Q4."),
+        # beside a date or another number it is no name either, and nor is a date
+        ("Q4 March plan", "The Q4 March API allows three requests."),
+        ("Q4 2026 roadmap", "The Q4 2026 roadmap says the API allows three requests."),
+        ("Price list 2 May", "The price list 2 May allows three API requests."),
+        ("Prices May 2026", "The API prices may 2026 requests."),
+        ("Standup Friday 13", "The API standup friday 13 allows three requests."),
         # another number, or an amount
         ("API version 2", "API version 2.5 allows three requests."),
         ("API version 2", "The API version 2,000 requests."),
@@ -617,6 +626,24 @@ def test_a_files_kind_backs_a_name_and_never_a_number(kind: str, text: str, reas
         kinds={"d:1": kind},
     )
     assert grounder.check(b(text, "d:1"))[1] == reason
+
+
+@pytest.mark.parametrize(
+    ("title", "month"),
+    [
+        ("Report Aug 2026", "August"),
+        ("Report August", "August"),
+        ("Report Sept", "Sept"),
+        ("Friday report", "Friday"),
+        ("Friday report", "Friday's"),
+        ("No reports on Fridays", "Fridays"),
+        ("Report Tues", "Tues"),
+    ],
+)
+def test_a_title_never_backs_a_month_or_a_weekday(title: str, month: str) -> None:
+    """A date is something a document says, so the passage must say it."""
+    text = f"The {month} report says the API allows three requests."
+    assert titled_verdict(text, title) == "name_not_cited"
 
 
 def test_a_title_counts_only_when_its_passage_is_cited() -> None:
