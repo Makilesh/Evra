@@ -260,6 +260,39 @@ def test_a_heading_is_cut_to_500_characters(tmp_path: Path) -> None:
     assert section.heading == "H" * 500
 
 
+def test_pptx_notes_linked_three_times_are_read_once(tmp_path: Path) -> None:
+    path = make_pptx(
+        tmp_path / "a.pptx",
+        [("Pricing", "Seats cost 12 pounds.", "Mention the discount.")],
+        notes_links=3,
+    )
+    (section,) = ex.extract(path, "pptx").sections
+    assert section.text.count("Mention the discount.") == 1
+
+
+def test_word_heading_levels_are_kept_to_nine() -> None:
+    assert ex._heading_level("Heading 50000") == 9
+    assert ex._heading_level("Heading 0") == 1
+    builder = ex._Builder()
+    for level in range(1, 40):
+        builder.heading(ex._heading_level(f"Heading {level * 1000}") or 1, f"H{level}")
+        builder.heading(level, f"L{level}")
+    builder.line("Notice is thirty days.")
+    (section,) = builder.done()
+    assert len(section.heading.split(ex._PATH_JOIN)) <= 9
+
+
+def test_headings_with_no_body_count_toward_the_text_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ex, "MAX_TEXT_CHARS", 100)
+    builder = ex._Builder()
+    builder.heading(1, "A" * 60)
+    with pytest.raises(DocumentError) as err:
+        builder.heading(1, "B" * 60)
+    assert err.value.code == "damaged"
+
+
 def test_docx_sections_follow_headings(tmp_path: Path) -> None:
     path = make_docx(
         tmp_path / "a.docx",

@@ -27,6 +27,7 @@ MAX_PAGES = 2000
 MIN_PAGE_CHARS = 20
 MAX_TEXT_CHARS = 50_000_000  # all text read from one document; a real one is far below this
 MAX_HEADING_CHARS = 500  # one heading's title, as the outline keeps it
+MAX_HEADING_LEVEL = 9  # Word's Heading 1-9; a deeper (or made-up) level counts as 9
 _MAX_PART_BYTES = 100 * 1024 * 1024  # one unpacked zip part; guards against zip bombs
 _MAX_UNPACKED_BYTES = 200 * 1024 * 1024  # all parts of one zip together
 _PATH_JOIN = " › "  # noqa: RUF001
@@ -64,6 +65,11 @@ class _Kept:
     def check(self, pending: int) -> None:
         if self._chars + pending > MAX_TEXT_CHARS:
             raise DocumentError("damaged")
+
+    def count(self, size: int) -> None:
+        """Text kept outside a section (a heading with no body yet)."""
+        self.check(size)
+        self._chars += size
 
     def add(self, section: Section) -> None:
         size = len(section.text) + len(section.heading)
@@ -236,7 +242,7 @@ def _slide_paths(z: zipfile.ZipFile) -> list[str]:
     paths = []
     for sld in pres.iter(f"{_P}sldId"):
         rel = rels.get(sld.get(f"{_R}id", ""))
-        if rel is not None:
+        if rel is not None and rel[1] not in paths:  # each slide part once
             paths.append(rel[1])
     return paths
 
@@ -284,14 +290,20 @@ def _read_slide(z: zipfile.ZipFile, slide_path: str) -> tuple[str, str]:
         parts.append(text)
     base, name = posixpath.split(slide_path)
     rels = _rel_map(z, f"{base}/_rels/{name}.rels", base)
-    for kind, target in rels.values():
-        if kind.endswith("/notesSlide") and target in z.namelist():
-            for shape in _xml(z, target).iter(f"{_P}sp"):
-                if _ph_type(shape) in _NOTES_SKIP:
-                    continue
-                text = _shape_text(shape)
-                if text:
-                    parts.append(text)
+    notes = dict.fromkeys(
+        target
+        for kind, target in rels.values()
+        if kind.endswith("/notesSlide") and target in z.namelist()
+    )  # each notes part once, however many links point at it
+    for target in notes:
+        for shape in _xml(z, target).iter(f"{_P}sp"):
+            if _ph_type(shape) in _NOTES_SKIP:
+                continue
+            if any(a.tag in _TEXT_HOLDERS for a in shape.iterancestors()):
+                continue
+            text = _shape_text(shape)
+            if text:
+                parts.append(text)
     return title, "\n".join(parts)
 
 
@@ -331,6 +343,7 @@ class _Outline:
         self._stack: list[tuple[int, str]] = []
 
     def open(self, level: int, title: str) -> None:
+        level = min(max(level, 1), MAX_HEADING_LEVEL)
         while self._stack and self._stack[-1][0] >= level:
             self._stack.pop()
         self._stack.append((level, title[:MAX_HEADING_CHARS]))
@@ -352,6 +365,7 @@ class _Builder:
         self._flush()
         self._outline.open(level, title)
         self._heading = self._outline.path
+        self._kept.count(len(self._heading))  # a run of headings with no body counts too
 
     def line(self, text: str) -> None:
         self._pending += len(text) + 1
@@ -378,7 +392,8 @@ def _heading_level(style_name: str) -> int | None:
         return 1
     if style_name.startswith("Heading"):
         digits = re.search(r"\d+", style_name)
-        return int(digits.group()) if digits else 1
+        level = int(digits.group()) if digits else 1
+        return min(max(level, 1), MAX_HEADING_LEVEL)
     return None
 
 
