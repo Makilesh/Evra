@@ -2,6 +2,11 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-29 - Why points are dropped (branch `documents-answers`)
+
+- **Built:** the documents answer bake-off prints each point the check dropped, with its reason and what it cites. `--save FILE` keeps the full record of each question: the plan, the evidence, the note scores against their bar, and the model's points before the check. `--only c02 c04` asks just those questions. The tool watches the reply from outside, so nothing in `src/` changed and the app still neither keeps nor logs a dropped point.
+- **Not yet run with a model:** the cause of the drops in c02, c04, c05 and d09 is still open.
+
 ## 2026-12-25 - Phase 2, documents (branch `knowledge`, merged into main as PR #20 on 2026-12-28)
 
 - **Built:** PDF, Word, PowerPoint, Markdown and text files can be added on a new Documents page (Ctrl D). Evra keeps its own copy, reads one file at a time in the background (it waits while a recording or a note is being made), cuts it into passages, and searches them by words (FTS5) and by meaning (stored vectors). A My meetings topic, detail, research or draft answer can cite document passages beside meetings (schema 0007, prompt A25). Spec and plan: `docs/superpowers/specs/2026-12-12-knowledge-documents-design.md`, `docs/superpowers/plans/2026-12-12-knowledge-documents.md`.
