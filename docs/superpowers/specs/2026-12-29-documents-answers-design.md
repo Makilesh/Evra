@@ -72,22 +72,21 @@ for a point that cites that passage:
 
 - it backs a name in the point ("The Tallyfern team plan…"), the file's extension included ("the
   Team Handbook PDF"), but never a month or a weekday: a date is something a document says;
-- it backs a number that is part of the name, spelled out or in digits, only inside two or more of
-  the title's words that the point repeats in a row. The number comes right after a content word in
-  that run ("version two", "phase two", "ISO 27001"), or it is in a word that begins with a letter
-  and has a content word beside it in that run ("Q3 roadmap", "API v2"). A month, a weekday or
-  another number is not a content word here, and "30min" is an amount, not a name.
+- it backs a spelled-out number that is part of the name, only when the point repeats the name around
+  it: a run of the title's words in a row that holds the number, a content word right before it, and
+  at least two content words in all ("The Payments API version two specification…"). A month, a
+  weekday or another number is not a content word here.
 
-Everything else still needs the passage: a count ("in two weeks", "the two plans", "40 dollars"), a
-quarter or a version on its own ("ships in Q3"), a date ("in March 2026"), and the same number
-anywhere else in the point ("retried 2 times"). When in doubt the point is dropped: a wrong date
-shown as checked is worse than a true point left out.
+**Digits in a title back nothing**, as before this change. Rules that let them ("Q3 roadmap", "API v2",
+"ISO 27001") were built and tried three times, and each let ordinary files back a wrong fact: "ships
+in Q3" from `Q3 roadmap.pptx` over a passage that says Q4, "in week 2", "for phase 2", "follows
+incident 1042". A noun with its number is a name and an ordinary claim at once, and the words alone
+can't tell which. A wrong figure shown as checked is worse than a true point left out.
 
-Known limits. Kept though wrong, when the passage contradicts its own title and the point repeats the
-title's words: "Give clients two weeks", "Within 30 days". Dropped though true, as before this
-change: a name said in another order than the title's ("the 2026 Services agreement" for "Services
-agreement 2026.pdf"), with a date in it ("Board minutes 2026-11-20", "Price list March 2026"),
-beginning with a digit ("the 5G rollout plan"), or only a quarter or a version ("Q3.pdf").
+Known limits. Dropped though true, as on main: a point that says a document's name with digits in it
+("The Q3 roadmap says…") when the passage doesn't hold them. Kept though wrong: a point that repeats
+a title's words around a spelled-out number when the passage contradicts its own title ("Give clients
+two weeks").
 
 The passage's text alone is what the word overlap, the numbers and the check's vocabulary read, as
 before. (The first version put the title in front of the text. Review showed that this let "retried 2
