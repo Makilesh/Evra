@@ -239,12 +239,14 @@ def _ph_type(shape: Any) -> str | None:
 def _slide_paths(z: zipfile.ZipFile) -> list[str]:
     pres = _xml(z, "ppt/presentation.xml")
     rels = _rel_map(z, "ppt/_rels/presentation.xml.rels", "ppt")
-    paths = []
+    paths: dict[str, None] = {}  # each slide part once, in order
     for sld in pres.iter(f"{_P}sldId"):
         rel = rels.get(sld.get(f"{_R}id", ""))
-        if rel is not None and rel[1] not in paths:  # each slide part once
-            paths.append(rel[1])
-    return paths
+        if rel is not None:
+            paths[rel[1]] = None
+            if len(paths) > MAX_PAGES:
+                raise DocumentError("too_many_pages")
+    return list(paths)
 
 
 def _open_zip(path: Path) -> zipfile.ZipFile:
@@ -267,7 +269,7 @@ def _pptx_count(path: Path) -> int:
     return count
 
 
-def _read_slide(z: zipfile.ZipFile, slide_path: str) -> tuple[str, str]:
+def _read_slide(z: zipfile.ZipFile, slide_path: str, seen_notes: set[str]) -> tuple[str, str]:
     """(title, text) of one slide with its notes after the body."""
     slide = _xml(z, slide_path)
     title = ""
@@ -293,8 +295,9 @@ def _read_slide(z: zipfile.ZipFile, slide_path: str) -> tuple[str, str]:
     notes = dict.fromkeys(
         target
         for kind, target in rels.values()
-        if kind.endswith("/notesSlide") and target in z.namelist()
-    )  # each notes part once, however many links point at it
+        if kind.endswith("/notesSlide") and target in z.namelist() and target not in seen_notes
+    )  # each notes part once in the document, however many links point at it
+    seen_notes.update(notes)
     for target in notes:
         for shape in _xml(z, target).iter(f"{_P}sp"):
             if _ph_type(shape) in _NOTES_SKIP:
@@ -316,13 +319,16 @@ def _extract_pptx(
     with _open_zip(path) as z:
         try:
             slide_paths = _slide_paths(z)
+        except DocumentError:
+            raise
         except Exception as exc:
             raise DocumentError("damaged") from exc
+        seen_notes: set[str] = set()
         for n, slide_path in enumerate(slide_paths, start=1):
             if stop():
                 break
             try:
-                title, text = _read_slide(z, slide_path)
+                title, text = _read_slide(z, slide_path, seen_notes)
             except DocumentError:
                 raise
             except Exception as exc:

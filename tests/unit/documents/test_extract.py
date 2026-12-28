@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import zipfile
 from pathlib import Path
+from typing import Any
 
 import pypdf
 import pytest
@@ -291,6 +293,75 @@ def test_headings_with_no_body_count_toward_the_text_cap(
     with pytest.raises(DocumentError) as err:
         builder.heading(1, "B" * 60)
     assert err.value.code == "damaged"
+
+
+def _rewrite(path: Path, parts: dict[str, str]) -> None:
+    """Swap these parts of a made-up PowerPoint file for crafted ones."""
+    with zipfile.ZipFile(path) as z:
+        members = {n: z.read(n) for n in z.namelist()}
+    members.update({n: t.encode("utf-8") for n, t in parts.items()})
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+
+
+_PML = (
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+    'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+)
+_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
+_SLIDE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide"
+
+
+def test_pptx_listing_too_many_slides_is_refused_while_counting(tmp_path: Path) -> None:
+    path = make_pptx(tmp_path / "a.pptx", [("Pricing", "Seats cost 12 pounds.", "")])
+    ids = "".join(f'<p:sldId id="{256 + n}" r:id="rId{n}"/>' for n in range(1, 3001))
+    rels = "".join(
+        f'<Relationship Id="rId{n}" Type="{_SLIDE_REL}" Target="slides/slide{n}.xml"/>'
+        for n in range(1, 3001)
+    )
+    _rewrite(
+        path,
+        {
+            "ppt/presentation.xml": f"<p:presentation {_PML}><p:sldIdLst>{ids}</p:sldIdLst>"
+            "</p:presentation>",
+            "ppt/_rels/presentation.xml.rels": f'<Relationships xmlns="{_PKG}">{rels}'
+            "</Relationships>",
+        },
+    )
+    for call in (ex.probe, ex.extract):
+        with pytest.raises(DocumentError) as err:
+            call(path, "pptx")
+        assert err.value.code == "too_many_pages"
+    with zipfile.ZipFile(path) as z, pytest.raises(DocumentError) as listed:
+        ex._slide_paths(z)  # raises while listing, once the count passes the cap
+    assert listed.value.code == "too_many_pages"
+
+
+def test_pptx_notes_part_shared_by_two_slides_is_parsed_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = make_pptx(
+        tmp_path / "a.pptx",
+        [("One", "First slide.", "Shared notes."), ("Two", "Second slide.", "")],
+    )
+    rel = (
+        f'<Relationships xmlns="{_PKG}"><Relationship Id="rId1" Type="http://schemas.'
+        'openxmlformats.org/officeDocument/2006/relationships/notesSlide" '
+        'Target="../notesSlides/notesSlide1.xml"/></Relationships>'
+    )
+    _rewrite(path, {"ppt/slides/_rels/slide2.xml.rels": rel})
+    parsed: list[str] = []
+    real = ex._xml
+
+    def counting(z: zipfile.ZipFile, name: str) -> Any:
+        parsed.append(name)
+        return real(z, name)
+
+    monkeypatch.setattr(ex, "_xml", counting)
+    got = ex.extract(path, "pptx")
+    assert parsed.count("ppt/notesSlides/notesSlide1.xml") == 1
+    assert sum(s.text.count("Shared notes.") for s in got.sections) == 1
 
 
 def test_docx_sections_follow_headings(tmp_path: Path) -> None:
