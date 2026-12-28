@@ -4,6 +4,7 @@ first; a list, a catch-up, an ask-back and General never search them; with none 
 is today's. A stored answer's passages are shown from the database while they last, and as
 removed once their document is gone."""
 
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,11 +15,19 @@ from structlog.testing import capture_logs
 
 from evra.assistant import reply as reply_module
 from evra.assistant.compose import EVIDENCE_TOKENS
-from evra.assistant.grounded import fit_passages, line_evidence, note_evidence, passage_cost
+from evra.assistant.grounded import (
+    PART_LINES_TOKENS,
+    fit_passages,
+    line_evidence,
+    note_evidence,
+    part_evidence,
+    passage_cost,
+)
 from evra.assistant.lookups import Scope, meetings_in
 from evra.assistant.reply import Request
 from evra.assistant.views import message_view
 from evra.documents.search import Hit
+from evra.notes.context import estimate_tokens
 from evra.notes.semantic import Embedder
 from evra.store.chats import Message
 from evra.store.db import connect
@@ -34,6 +43,7 @@ from tests.unit.assistant.reply_harness import (
     run,
     stored,
 )
+from tests.unit.assistant.test_grounded_parts import ASKED, Near, outage_provider
 from tests.unit.notes.fakes import FakeProvider
 
 PAYMENTS = "What did we discuss about the payments API?"
@@ -140,9 +150,12 @@ def test_topic_answer_cites_a_passage(db: Db) -> None:
 
 def test_detail_searches_documents_too(db: Db) -> None:
     path, ids = db
+    embedder = Embedder(Near("outage", {OUTAGE: 0.65}), "fake-embed")
     conn = connect(path)
-    try:
-        evidence = line_evidence(conn, meetings_in(conn, Scope()), OUTAGE, None)
+    try:  # the lines as they are read beside passages, in their own smaller budget
+        evidence = line_evidence(
+            conn, meetings_in(conn, Scope()), OUTAGE, embedder, within=PART_LINES_TOKENS
+        )
         store = MeetingStore(conn)
         version = store.current_transcript_version(ids["m5"])
         assert evidence is not None and version is not None
@@ -158,8 +171,8 @@ def test_detail_searches_documents_too(db: Db) -> None:
             points_reply((text, [fact, "d:1"])),
         ]
     )
-    outcome, _ = run(provider, path, ask(OUTAGE), documents=docs)
-    assert docs.asked == [(OUTAGE, None)]
+    outcome, _ = run(provider, path, ask(OUTAGE), documents=docs, embedder=embedder)
+    assert docs.asked == [(OUTAGE, embedder)]
     assert (outcome.state, outcome.kind) == ("answered", "detail")
     assert outcome.answer is not None
     [point] = outcome.answer["points"]
@@ -298,6 +311,142 @@ def test_meetings_budget_shrinks_by_passage_cost(db: Db, monkeypatch: pytest.Mon
         documents=FakeDocs(0),
     )
     assert budgets[1] == EVIDENCE_TOKENS
+
+
+CREDIT = "Below 99.5 percent availability the credit is 25 percent of the monthly fee."
+PAGE = "The on-call primary acknowledges a page within 10 minutes."
+
+
+def _aliases(sent: str, said: str) -> list[str]:
+    """The numbers of the lines, in the message sent, that say `said`."""
+    return re.findall(rf"^\[(u:\d+)\] .*{said}", sent, re.MULTILINE)
+
+
+class Joint(FakeProvider):
+    """Plans with `plan`, then answers with one point citing the first line that says `said`
+    and the first passage."""
+
+    def __init__(self, plan: str, text: str, said: str) -> None:
+        super().__init__([plan])
+        self.text, self.said = text, said
+
+    def chat_json(self, model: str, messages: Any, schema: Any, **kw: Any) -> Any:
+        if not self.replies:
+            line = _aliases(messages[-1].content, self.said)[0]
+            self.replies = [points_reply((self.text, [line, "d:1"]))]
+        return super().chat_json(model, messages, schema, **kw)
+
+
+def test_a_question_half_about_a_meeting_is_answered_from_both(db: Db) -> None:
+    """c04: the 47 minutes are only in the transcript, the credit only in the agreement."""
+    path, ids = db
+    text = "The outage lasted 47 minutes, and below 99.5 percent the credit is 25 percent."
+    provider = Joint(plan_reply(kind="topic", standalone=ASKED["c04"]), text, "47 minutes")
+    embedder = Embedder(outage_provider(), "fake-embed")
+    docs = FakeDocs(4, [hit(1, CREDIT)])
+    outcome, seen = run(provider, path, ask(ASKED["c04"]), documents=docs, embedder=embedder)
+    assert (outcome.state, outcome.kind, outcome.dropped) == ("answered", "topic", 0)
+    assert outcome.answer is not None
+    [point] = outcome.answer["points"]
+    assert point["meeting_ids"] == [ids["m5"]] and len(point["utterance_ids"]) == 1
+    assert [p["chunk_id"] for p in point["passages"]] == ["c-1"]
+    assert outcome.coverage == {
+        "searched": 8,
+        "read": 8,
+        "from": None,
+        "to": None,
+        "source": "notes",
+        "documents": 4,
+    }
+    assert seen.stages[-2:] == [("reading", 8), ("checking", 1)]
+    last = provider.calls[1][-1].content
+    assert last.index("<notes>") < last.index("<lines>") < last.index("<passages>\n[d:1] ")
+
+
+def test_a_wrong_meeting_from_the_plan_is_widened(db: Db) -> None:
+    """c05: the plan named m7, the runbook is in m3. The plan's own numbers are a guess."""
+    path, ids = db
+    text = "Lee is writing the on-call runbook, and a page is acknowledged within 10 minutes."
+    plan = plan_reply(kind="topic", standalone=ASKED["c05"], meetings=[2])
+    provider = Joint(plan, text, "runbook")
+    docs = FakeDocs(4, [hit(1, PAGE)])
+    outcome, _ = run(provider, path, ask(ASKED["c05"]), documents=docs)
+    assert outcome.coverage is not None and outcome.coverage["searched"] == 8
+    last = provider.calls[1][-1].content
+    assert "Onboarding and search indexer project kickoff" in last
+    assert (outcome.state, outcome.meeting_ids) == ("answered", (ids["m3"],))
+
+
+@pytest.mark.parametrize(
+    ("scope", "searched"),
+    [
+        ({"dates": "last week"}, 2),
+        ({"dates": "last week", "meetings": [2]}, 2),
+        ({"labels": [2], "meetings": [2]}, 3),
+    ],
+)
+def test_a_date_or_a_person_is_never_widened(
+    db: Db, monkeypatch: pytest.MonkeyPatch, scope: dict[str, Any], searched: int
+) -> None:
+    path, _ = db
+    looks: list[tuple[int, Any]] = []
+
+    def spy(*args: Any, wider: Any = None) -> Any:
+        looks.append((len(args[1]), wider))
+        return part_evidence(*args, wider=wider)
+
+    monkeypatch.setattr(reply_module, "part_evidence", spy)
+    plan = plan_reply(kind="topic", standalone=ASKED["c05"], **scope)
+    provider = FakeProvider([plan, points_reply((PAGE, ["d:1"]))])
+    outcome, _ = run(provider, path, ask(ASKED["c05"]), documents=FakeDocs(4, [hit(1, PAGE)]))
+    assert looks == [(searched, None)]
+    assert outcome.coverage is not None
+    assert (outcome.coverage["searched"], outcome.coverage["read"]) == (searched, 0)
+    assert outcome.coverage["source"] == "passages"  # no part passes: the passages stand alone
+    assert "Onboarding and search indexer" not in provider.calls[1][-1].content
+
+
+def test_no_passage_found_means_no_second_look(db: Db) -> None:
+    """With documents Ready but nothing found in them, a topic no note covers is what it was: no
+    part is embedded and no answer call is made."""
+    path, _ = db
+    asked: list[list[list[str]]] = []
+    for docs in (None, FakeDocs(4, [])):
+        provider = FakeProvider([plan_reply(kind="topic", standalone=ASKED["c04"], meetings=[2])])
+        embeds = outage_provider()
+        embedder = Embedder(embeds, "fake-embed")
+        outcome, _ = run(provider, path, ask(ASKED["c04"]), documents=docs, embedder=embedder)
+        assert outcome.state == "not_found" and len(provider.calls) == 1
+        asked.append(embeds.embed_calls)
+    assert asked[0] == asked[1] and len(asked[0]) == 1
+
+
+def test_only_a_topic_the_notes_miss_is_looked_for_by_parts(
+    db: Db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, _ = db
+
+    def never(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("looked for by parts")
+
+    monkeypatch.setattr(reply_module, "part_evidence", never)
+    for kind, question in (("topic", PAYMENTS), ("detail", ASKED["c04"])):
+        provider = FakeProvider([plan_reply(kind=kind, standalone=question), points_reply()])
+        run(provider, path, ask(question), documents=FakeDocs(2, [hit(7, RATE)]))
+        assert len(provider.calls) == 2
+
+
+def test_a_details_lines_are_fewer_only_beside_passages(db: Db) -> None:
+    path, _ = db
+    lines: list[str] = []
+    for docs in (None, FakeDocs(2, []), FakeDocs(2, [hit(7, RATE)])):
+        provider = FakeProvider([plan_reply(kind="detail", standalone=OUTAGE), points_reply()])
+        run(provider, path, ask(OUTAGE), documents=docs)
+        sent = provider.calls[1][-1].content
+        lines.append(sent[: sent.rindex("\n</lines>")])
+    today, none_found, beside = lines
+    assert none_found == today
+    assert estimate_tokens(beside) <= PART_LINES_TOKENS < estimate_tokens(today)
 
 
 def _cite_a_stored_passage(path: Path) -> tuple[str, str, Message]:

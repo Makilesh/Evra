@@ -37,16 +37,18 @@ from evra.assistant.compose import (
 from evra.assistant.dates import DateRange
 from evra.assistant.general import GeneralResult, Steer, answer_general, sounds_like_meetings
 from evra.assistant.grounded import (
+    PART_LINES_TOKENS,
     GroundedResult,
     answer_grounded,
     catch_up,
     fit_passages,
     line_evidence,
     note_evidence,
+    part_evidence,
     passage_cost,
     with_passages,
 )
-from evra.assistant.lookups import list_answer, list_promises, meetings_in, scope_of
+from evra.assistant.lookups import Scope, list_answer, list_promises, meetings_in, scope_of
 from evra.assistant.plan import CheckedPlan, make_plan, meetings_system, plan_lists
 from evra.config import LlmSettings
 from evra.documents.search import DocumentSearch, Hit
@@ -409,8 +411,10 @@ class _Reply:
         """A topic from the notes, a detail from the lines, of the meetings in the plan's scope,
         with the passages that answer it from every Ready document (dates narrow the meetings
         only). The passages are found first and the meetings get what of EVIDENCE_TOKENS they
-        leave. With no document Ready, no search: the evidence is the meetings' alone. Nothing
-        covering it anywhere: not found, saying what was searched, with no answer call."""
+        leave: a detail's lines at most PART_LINES_TOKENS of it, and a topic the notes miss as a
+        whole is looked for by its parts. With no document Ready, no search: the evidence is the
+        meetings' alone. Nothing covering it anywhere: not found, saying what was searched, with
+        no answer call."""
         detail = plan.kind == "detail"
         scope = scope_of(plan)
         meetings = meetings_in(conn, scope)
@@ -426,9 +430,18 @@ class _Reply:
             except Exception as e:  # never fails the answer: the meetings answer alone
                 log.warning("document_search_failed", kind=type(e).__name__)
                 documents = 0
-        find = line_evidence if detail else note_evidence
+        embedder = self.deps.embedder
         budget = EVIDENCE_TOKENS - passage_cost(hits)
-        evidence = find(conn, meetings, question, self.deps.embedder, budget)
+        if detail:
+            within = PART_LINES_TOKENS if hits else None
+            evidence = line_evidence(conn, meetings, question, embedder, budget, within=within)
+        else:
+            evidence = note_evidence(conn, meetings, question, embedder, budget)
+            if evidence is None and hits:
+                # only the plan's own guess at the meetings is widened: a date or a person is the
+                # owner's word, and with either the scope holds no meeting ids
+                wider = meetings_in(conn, Scope()) if scope.meeting_ids else None
+                evidence = part_evidence(conn, meetings, question, embedder, budget, wider=wider)
         if documents > 0:
             evidence = with_passages(evidence, hits, searched=len(meetings), documents=documents)
         kind: AnswerKind = "detail" if detail else "topic"

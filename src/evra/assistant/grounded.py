@@ -3,10 +3,11 @@ owner's notes, each read as the prep brief reads one; a detail from the lines of
 meetings whose notes best match the question; "catch me up" is the prep brief (A13 v3) unchanged.
 Code finds the evidence before any model call, so a topic no note covers gives None and no call is
 made. Passages found in the owner's documents may join that evidence as one <passages> block
-(A25), each cited as d:k. Every point of an answer is checked against the notes, lines or passages
-it cites, as a note's points are against their lines. Logs carry sources, states, counts and
-seconds, never a question, a note, a line, a passage, a file name, a title, a name or an
-answer."""
+(A25), each cited as d:k; with some found, a topic the notes miss as a whole is looked for by
+its parts, and the part that passes brings its notes and its lines (`part_evidence`). Every
+point of an answer is checked against the notes, lines or passages it cites, as a note's points
+are against their lines. Logs carry sources, states, counts and seconds, never a question, a
+note, a line, a passage, a file name, a title, a name or an answer."""
 
 from __future__ import annotations
 
@@ -58,12 +59,20 @@ DETAIL_MEETINGS = 3
 DETAIL_WINDOW_TOKENS = 3000
 ANSWER_OUTPUT_TOKENS = 1024
 PASSAGE_TOKENS = 2400  # of EVIDENCE_TOKENS, the most the <passages> block may take
+PART_LINES_TOKENS = 2400  # and the most the <lines> blocks may take beside passages
+# A question's parts end at a sentence's end, or before an "and" or "but" that starts another
+# question. Lower case only: "Sam and Will" is not two questions.
+_PART_END = re.compile(
+    r"(?<=[.?!])\s+|,?\s+(?:and|but)\s+(?=(?:what|which|who|whom|whose|when|where|why|how"
+    r"|do|does|did|is|are|was|were|has|have|had|can|could|will|would|should)\b)"
+)
+PART_WORDS = 3  # a shorter part names nothing to look for
 
 
 @dataclass(frozen=True)
 class Evidence:
     source: Literal["notes", "lines", "passages"]  # "passages": no meeting gave any
-    text: str  # the <notes> or <lines> blocks, then any <passages> block, made inert
+    text: str  # the <notes>, then the <lines>, then any <passages> blocks, made inert
     aliases: Mapping[str, str]  # "m:k" → meeting id, "u:k" → utterance id, "d:k" → chunk id
     texts: Mapping[str, str]  # alias → what the check reads: its note, line or `_checked_text`
     meeting_of: Mapping[str, str]  # alias → meeting id (no d: alias has one)
@@ -116,6 +125,15 @@ class _Note:
     lines: tuple[str, ...]  # each point and record line, without its "- "
 
 
+@dataclass(frozen=True)
+class _Lines:
+    """The lines read from one meeting: `chosen`, by id, of its `utterances`."""
+
+    meeting: Mapping[str, Any]
+    utterances: Sequence[Utterance]
+    chosen: set[str]
+
+
 def _one_line(text: str) -> str:
     return " ".join(as_data(text).split())
 
@@ -163,35 +181,53 @@ def _coverage(lines: Sequence[str], question: str) -> list[float]:
     return [min(1.0, score / most) for score in bm25.scores(terms)]
 
 
-def _with_meaning(
-    scores: Sequence[float], lines: Sequence[str], question: str, embedder: Embedder
-) -> list[float] | None:
-    """Each line's word score plus its cosine to the whole question as a query (never below 0);
-    None when embedding fails."""
+def _meaning(
+    lines: Sequence[str], questions: Sequence[str], embedder: Embedder
+) -> list[list[float]] | None:
+    """For each question, each line's cosine to it as a query (never below 0), all embedded in
+    one request; None when embedding fails."""
     try:
-        query, *vectors = embedder.vectors([as_query(question, TOPIC_TASK), *lines])
+        vectors = embedder.vectors([*(as_query(q, TOPIC_TASK) for q in questions), *lines])
     except LlmError as exc:  # still answered, by words alone
         log.info("semantic_check_skipped", error=type(exc).__name__)
         return None
-    return [s + max(0.0, cosine(query, v)) for s, v in zip(scores, vectors, strict=True)]
+    queries, said = vectors[: len(questions)], vectors[len(questions) :]
+    return [[max(0.0, cosine(query, v)) for v in said] for query in queries]
+
+
+def _scores(
+    notes: Sequence[_Note], questions: Sequence[str], embedder: Embedder | None
+) -> tuple[list[list[float]], float]:
+    """For each question, each note's score, the best among its point and record lines (the words
+    a line covers, plus its meaning); and the bar a topic's must reach: TOPIC_MIN_SCORE with the
+    meaning added, TOPIC_MIN_WORDS by words alone."""
+    lines = [line for note in notes for line in note.lines]
+    scores, bar = [_coverage(lines, q) for q in questions], TOPIC_MIN_WORDS
+    meant = None if embedder is None else _meaning(lines, questions, embedder)
+    if meant is not None:
+        bar = TOPIC_MIN_SCORE
+        scores = [
+            [word + near for word, near in zip(*pair, strict=True)]
+            for pair in zip(scores, meant, strict=True)
+        ]
+    return [_best_by_note(notes, one) for one in scores], bar
 
 
 def _note_scores(
     notes: Sequence[_Note], question: str, embedder: Embedder | None
 ) -> tuple[list[float], float]:
-    """Each note's score, the best among its point and record lines, and the bar a topic's must
-    reach: TOPIC_MIN_SCORE with the meaning added, TOPIC_MIN_WORDS by words alone."""
-    lines = [line for note in notes for line in note.lines]
-    scores, bar = _coverage(lines, question), TOPIC_MIN_WORDS
-    meant = None if embedder is None else _with_meaning(scores, lines, question, embedder)
-    if meant is not None:
-        scores, bar = meant, TOPIC_MIN_SCORE
+    """`_scores` for one question."""
+    [scores], bar = _scores(notes, [question], embedder)
+    return scores, bar
+
+
+def _best_by_note(notes: Sequence[_Note], scores: Sequence[float]) -> list[float]:
     best: list[float] = []
     start = 0
     for note in notes:
         best.append(max(scores[start : start + len(note.lines)], default=0.0))
         start += len(note.lines)
-    return best, bar
+    return best
 
 
 def _notes_block(alias: str, note: _Note) -> str:
@@ -216,6 +252,18 @@ def note_evidence(
     if max(scores, default=0.0) < bar:
         log.info("evidence_read", source="notes", searched=len(meetings), read=0, found=False)
         return None
+    evidence = _read_notes(notes, scores, budget, searched=len(meetings))
+    log.info(
+        "evidence_read", source="notes", searched=len(meetings), read=evidence.read, found=True
+    )
+    return evidence
+
+
+def _read_notes(
+    notes: Sequence[_Note], scores: Sequence[float], budget: int, *, searched: int
+) -> Evidence:
+    """The best notes, best first, each whole, while they fit `budget`, numbered m:1 the
+    newest."""
     widest = f"m:{len(notes)}"  # a block's size is counted before its number is known
     used = 0
     chosen: list[int] = []
@@ -233,7 +281,6 @@ def note_evidence(
         aliases[alias] = str(notes[i].meeting["id"])
         texts[alias] = notes[i].text
         blocks.append(_notes_block(alias, notes[i]))
-    log.info("evidence_read", source="notes", searched=len(meetings), read=len(chosen), found=True)
     return Evidence(
         source="notes",
         text="\n\n".join(blocks),
@@ -241,7 +288,7 @@ def note_evidence(
         texts=texts,
         meeting_of=dict(aliases),
         read=len(chosen),
-        searched=len(meetings),
+        searched=searched,
     )
 
 
@@ -281,54 +328,57 @@ def _utterances(store: MeetingStore, meeting_id: str) -> list[Utterance]:
     return store.utterances(version) if version else []
 
 
-def line_evidence(
+def _pick_lines(
     conn: sqlite3.Connection,
     meetings: Sequence[Mapping[str, Any]],
+    score_of: Mapping[str, float],
     question: str,
     embedder: Embedder | None,
-    budget: int = EVIDENCE_TOKENS,
-) -> Evidence | None:
-    """The lines that answer a detail question, from the DETAIL_MEETINGS meetings whose notes
-    score best for it (ties go to the given order; a meeting with no note scores 0): in each,
-    A12's window search within DETAIL_WINDOW_TOKENS, or a DETAIL_MEETINGS share of `budget` when
-    that is less (passages take some of it). <lines> blocks headed as notes are
-    (`_head`), m:1 the newest, their lines numbered from u:1 across all of them, skipping NEARBY
-    at each ellipsis and each new block (`_lines_block`). None when no window scores above 0."""
-    notes = _notes(conn, meetings)
-    score_of = dict(
-        zip(
-            (str(n.meeting["id"]) for n in notes),
-            _note_scores(notes, question, embedder)[0],
-            strict=True,
-        )
-    )
+    budget: int,
+    within: int | None,
+) -> list[_Lines]:
+    """The lines that best match the question (A12's window search) in the DETAIL_MEETINGS
+    meetings with the best `score_of` (ties go to the given order), newest first; a meeting with
+    none is left out. Each has DETAIL_WINDOW_TOKENS of lines, or a DETAIL_MEETINGS share of
+    `budget` when that is less. With `within` (beside passages) the meetings picked share that
+    instead, their heads and tags counted, so the blocks never take more than it or `budget`."""
     ranked = sorted(range(len(meetings)), key=lambda i: -score_of.get(str(meetings[i]["id"]), 0.0))
     picked = sorted(ranked[:DETAIL_MEETINGS], key=lambda i: (-_started(meetings[i]), i))
     store = MeetingStore(conn)
+    found: list[_Lines] = []
+    window = min(DETAIL_WINDOW_TOKENS, budget // DETAIL_MEETINGS)
+    for i in picked:
+        utterances = _utterances(store, str(meetings[i]["id"]))
+        if within is not None:
+            bare, _ = _lines_block("m:100", meetings[i], (), set(), 1)  # with no line in it
+            room = min(within, budget) // len(picked)
+            window = room - estimate_tokens(bare) - 1  # and the blank line after
+        chosen = excerpt_ids(utterances, question, window, embedder=embedder)
+        if chosen:
+            found.append(_Lines(meetings[i], utterances, chosen))
+    return found
+
+
+def _read_lines(picked: Sequence[_Lines], heads: Mapping[str, str], *, searched: int) -> Evidence:
+    """The picked lines as <lines> blocks, each headed with its meeting's number in `heads`, the
+    lines numbered from u:1 across all of them, skipping NEARBY at each ellipsis and each new
+    block (`_lines_block`)."""
     aliases: dict[str, str] = {}
     texts: dict[str, str] = {}
     meeting_of: dict[str, str] = {}
     blocks: list[str] = []
     first = 1
-    window = min(DETAIL_WINDOW_TOKENS, budget // DETAIL_MEETINGS)
-    for i in picked:
-        meeting_id = str(meetings[i]["id"])
-        utterances = _utterances(store, meeting_id)
-        chosen = excerpt_ids(utterances, question, window, embedder=embedder)
-        if not chosen:
-            continue
-        head = f"m:{len(blocks) + 1}"
-        block, numbered = _lines_block(head, meetings[i], utterances, chosen, first)
+    for lines in picked:
+        meeting_id = str(lines.meeting["id"])
+        block, numbered = _lines_block(
+            heads[meeting_id], lines.meeting, lines.utterances, lines.chosen, first
+        )
         first = int(numbered[-1][0][2:]) + 1 + NEARBY
         blocks.append(block)
         for alias, u in numbered:
             aliases[alias] = u.id
             texts[alias] = u.text
             meeting_of[alias] = meeting_id
-    found = bool(blocks)
-    log.info("evidence_read", source="lines", searched=len(meetings), read=len(blocks), found=found)
-    if not found:
-        return None
     return Evidence(
         source="lines",
         text="\n\n".join(blocks),
@@ -336,8 +386,125 @@ def line_evidence(
         texts=texts,
         meeting_of=meeting_of,
         read=len(blocks),
-        searched=len(meetings),
+        searched=searched,
     )
+
+
+def _numbered(picked: Sequence[_Lines], taken: Mapping[str, str]) -> dict[str, str]:
+    """Each picked meeting's number, by its id: the one in `taken` when it has one there,
+    otherwise the next free one."""
+    heads = dict(taken)
+    for lines in picked:
+        heads.setdefault(str(lines.meeting["id"]), f"m:{len(heads) + 1}")
+    return heads
+
+
+def _score_of(notes: Sequence[_Note], scores: Sequence[float]) -> dict[str, float]:
+    return {str(n.meeting["id"]): score for n, score in zip(notes, scores, strict=True)}
+
+
+def line_evidence(
+    conn: sqlite3.Connection,
+    meetings: Sequence[Mapping[str, Any]],
+    question: str,
+    embedder: Embedder | None,
+    budget: int = EVIDENCE_TOKENS,
+    *,
+    within: int | None = None,
+) -> Evidence | None:
+    """The lines that answer a detail question, from the meetings whose notes score best for it
+    (a meeting with no note scores 0), within `budget`, or `within` when that is given too
+    (`_pick_lines`). <lines> blocks headed as notes are (`_head`), m:1 the newest
+    (`_read_lines`). None when no window scores above 0."""
+    notes = _notes(conn, meetings)
+    score_of = _score_of(notes, _note_scores(notes, question, embedder)[0])
+    picked = _pick_lines(conn, meetings, score_of, question, embedder, budget, within)
+    read, found = len(picked), bool(picked)
+    log.info("evidence_read", source="lines", searched=len(meetings), read=read, found=found)
+    if not found:
+        return None
+    return _read_lines(picked, _numbered(picked, {}), searched=len(meetings))
+
+
+def question_parts(question: str) -> list[str]:
+    """The parts of a question that asks more than one thing ("How long did the outage last, and
+    what credit does the agreement give?"), in order, without those under PART_WORDS words; none
+    when that leaves fewer than two: the question is not split."""
+    parts = [p for p in _PART_END.split(question) if len(p.split()) >= PART_WORDS]
+    return parts if len(parts) > 1 else []
+
+
+def part_evidence(
+    conn: sqlite3.Connection,
+    meetings: Sequence[Mapping[str, Any]],
+    question: str,
+    embedder: Embedder | None,
+    budget: int,
+    *,
+    wider: Sequence[Mapping[str, Any]] | None = None,
+) -> Evidence | None:
+    """The meeting half of a question whose passages were found but which misses the topic bar
+    as a whole, because its other half is about a document. Each part (`question_parts`) is held
+    to the same bar over `meetings`, and the first that passes gives the evidence: its notes and
+    its best lines (`_part_read`). When none does, the whole question and then each part are held
+    to it over the `wider` meetings, if given. None when nothing passes."""
+    parts = question_parts(question)
+    looks = [(meetings, parts)]
+    if wider is not None:
+        looks.append((wider, [question, *parts]))
+    for scope, asked in looks:
+        notes = _notes(conn, scope) if asked else []
+        if not notes:
+            continue
+        scored, bar = _scores(notes, asked, embedder)
+        for part, scores in zip(asked, scored, strict=True):
+            if max(scores) >= bar:
+                return _part_read(conn, scope, notes, scores, part, embedder, budget)
+    return None
+
+
+def _part_read(
+    conn: sqlite3.Connection,
+    meetings: Sequence[Mapping[str, Any]],
+    notes: Sequence[_Note],
+    scores: Sequence[float],
+    part: str,
+    embedder: Embedder | None,
+    budget: int,
+) -> Evidence | None:
+    """The best notes for `part` and, after them, its best lines, so a fact only a transcript
+    holds is there; a meeting has one number in both. The lines take PART_LINES_TOKENS at most
+    and the notes the rest of `budget`. When no note fits beside the lines the notes come alone,
+    and when none fits at all the lines do; None when there are none either."""
+    searched, score_of = len(meetings), _score_of(notes, scores)
+    picked = _pick_lines(conn, meetings, score_of, part, embedder, budget, PART_LINES_TOKENS)
+    lines = _read_lines(picked, _numbered(picked, {}), searched=searched)
+    # with the blank line before them, and a token a block for a longer number than m:1
+    cost = estimate_tokens(lines.text) + 1 + len(picked)
+    evidence = _read_notes(notes, scores, budget - cost, searched=searched)
+    if evidence.read and picked:
+        numbers = {meeting_id: alias for alias, meeting_id in evidence.aliases.items()}
+        lines = _read_lines(picked, _numbered(picked, numbers), searched=searched)
+        evidence = replace(
+            evidence,
+            text=f"{evidence.text}\n\n{lines.text}",
+            aliases={**evidence.aliases, **lines.aliases},
+            texts={**evidence.texts, **lines.texts},
+            meeting_of={**evidence.meeting_of, **lines.meeting_of},
+        )
+    elif not evidence.read:
+        evidence = _read_notes(notes, scores, budget, searched=searched)
+        evidence = evidence if evidence.read else lines
+    found = evidence.read > 0
+    log.info(
+        "evidence_read",
+        source=evidence.source,
+        searched=searched,
+        read=evidence.read,
+        lines=len({m for a, m in evidence.meeting_of.items() if a.startswith("u:")}),
+        found=found,
+    )
+    return evidence if found else None
 
 
 def _passages_block(hits: Sequence[Hit]) -> str:
@@ -504,7 +671,7 @@ def answer_grounded(
             aliases={alias: alias for alias in evidence.texts},
             utterance_text=evidence.texts,
             people=people,
-            nearby=NEARBY if evidence.source == "lines" else 0,
+            nearby=NEARBY if any(a.startswith("u:") for a in evidence.texts) else 0,
             near_prefix="u:",
         )
         for checked, reason in grounder.check_all(answer.points):
