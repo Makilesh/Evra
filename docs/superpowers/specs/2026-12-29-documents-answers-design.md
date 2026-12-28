@@ -100,8 +100,14 @@ found a detail reads what it reads today.
 ### 5.3 The planner knows the documents
 When at least one document is Ready the plan call's last message gains, after `<rows>`, a
 `<documents>` block with the Ready documents' names, newest first, and after A14 a short part, A26:
-documents are searched beside the meetings; a question one of them could answer is topic or detail,
-never general; a document is not a meeting, so it never puts a number in "meetings".
+documents are searched beside the meetings; a question one of them could answer is not general, and
+its kind is picked by rule 1 as if a meeting had said it; a question about the world or for advice
+is still general; a document is not a meeting, so it never puts a number in "meetings".
+
+The wording was measured on the planner's 50 cases before it was chosen. Without documents 45 are
+right. Saying "topic or detail, never general" gave 41 and sent two General questions to the
+meetings; the wording above gives 45, all 8 General questions right, and no document question to
+General.
 
 Names are data: one line each, made inert as titles are, cut at 80 characters, and at most 600
 tokens in all (`DOCUMENT_NAMES_TOKENS`), the rest counted in a last line ("… and 12 more"). With no

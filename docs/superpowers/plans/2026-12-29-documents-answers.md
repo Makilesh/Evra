@@ -60,11 +60,11 @@ word bar; the coverage line counts what was searched and read.
 - `reply.py` fills it; a failure to read the names logs its type and plans without them.
 - `prompts/a26_documents.md`, version `a26-v1`, exactly:
 
-  > <documents> lists the file names of the owner's own documents. They are searched beside the
-  > meetings for every topic, detail and research question. So a question that one of them could
-  > answer, such as one about its product, its agreement or its rules, or about how the owner's work
-  > or team does something, is topic or detail and never general, even when no meeting is about it.
-  > A document is not a meeting: put no M-number in "meetings" for a question about a document.
+  > <documents> lists the file names of the owner's own documents, which are searched beside the
+  > meetings. A question that one of them could answer, about its product, its agreement or the
+  > team's own rules, is not general: pick its kind by rule 1 as if a meeting had said it. A question
+  > about the world, or for advice, is still general. A document is not a meeting: put no M-number in
+  > "meetings" for a question about a document.
 
 - `tools/bakeoff_assistant.py --plans --documents`: the same cases with the four made-up documents'
   names (from `tools/documents_specs.py`) on the lists.
