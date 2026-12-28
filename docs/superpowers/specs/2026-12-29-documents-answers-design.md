@@ -71,19 +71,23 @@ title says what a document is called, not what it says, so it does two things an
 for a point that cites that passage:
 
 - it backs a name in the point ("The Tallyfern team plan…"), the file's extension included ("the
-  Team Handbook PDF");
-- it backs a number that is part of the name, spelled out or in digits, in two cases. The point
-  repeats two or more of the title's words in a row and the number comes right after a content word
-  in that run, as in "version two", "phase two" or "ISO 27001"; or the point repeats a title's word
-  that begins with a letter and holds digits, as in "Q3" or "v2" ("30min" is an amount, not a name).
+  Team Handbook PDF"), but never a month or a weekday: a date is something a document says;
+- it backs a number that is part of the name, spelled out or in digits, only inside two or more of
+  the title's words that the point repeats in a row. The number comes right after a content word in
+  that run ("version two", "phase two", "ISO 27001"), or it is in a word that begins with a letter
+  and has a content word beside it in that run ("Q3 roadmap", "API v2"). A month, a weekday or
+  another number is not a content word here, and "30min" is an amount, not a name.
 
-A count has no content word before it ("in two weeks", "the two plans", "40 dollars") and still needs
-the passage, and so does the same number anywhere else in the point ("retried 2 times"). Known
-limits: a count right after a content word ("Give clients two weeks") reads as a name, so a point
-that repeats that title and cites its passage keeps the title's "two" even if the passage says three;
-and a name said in another order than the title's ("the 2026 Services agreement" for "Services
-agreement 2026.pdf"), a full date in a file name ("Board minutes 2026-11-20"), or a name that begins with a digit ("the 5G
-rollout plan"), is still dropped.
+Everything else still needs the passage: a count ("in two weeks", "the two plans", "40 dollars"), a
+quarter or a version on its own ("ships in Q3"), a date ("in March 2026"), and the same number
+anywhere else in the point ("retried 2 times"). When in doubt the point is dropped: a wrong date
+shown as checked is worse than a true point left out.
+
+Known limits. Kept though wrong, when the passage contradicts its own title and the point repeats the
+title's words: "Give clients two weeks", "Within 30 days". Dropped though true, as before this
+change: a name said in another order than the title's ("the 2026 Services agreement" for "Services
+agreement 2026.pdf"), with a date in it ("Board minutes 2026-11-20", "Price list March 2026"),
+beginning with a digit ("the 5G rollout plan"), or only a quarter or a version ("Q3.pdf").
 
 The passage's text alone is what the word overlap, the numbers and the check's vocabulary read, as
 before. (The first version put the title in front of the text. Review showed that this let "retried 2
