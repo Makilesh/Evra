@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 
 from evra.assistant import grounded
 from evra.assistant.compose import Turn
@@ -179,7 +180,13 @@ def test_passages_block_headed_with_place() -> None:
     )
     assert evidence.text == f"{NOTES.text}\n\n{block}"
     assert evidence.passages == {f"d:{k}": h for k, h in enumerate(hits, start=1)}
-    assert evidence.texts == {**NOTES.texts, **{f"d:{k}": h.text for k, h in enumerate(hits, 1)}}
+    assert evidence.texts == {  # the check reads each document's name and heading too
+        **NOTES.texts,
+        "d:1": f"Payments handbook \n{HANDBOOK.text}",
+        "d:2": "Roadmap \nLaunch in March.",
+        "d:3": "Guide Install\nRun the installer.",
+        "d:4": "Notes \nAsk first.",
+    }
     assert evidence.aliases == {
         **NOTES.aliases,
         "d:1": "c-7",
@@ -242,6 +249,80 @@ def test_passage_point_whose_number_is_missing_is_dropped() -> None:
     borrowed = ("The budget stays at 12,000 in the handbook.", ["d:3"])
     result = ask(FakeProvider([reply(borrowed)]), with_hits(LINES, hits))
     assert (result.state, result.dropped) == ("unchecked", 1)
+
+
+PRICING = hit(
+    10,
+    "Pricing\nTeam plan: 40 dollars a host a month\nGrowth plan: 32 dollars a host from 100 hosts",
+    name="Tallyfern product deck.pptx",
+    ext="pptx",
+    page=10,
+)
+LIMITS = hit(
+    11,
+    "Requests for each client: 300 requests a minute\nWhole platform: 1,500 requests a second",
+    name="Payments API version two specification.docx",
+    ext="docx",
+    page=None,
+    heading="Limits",
+)
+
+
+@pytest.mark.parametrize(
+    ("passage", "text"),
+    [
+        (PRICING, "The Tallyfern team plan is 40 dollars a host a month."),
+        (
+            LIMITS,
+            "The Payments API version two specification allows for 1,500 requests a second for the"
+            " whole platform.",
+        ),
+    ],
+)
+def test_a_point_may_name_the_document_it_cites(passage: Hit, text: str) -> None:
+    """Two right points the check dropped as name_not_cited: only the file's name says it."""
+    result = ask(FakeProvider([reply((text, ["d:1"]))]), with_hits(None, [passage]))
+    assert (result.state, result.dropped) == ("answered", 0)
+    assert [p.text for p in result.points] == [text]
+
+
+def reasons(evidence: Evidence, *points: tuple[str, list[str]]) -> dict[str, int]:
+    """Why the check dropped what it dropped of `points`."""
+    with capture_logs() as logs:
+        ask(FakeProvider([reply(*points)]), evidence)
+    [answered] = [e for e in logs if e["event"] == "grounded_answered"]
+    found: dict[str, int] = answered["reasons"]
+    return found
+
+
+def test_a_name_neither_the_document_nor_its_text_says_is_dropped() -> None:
+    wrong = ("The team plan from Marlowe is 40 dollars a host a month.", ["d:1"])
+    assert reasons(with_hits(None, [PRICING]), wrong) == {"name_not_cited": 1}
+
+
+def test_a_number_only_in_a_documents_name_or_heading_is_dropped() -> None:
+    plan = hit(
+        1,
+        "The team grows by a few people.",
+        name="Plan 2026.docx",
+        ext="docx",
+        page=None,
+        heading="Section 40",
+    )
+    evidence = with_hits(None, [plan])
+    year = ("The plan is that the team grows in 2026.", ["d:1"])
+    section = ("The team grows by 40 people.", ["d:1"])
+    assert reasons(evidence, year, section) == {"number_not_cited": 2}
+    assert "[d:1] Plan 2026.docx · Section 40\n" in evidence.text  # what the model reads is whole
+
+
+def test_a_documents_name_backs_only_its_own_passage() -> None:
+    rule = hit(3, "Every team plan is reviewed once a month.")
+    borrowed = ("The Tallyfern team plan is reviewed once a month.", ["d:2"])
+    evidence = with_hits(NOTES, [PRICING, rule])
+    assert reasons(evidence, borrowed) == {"name_not_cited": 1}
+    met = ("The budget for Tallyfern stays at 12,000.", ["m:1"])
+    assert reasons(evidence, met) == {"name_not_cited": 1}
 
 
 def test_passage_text_is_inert() -> None:

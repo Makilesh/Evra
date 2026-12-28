@@ -11,11 +11,13 @@ answer."""
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal
 
 import structlog
@@ -63,7 +65,7 @@ class Evidence:
     source: Literal["notes", "lines", "passages"]  # "passages": no meeting gave any
     text: str  # the <notes> or <lines> blocks, then any <passages> block, made inert
     aliases: Mapping[str, str]  # "m:k" → meeting id, "u:k" → utterance id, "d:k" → chunk id
-    texts: Mapping[str, str]  # alias → its note, line or passage text, as the check reads it
+    texts: Mapping[str, str]  # alias → what the check reads: its note, line or `_checked_text`
     meeting_of: Mapping[str, str]  # alias → meeting id (no d: alias has one)
     read: int  # the notes read, or the meetings whose lines were read
     searched: int  # the meetings searched
@@ -364,19 +366,28 @@ def passage_cost(hits: Sequence[Hit]) -> int:
     return estimate_tokens(_passages_block(fitted)) + 1 if fitted else 0
 
 
+def _checked_text(hit: Hit) -> str:
+    """What the check reads for a passage: its document's name and heading, then its text, so a
+    point may name the document it cites. Their digits are left out: a number ("slide 40", "2026
+    plan") is backed only by the passage itself."""
+    head = re.sub(r"\d", "", f"{Path(hit.name).stem} {hit.heading}")
+    return f"{head}\n{hit.text}"
+
+
 def with_passages(
     evidence: Evidence | None, hits: Sequence[Hit], *, searched: int, documents: int
 ) -> Evidence | None:
     """The meetings' evidence with the passages found in `documents` documents after it, as one
     <passages> block (`_passages_block`, cut to fit PASSAGE_TOKENS); None when the meetings gave
     none and no passage was found. Passages alone are source "passages", with `searched` the
-    meetings searched. A passage's text is checked as a note's is; it has no meeting."""
+    meetings searched. A passage is checked as a note is, with its document's name
+    (`_checked_text`); it has no meeting."""
     fitted = fit_passages(hits)
     if evidence is None and not fitted:
         return None
     passages = {f"d:{k}": h for k, h in enumerate(fitted, start=1)}
     found = {alias: h.chunk_id for alias, h in passages.items()}
-    texts = {alias: h.text for alias, h in passages.items()}
+    texts = {alias: _checked_text(h) for alias, h in passages.items()}
     if evidence is None:
         return Evidence(
             source="passages",
