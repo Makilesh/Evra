@@ -337,12 +337,12 @@ def _word_pairs(text: str) -> dict[int, tuple[str, str]]:
 
 
 def _title_numbers(text: str, words: Sequence[str], titles: Sequence[str]) -> set[int]:
-    """The positions of the number words that only name a title: those where the text repeats two
-    or more of its words in a row ("the version two specification"). A number that goes on
-    outside the title's words ("version two hundred") is another number, and none of it counts."""
+    """The positions of the number words that only name a title: those the text repeats in a row
+    with the content word right before them ("version two", "phase two"). A count has no such word
+    ("in two weeks", "the two plans"), and a number that goes on outside the title's words
+    ("version two hundred") is another number: neither is part of a name."""
     title_pairs = {pair for title in titles for pair in _word_pairs(title).values()}
-    pairs = [i for i, pair in _word_pairs(text).items() if pair in title_pairs]
-    repeated = {k for i in pairs for k in (i, i + 1)}
+    repeated = {i for i, pair in _word_pairs(text).items() if pair in title_pairs}
     numbers: list[list[int]] = []  # each spelled-out number's words, as `_spoken_numbers` reads it
     for i, word in enumerate(words):
         if word not in _VALUES and word not in _SCALES:
@@ -351,7 +351,13 @@ def _title_numbers(text: str, words: Sequence[str], titles: Sequence[str]) -> se
             numbers[-1].append(i)
         else:
             numbers.append([i])
-    return {i for number in numbers if repeated.issuperset(number) for i in number}
+    return {
+        i
+        for number in numbers
+        if repeated.issuperset(range(number[0] - 1, number[-1]))
+        and _is_content(words[number[0] - 1])
+        for i in number
+    }
 
 
 def _claim_numbers(text: str, titles: Sequence[str] = ()) -> set[str]:

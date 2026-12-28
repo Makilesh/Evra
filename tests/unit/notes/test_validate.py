@@ -536,6 +536,7 @@ def titled_verdict(text: str, title: str, *citations: str) -> str:
         ("Payments API version two", "Version two of the API allows three requests at once."),
         ("payments_api-version_two", "Version two of the API allows three requests at once."),
         ("Phase twenty-one", "In phase twenty one the API allows three requests."),
+        ("Rollout · Phase two", "In phase two the API allows three requests at once."),
         ("Report Aug 2026", "The August report says the API allows three requests."),
     ],
 )
@@ -553,6 +554,11 @@ def test_a_title_backs_its_own_name(title: str, text: str) -> None:
         ("Version two · Requests", "The API allows two requests at once."),  # across its parts
         ("Version two", "The API version two hundred requests."),  # another number
         ("Version two", "The API version two and forty requests."),
+        # the word before the number names nothing, or is no part of the run
+        ("Go live in two weeks", "The API allows a request in two weeks."),
+        ("The two plans", "The two API requests are allowed at once."),
+        ("Two requests", "The API allows two requests at once."),
+        ("Two requests", "Two requests are allowed by the API at once."),
     ],
 )
 def test_a_title_backs_no_other_number(title: str, text: str) -> None:

@@ -245,6 +245,10 @@ def test_passage_point_whose_number_is_missing_is_dropped() -> None:
     assert (result.state, result.dropped) == ("unchecked", 1)
 
 
+def titled(k: int, text: str, name: str = "Rollout notes.docx", heading: str = "") -> Hit:
+    return hit(k, text, name=name, ext="docx", page=None, heading=heading)
+
+
 PRICING = hit(
     10,
     "Pricing\nTeam plan: 40 dollars a host a month\nGrowth plan: 32 dollars a host from 100 hosts",
@@ -271,10 +275,14 @@ LIMITS = hit(
             "The Payments API version two specification allows for 1,500 requests a second for the"
             " whole platform.",
         ),
+        (
+            titled(1, "Three teams move to the new office.", heading="Phase two"),
+            "Phase two moves three teams to the new office.",
+        ),
     ],
 )
 def test_a_point_may_name_the_document_it_cites(passage: Hit, text: str) -> None:
-    """Two right points the check dropped as name_not_cited: only the file's name says it."""
+    """Right points the check dropped: only the file's name or the heading says part of each."""
     result = ask(FakeProvider([reply((text, ["d:1"]))]), with_hits(None, [passage]))
     assert (result.state, result.dropped) == ("answered", 0)
     assert [p.text for p in result.points] == [text]
@@ -319,10 +327,6 @@ def test_a_documents_name_backs_only_its_own_passage() -> None:
     assert reasons(evidence, met) == {"name_not_cited": 1}
 
 
-def titled(k: int, text: str, name: str = "Rollout notes.docx", heading: str = "") -> Hit:
-    return hit(k, text, name=name, ext="docx", page=None, heading=heading)
-
-
 SPECIFICATION = "Payments API version two specification.docx"
 
 
@@ -361,6 +365,21 @@ SPECIFICATION = "Payments API version two specification.docx"
         (
             titled(1, "The API allows three requests at once.", SPECIFICATION),
             "The version two specification allows two requests at once.",
+            "number_not_cited",
+        ),
+        (  # plain words around a number are no name
+            titled(1, "The client answers in three days.", heading="Go live in two weeks"),
+            "The client answers in two days.",
+            "number_not_cited",
+        ),
+        (
+            titled(1, "The client answers in three weeks.", heading="Go live in two weeks"),
+            "The client answers in two weeks.",
+            "number_not_cited",
+        ),
+        (
+            titled(1, "The three offices open in May.", heading="The two plans"),
+            "The two offices open in May.",
             "number_not_cited",
         ),
     ],
