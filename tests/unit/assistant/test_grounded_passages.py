@@ -277,19 +277,6 @@ LIMITS = hit(
             " whole platform.",
         ),
         (
-            titled(1, "Three teams move to the new office.", heading="Phase two"),
-            "Phase two moves three teams to the new office.",
-        ),
-        (hit(1, RETRY, name="Q3 roadmap.pptx"), "The Q3 roadmap says failed requests are retried."),
-        (
-            hit(1, RETRY, name="Payments API v2.pdf"),
-            "The Payments API v2 says clients must retry failed requests.",
-        ),
-        (
-            hit(1, RETRY, name="ISO 27001 policy.pdf"),
-            "Under the ISO 27001 policy, clients must retry failed requests.",
-        ),
-        (
             hit(1, RETRY, name="Team handbook.pdf"),
             "In the Team Handbook PDF, clients must retry failed requests.",
         ),
@@ -396,60 +383,10 @@ SPECIFICATION = "Payments API version two specification.docx"
             "The two offices open in May.",
             "number_not_cited",
         ),
-        (  # the name's words in another order
-            hit(1, RETRY, name="Services agreement 2026.pdf"),
-            "The 2026 Services agreement says clients must retry failed requests.",
+        (  # nor is a noun with its number
+            titled(1, "The budget is agreed for phase one.", "Phase two plan.docx"),
+            "The budget is agreed for phase two.",
             "number_not_cited",
-        ),
-        (
-            titled(1, "The fee is set each year.", heading="40 dollars"),
-            "The fee is 40 dollars.",
-            "number_not_cited",
-        ),
-        (
-            titled(1, "The fee is set each year.", heading="Section 40"),
-            "The fee is 40 dollars.",
-            "number_not_cited",
-        ),
-        (
-            hit(1, RETRY, name="Payments API v2.pdf"),
-            "Failed requests are retried 2 times.",
-            "number_not_cited",
-        ),
-        (
-            hit(1, RETRY, name="Payments API version 2.pdf"),
-            "Failed requests are retried 2 times.",
-            "number_not_cited",
-        ),
-        (  # an amount written as one word names nothing
-            titled(1, "The team answers within 45 minutes.", heading="Answer within 30min"),
-            "The team answers within 30min.",
-            "number_not_cited",
-        ),
-        (  # a quarter, a version or a date alone is a claim, whatever the file is called
-            hit(1, "The importer ships in Q4.", name="Q3 roadmap.pptx", ext="pptx"),
-            "The importer ships in Q3.",
-            "number_not_cited",
-        ),
-        (
-            hit(1, "Revenue doubled in H2.", name="H1 results.pdf"),
-            "Revenue doubled in H1.",
-            "number_not_cited",
-        ),
-        (
-            hit(1, "The old endpoints stay until v3 is released.", name="Payments API v2.pdf"),
-            "The old endpoints stay until v2 is released.",
-            "number_not_cited",
-        ),
-        (
-            hit(1, "The new prices start in January 2027.", name="Price list March 2026.pdf"),
-            "The new prices start in March 2026.",
-            "number_not_cited",
-        ),
-        (
-            hit(1, "The new prices start on 1 April 2026.", name="Price list March 2026.pdf"),
-            "The new prices start in March 2026.",
-            "name_not_cited",
         ),
         (  # an extension is no part of the name's numbers
             hit(1, RETRY, name="Team call.mp3", ext="mp3"),
@@ -460,6 +397,129 @@ SPECIFICATION = "Payments API version two specification.docx"
 )
 def test_a_title_does_not_back_what_a_point_says(passage: Hit, text: str, reason: str) -> None:
     assert reasons(with_hits(None, [passage]), (text, ["d:1"])) == {reason: 1}
+
+
+NUMBER, NAME = "number_not_cited", "name_not_cited"
+
+
+@pytest.mark.parametrize(
+    ("name", "heading", "says", "point", "reason"),
+    [
+        ("Q3 roadmap.pptx", "", "The importer ships in Q4.", "The importer ships in Q3.", NUMBER),
+        ("H1 results.pdf", "", "Revenue doubled in H2.", "Revenue doubled in H1.", NUMBER),
+        ("Road map H2.pptx", "", "Hiring starts in H1.", "Hiring starts in H2.", NUMBER),
+        ("Sales forecast FY27.pdf", "", "Sales double in FY28.", "Sales double in FY27.", NUMBER),
+        (
+            "Security review Q2 2026.pdf",
+            "",
+            "The next security review is in Q3 2026.",
+            "The next security review is in Q2 2026.",
+            NUMBER,
+        ),
+        (
+            "Payments API v2.pdf",
+            "",
+            "The old endpoints stay until v3 is released.",
+            "The old endpoints stay until v2 is released.",
+            NUMBER,
+        ),
+        (
+            "Contract v2 signed.pdf",
+            "",
+            "Contract v3 replaces it in June.",
+            "Contract v2 replaces it in June.",
+            NUMBER,
+        ),
+        (
+            "Release notes 3.2.md",
+            "",
+            "The crash is fixed in release 3.3.",
+            "The crash is fixed in release 3.2.",
+            NUMBER,
+        ),
+        (
+            "Onboarding plan week 2.docx",
+            "",
+            "New joiners get a laptop in week 1.",
+            "New joiners get a laptop in week 2.",
+            NUMBER,
+        ),
+        (
+            "Project Phoenix phase 2.docx",
+            "",
+            "The budget is agreed for phase 1.",
+            "The budget is agreed for phase 2.",
+            NUMBER,
+        ),
+        (
+            "Incident 1042.docx",
+            "",
+            "This follows incident 1038 in the same service.",
+            "This follows incident 1042 in the same service.",
+            NUMBER,
+        ),
+        (
+            "Handbook.md",
+            "Leave over 5 days",
+            "Leave over 10 days needs approval.",
+            "Leave over 5 days needs approval.",
+            NUMBER,
+        ),
+        (
+            "Handbook.md",
+            "Answer within 30min",
+            "The team answers within 45 minutes.",
+            "The team answers within 30min.",
+            NUMBER,
+        ),
+        (
+            "Pricing.pptx",
+            "Team plan 40 dollars",
+            "The team plan costs 45 dollars.",
+            "The team plan costs 40 dollars.",
+            NUMBER,
+        ),
+        (
+            "Team offsite 14 March.pdf",
+            "",
+            "The team offsite moved to 21 March.",
+            "The team offsite 14 March is confirmed.",
+            NUMBER,
+        ),
+        (
+            "Office move Friday.docx",
+            "",
+            "The office move is on Monday.",
+            "The office move is on Friday.",
+            NAME,
+        ),
+        (
+            "Price list March 2026.pdf",
+            "",
+            "The new prices start in January 2027.",
+            "The new prices start in March 2026.",
+            NUMBER,
+        ),
+        (
+            "Price list March 2026.pdf",
+            "",
+            "The new prices start on 1 April 2026.",
+            "The new prices start in March 2026.",
+            NAME,
+        ),
+        ("Payments API version 2.pdf", "", RETRY, "Failed requests are retried 2 times.", NUMBER),
+        ("Payments API v2.pdf", "", RETRY, "Failed requests are retried 2 times.", NUMBER),
+        # the limit: a true point that names the document by its digits is dropped too
+        ("Q3 roadmap.pptx", "", RETRY, f"The Q3 roadmap says {RETRY}", NUMBER),
+        ("Payments API v2.pdf", "", RETRY, f"The Payments API v2 says {RETRY}", NUMBER),
+        ("ISO 27001 policy.pdf", "", RETRY, f"Under the ISO 27001 policy {RETRY}", NUMBER),
+    ],
+)
+def test_digits_and_dates_in_a_title_back_nothing(
+    name: str, heading: str, says: str, point: str, reason: str
+) -> None:
+    passage = hit(1, says, name=name, heading=heading)
+    assert reasons(with_hits(None, [passage]), (point, ["d:1"])) == {reason: 1}
 
 
 @pytest.mark.parametrize(

@@ -7,8 +7,8 @@ and so does "12k"). Conversation carries context across turns, so a name or numb
 three lines from a cited line gets that line added as a citation (the prep brief's check turns
 that off: its sources are meetings, not lines). A typed note cited by its label (n:3, or user.3
 as gemma4 writes it) cites the owner's notes, as [user] does; a brief's m:2 cites a meeting's
-note. A cited source may have a title (a document passage's): it backs a name, and a number that
-is part of the title's own words ("version two", "ISO 27001", "Q3 roadmap"), and nothing else."""
+note. A cited source may have a title (a document passage's): it backs a name, and a number
+spelled out inside the title's own words, and nothing else."""
 
 from __future__ import annotations
 
@@ -46,10 +46,6 @@ _ROUND = r"(?:m|d):\d+"  # a meeting's note or a document's passage (A25's d:k)
 _INLINE = re.compile(rf"\s*(?:\[({_CITED_LIST})\]|\(({_ROUND}(?:\s*,\s*{_ROUND})*)\))")
 _WORD = re.compile(rf"[A-Za-z0-9]+(?:['{_RSQUO}][A-Za-z]+)?")
 _NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
-# a word of a title, or of a point that may repeat it, with any number in it whole ("v2.1")
-_TITLE_WORD = re.compile(rf"[A-Za-z0-9]+(?:(?<=\d)[.,:]\d[A-Za-z0-9]*)*(?:['{_RSQUO}][A-Za-z]+)?")
-# an amount in a title ("45k"), which names nothing; the 2K of "Y2K" is no amount
-_AMOUNT = re.compile(r"(?<![A-Za-z0-9])\d[\d.,]*\s?[kK]\b")
 _IN_A_ROW = re.compile(r"[\s_-]*")  # all that may stand between two words of a repeated title
 _CAPITALISED = re.compile(r"\b[A-Z][A-Za-z]+\b")
 _HARD_STOPS = ".!?"  # only these start a new sentence; after : ; ( - a capital is a name
@@ -294,19 +290,17 @@ def _details(
 ) -> tuple[CheckedBullet | None, str]:
     """Stage 3, numbers and names: each must be in what the claim cites, or said up to `nearby`
     lines from it (that line is then cited too). The `titles` of what it cites back a name that
-    is no month or weekday, and
-    a number that is part of a title it repeats (`_without_named_numbers`); their `kinds` back a
-    name alone."""
+    is no month or weekday, and a spelled-out number that is part of a title it repeats
+    (`_title_numbers`); their `kinds` back a name alone."""
     text, cited = claim.text, list(claim.cited)
     have_numbers, have_names = _facts(claim.source)
     own_titles = [titles[c] for c in cited if c in titles] if titles else []
     own_kinds = [kinds[c] for c in cited if c in kinds] if kinds else []
     for title in (*own_titles, *own_kinds):  # a date is something a document says, not its name
         have_names |= {word for word in _facts(title)[1] if not is_date_word(word)}
-    claimed = _without_named_numbers(text, own_titles) if own_titles else text
-    missing_numbers = _claim_numbers(claimed) - have_numbers
+    missing_numbers = _claim_numbers(text, own_titles) - have_numbers
     missing_names = _names(text, vocabulary) - have_names - vocabulary.people
-    contexts = _number_contexts(claimed)
+    contexts = _number_contexts(text)
     for extra in _nearby(cited, aliases, utterance_text, nearby, near_prefix):
         if not missing_numbers and not missing_names:
             break
@@ -340,76 +334,54 @@ def _word_pairs(text: str) -> dict[int, tuple[str, str]]:
     row; a space, a hyphen or an underscore (a file name's space) does not."""
     return {
         i: (_base(a.group(0)), _base(b.group(0)))
-        for i, (a, b) in enumerate(pairwise(_TITLE_WORD.finditer(text)))
+        for i, (a, b) in enumerate(pairwise(_WORD.finditer(text)))
         if _IN_A_ROW.fullmatch(text, a.end(), b.start())
     }
 
 
-def _has_digit(word: str) -> bool:
-    return any(c.isdigit() for c in word)
-
-
-def _numbered_name(word: str) -> bool:
-    """A word that begins with a letter and holds digits ("Q3", "v2"); "30min" is an amount."""
-    return word[0].isalpha() and _has_digit(word)
-
-
 def _names_a_thing(word: str) -> bool:
-    """A content word that is no number, month or weekday: what a number in a title numbers."""
-    number = _has_digit(word) or word in _VALUES or word in _SCALES
-    return _is_content(word) and not number and not is_date_word(word)
+    """A content word that is no number, month or weekday."""
+    number = word in _VALUES or word in _SCALES or any(c.isdigit() for c in word)
+    return _is_content(word) and not number and not is_date_word(_base(word))
 
 
-def _number_words(words: Sequence[str]) -> list[range]:
-    """Where each number stands in `words`: "27001", "q3", "two hundred and forty", "2 hundred"."""
-    found: list[range] = []
-    for i, word in enumerate(words):
-        spelled = word in _VALUES or word in _SCALES
-        if spelled and found:
-            last = found[-1][-1]
-            if _has_digit(words[last]):
-                goes_on = i == last + 1 and word in _SCALES
-            else:
-                goes_on = all(w == "and" for w in words[last + 1 : i])
-            if goes_on:
-                found[-1] = range(found[-1][0], i + 1)
-                continue
-        if spelled or _NUMBER.fullmatch(word) or _numbered_name(word):
-            found.append(range(i, i + 1))
-    return found
-
-
-def _without_named_numbers(text: str, titles: Sequence[str]) -> str:
-    """The text with each number that only names one of the `titles` crossed out. It is inside two
-    or more of the title's words that the text repeats in a row, right after a word that names a
-    thing ("version two", "ISO 27001"), or, when it is in a word of its own like "Q3" or "v2", with
-    such a word on either side ("Q3 roadmap", "API v2"). Everything else is something the text
-    says: a count ("in two weeks"), a date ("March 2026", "2 May"), a quarter ("in Q3"), an amount
-    ("45k"), and a number that goes on outside the title's words ("version two hundred")."""
-    text = _expand_thousands(text)  # "45k" is an amount here, as it is where numbers are read
-    titles = [_expand_thousands(_AMOUNT.sub(" · ", title)) for title in titles]
+def _title_numbers(text: str, words: Sequence[str], titles: Sequence[str]) -> set[int]:
+    """The positions of the number words that only name a title: the text repeats in a row the
+    title's words around the number, with one that names a thing right before it and two in all
+    ("Payments API version two"). Fewer can be an ordinary claim ("for phase two", "in two weeks"),
+    and a number that goes on outside the title's words ("version two hundred") is another one."""
     title_pairs = {pair for title in titles for pair in _word_pairs(title).values()}
-    pairs = _word_pairs(text)
-    repeated = {i for i, pair in pairs.items() if pair in title_pairs}  # words i and i + 1
-    found = list(_TITLE_WORD.finditer(text))
-    words = [_base(match.group(0)) for match in found]
-    for number in _number_words(words):
-        first, last = number[0], number[-1]
-        after = first - 1 in repeated and _names_a_thing(words[first - 1])
-        before = first in repeated and _names_a_thing(words[first + 1])
-        named = after or (_numbered_name(words[first]) and before)
-        a_date = last in pairs and is_date_word(pairs[last][1])
-        if named and not a_date and repeated.issuperset(range(first, last)):
-            start, end = found[first].start(), found[last].end()
-            # with a word as long, so what stands around it is never read as one number
-            text = f"{text[:start]}{'x' * (end - start)}{text[end:]}"
-    return text
+    repeated = {i for i, pair in _word_pairs(text).items() if pair in title_pairs}
+    numbers: list[list[int]] = []  # each spelled-out number's words, as `_spoken_numbers` reads it
+    for i, word in enumerate(words):
+        if word not in _VALUES and word not in _SCALES:
+            continue
+        if numbers and all(w == "and" for w in words[numbers[-1][-1] + 1 : i]):
+            numbers[-1].append(i)
+        else:
+            numbers.append([i])
+    named: set[int] = set()
+    for number in numbers:
+        start, end = number[0] - 1, number[-1]
+        if not repeated.issuperset(range(start, end)) or not _names_a_thing(words[start]):
+            continue
+        while start - 1 in repeated:
+            start -= 1
+        while end in repeated:
+            end += 1
+        if sum(_names_a_thing(word) for word in words[start : end + 1]) >= 2:
+            named.update(number)
+    return named
 
 
-def _claim_numbers(text: str) -> set[str]:
-    """The numbers a claim must find in what it cites."""
+def _claim_numbers(text: str, titles: Sequence[str] = ()) -> set[str]:
+    """The numbers a claim must find in what it cites, without those that only name one of the
+    cited `titles`. A title's digits are never read, so written numbers are always needed."""
     numbers = {_norm_number(n) for n in _NUMBER.findall(_expand_thousands(text))}
     words = [w.lower() for w in _WORD.findall(text)]
+    if titles:
+        named = _title_numbers(text, words, titles)
+        words = ["" if i in named else word for i, word in enumerate(words)]
     return numbers | _spoken_numbers(words, lone_ambiguous=False)
 
 

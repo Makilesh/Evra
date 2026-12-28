@@ -533,21 +533,10 @@ def titled_verdict(text: str, title: str, *citations: str) -> str:
     ("title", "text"),
     [
         ("Payments API version two", "The Payments API allows three requests at once."),
-        ("Payments API version two", "Version two of the API allows three requests at once."),
-        ("payments_api-version_two", "Version two of the API allows three requests at once."),
-        ("Phase twenty-one", "In phase twenty one the API allows three requests."),
-        ("Rollout · Phase two", "In phase two the API allows three requests at once."),
-        # digits by the same rule, a written number read whole
-        ("API version 2", "API version 2 allows three requests."),
-        ("ISO 27001 policy", "Under the ISO 27001 policy the API allows three requests."),
-        ("Rollout_phase-2", "In rollout phase 2 the API allows three requests at once."),
-        ("Release 2.1 notes", "Release 2.1 of the API allows three requests."),
-        # a word that begins with a letter and holds digits, with the content word beside it
-        ("Q4 roadmap", "The Q4 roadmap says the API allows three requests."),
-        ("Payments API v2", "The Payments API v2 allows three requests at once."),
-        ("Payments API v2.1", "The Payments API v2.1 allows three requests at once."),
-        ("H1 plan", "The H1 plan says the API allows three requests."),
-        ("Y2K plan", "The Y2K plan says the API allows three requests."),
+        ("Payments API version two", "The Payments API version two allows three requests."),
+        ("payments_api-version_two", "The API version two allows three requests at once."),
+        ("Phase twenty-one plan", "The phase twenty one plan of the API allows three requests."),
+        ("Rollout · Phase two plan", "In the phase two plan the API allows three requests."),
     ],
 )
 def test_a_title_backs_its_own_name(title: str, text: str) -> None:
@@ -568,41 +557,23 @@ def test_a_title_backs_its_own_name(title: str, text: str) -> None:
         ("The two plans", "The two API requests are allowed at once."),
         ("Two requests", "The API allows two requests at once."),
         ("Two requests", "Two requests are allowed by the API at once."),
-        # digits: another order, a count, or the same value said again outside the name
-        ("Services agreement 2026", "The 2026 Services agreement allows three API requests."),
-        ("40 dollars", "The API requests are 40 dollars."),
+        ("Give clients two", "Give clients two hundred API requests."),
+        # a noun and its number alone are an ordinary claim: a name has two content words
+        ("Phase two plan", "The API requests are for phase two."),
+        ("Payments API version two", "Version two of the API allows three requests at once."),
+        ("The plan for phase two", "The API requests are for phase two."),
+        # and a date or another number is not one of them, nor what the number stands after
+        ("Friday phase two", "The API requests of Friday phase two."),
+        ("Phase two Q3", "The API requests of phase two Q3."),
+        ("Launch plan March two", "The API launch plan March two."),
+        # digits back nothing, however much of the title is repeated
+        ("ISO 27001 policy", "Under the ISO 27001 policy the API allows three requests."),
+        ("Payments API version 2", "The Payments API version 2 allows three requests."),
+        ("Payments API v2", "The Payments API v2 allows three requests at once."),
+        ("Q4 roadmap", "The Q4 roadmap says the API allows three requests."),
+        ("Launch budget 45k", "The launch budget 45k allows the API three requests."),
+        ("Services agreement 2026", "The Services agreement 2026 allows three API requests."),
         ("Section 40", "The API allows 40 requests."),
-        ("Version 2 · Requests", "The API allows 2 requests at once."),
-        ("API version 2", "The API allows three requests, retried 2 times."),
-        ("API version 2", "API version 2 allows 2 requests at once."),
-        ("Payments API v2", "The API allows three requests, retried 2 times."),
-        ("Payments API v2", "The Payments API v2 allows 2 requests at once."),
-        ("Payments API v2", "One and v2 two API requests."),  # not 1 + 2, the passage's 3
-        # a quarter, a half or a version on its own is something the point says
-        ("Payments API v2.1", "V2.1 of the API allows three requests at once."),
-        ("H1 plan", "The API allows three requests in H1."),
-        ("Launch in Q4", "The API requests launch in Q4."),
-        # beside a date or another number it is no name either, and nor is a date
-        ("Q4 March plan", "The Q4 March API allows three requests."),
-        ("Q4 2026 roadmap", "The Q4 2026 roadmap says the API allows three requests."),
-        ("Price list 2 May", "The price list 2 May allows three API requests."),
-        ("Prices May 2026", "The API prices may 2026 requests."),
-        ("Standup Friday 13", "The API standup friday 13 allows three requests."),
-        # another number, or an amount
-        ("API version 2", "API version 2.5 allows three requests."),
-        ("API version 2", "The API version 2,000 requests."),
-        ("API version 2", "The API version 2 hundred requests."),
-        ("API version 2", "The API version 2 k requests."),
-        ("API v2", "API v2.5 allows three requests."),
-        ("API v2.1", "API v2 allows three requests."),
-        ("API 27001 2022", "The API 27001 2022 allows three requests."),
-        ("Budget 40k", "The API allows 40k requests at once."),
-        # a word that begins with a digit is an amount, alone or in a row with the word before it
-        ("Answer 30min", "The API allows three requests every 30min."),
-        ("Answer within 30min", "The API allows three requests within 30min."),
-        ("API 5G guide", "The API 5G guide allows three requests."),
-        ("Budget 45k", "The Budget 45k allows the API three requests."),
-        ("Budget 45 k", "The Budget 45k allows the API three requests."),
     ],
 )
 def test_a_title_backs_no_other_number(title: str, text: str) -> None:
