@@ -1,0 +1,122 @@
+# Answers from a meeting and a document together (design)
+
+Status: a fix, asked for by the owner on 2026-12-29 after the Phase 2 bake-off. The approach and
+every number here are my call, marked *(my call)*, from the evidence in §2.
+
+## 1. Why
+
+On the 40-question documents set (gemma4:12b) 35 questions were answered, 2 came back unchecked
+and 3 not found. Three things were wrong inside those numbers:
+
+- points were dropped from answers that need a meeting and a document (c02 2, c04 1, c05 1), and
+  from one that needs a document alone (d09 1);
+- d10 and x05 went to General, because the plan call does not know which documents exist;
+- x02 asks for a price no document gives and got another product's price, stated as the answer.
+
+## 2. Causes, from the evidence
+
+`tools/bakeoff_documents.py --answers … --save` now keeps each dropped point, the reason, the plan,
+the note scores and the evidence. A full run on 2026-12-29 gave the same 35 / 2 / 3.
+
+| Question | What the check said | Cause |
+| --- | --- | --- |
+| c02, d09 | `name_not_cited` | The point names the document ("The Tallyfern team plan is 40 dollars…"). The passage does not say "Tallyfern"; only the file name does, and the check reads the passage's text alone. The point was right. |
+| c04, c05 | `unsupported` | The dropped point was "The documents do not say who is writing the runbook". The check was right. The meeting that says it never reached the model. |
+| c04 | | The topic bar reads the whole question. Half of it is about a document, so no note line covers enough of it: 0.62 against 0.85. The meeting half alone scores 0.94. The 47 minutes are also only in the transcript, not in the note. |
+| c05 | | The plan named the wrong meeting (m7), and a plan's meeting numbers are a hard filter. Over every meeting the right one (m3) scores 1.00. |
+| d10, x05 | | The plan prompt lists labels, meetings and rows. "Tallyfern" is in none of them, so the question looks general. |
+| x02 | nothing | Every point was true of the passage it cited. Nothing said that the passage must be about what was asked. |
+
+The bar exists so that a topic no note covers costs no model call. When passages were found the
+call is made anyway, so there the bar saves nothing and can only hide the meeting half.
+
+## 3. Goals, non-goals, anti-goals
+
+Goals
+- A question with a meeting half and a document half is answered from both.
+- A true point is not dropped for naming the document it cites.
+- A question one of the owner's documents covers is never sent to General.
+- A near miss (another plan, another agreement) gives "not found".
+
+Non-goals
+- Questions with no document Ready: their evidence, their prompts and their answers do not change,
+  byte for byte. The bar stays 0.85 (0.5 by words).
+- Checking in code that an answer is about what was asked: the prompt says it, the bake-off
+  measures it.
+- Splitting a question into several model calls.
+
+Anti-goals
+- Loosening the check. No threshold in `notes/validate.py` changes.
+- A document's name in a log at any level above DEBUG.
+
+## 4. Approaches
+
+- **A. Send every note whenever passages were found.** The least code, but about 4,000 more tokens
+  in every document question, and notes about other subjects beside each passage.
+- **B. Ask about each part of the question (chosen).** When passages were found and the whole
+  question misses the bar, each of its parts is held to the same bar. Costs one more embedding
+  call, only then.
+- **C. Have the plan call split the question.** The most general, but it changes the plan's schema
+  for every question, including those with no document.
+
+*(My call: B.)* Tried as a patch on c01, c02, c04, c05 and c07 it dropped nothing, and both halves
+were answered in all of them that need both.
+
+## 5. Design
+
+### 5.1 The check reads a passage's document name and heading
+In `with_passages`, the text the check reads for a `d:k` alias is the file's name without its
+extension, then the heading, then the passage's text. Digits are taken out of the name and the
+heading, so a number is still backed only by the passage itself ("slide 40", "2026 plan"). What
+the model is sent does not change.
+
+### 5.2 The meeting half
+Only when passages were found, only for a topic (not a detail, whose lines have no bar), and only
+when the whole question misses the bar in the plan's scope:
+
+1. Split the question into parts: at a sentence end, and before "and" or "but" when a question word
+   or a helper verb follows ("…, and what credit does…"). A part shorter than three words is left
+   out. One part means the question is not split.
+2. Hold each part to the bar in the plan's scope. The first that passes gives the evidence.
+3. If none does and the scope came only from the plan's meeting numbers (no date, no person), hold
+   the whole question and then each part to the bar over every meeting. A date or a person is the
+   owner's own word and is never widened.
+4. A part that passes brings its notes, and beside them the best lines for that part, from up to
+   three meetings (`DETAIL_MEETINGS`), so a fact only the transcript holds is there. Lines take at
+   most 2,400 tokens (`PART_LINES_TOKENS`) and come out of what the passages leave of
+   `EVIDENCE_TOKENS`; the notes get the rest. The total never passes `EVIDENCE_TOKENS`.
+5. One meeting has one number: a `<lines>` block is headed with the same `m:k` as the meeting's
+   `<notes>` block, or the next free number when its note did not fit.
+6. The nearby rule holds for lines whenever the evidence has any, and never for notes or passages.
+
+If no part passes, the passages stand alone, as today.
+
+### 5.3 The planner knows the documents
+When at least one document is Ready the plan call's last message gains, after `<rows>`, a
+`<documents>` block with the Ready documents' names, newest first, and after A14 a short part, A26:
+documents are searched beside the meetings; a question one of them could answer is topic or detail,
+never general; a document is not a meeting, so it never puts a number in "meetings".
+
+Names are data: one line each, made inert as titles are, cut at 80 characters, and at most 600
+tokens in all (`DOCUMENT_NAMES_TOKENS`), the rest counted in a last line ("… and 12 more"). With no
+document Ready the message is byte for byte what it is now, and so is its version string. If the
+names cannot be read, the plan is made without them.
+
+### 5.4 Answer what was asked
+A25 becomes `a25-v2` with two more rules: answer about exactly what the question names, and leave
+out a fact about another plan, product or agreement ("found" is false when nothing else answers);
+and write no point that only says something is missing.
+
+## 6. Measuring
+
+- All 40 questions, before and after, each kept point judged by hand against what it cites.
+- 24 new questions, written by an agent that saw only the documents and the meetings, never a
+  result, and run once the code is final. They are reported apart, and nothing is tuned on them.
+- The planner's own set (`bakeoff_assistant.py --plans`), without documents (must not change) and
+  with the four documents' names present (must not get worse).
+- Latency, with nothing else running.
+
+## 7. Done when
+
+Every check passes, §6 is measured and in DECISIONS.md, and no question that was right before is
+wrong after, or the entry says which and why.
