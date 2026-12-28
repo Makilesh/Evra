@@ -68,7 +68,7 @@ class SpeechSegmenter:
     Frames arrive contiguous from the pipeline, so the VAD's sample count maps straight onto
     the meeting timeline (offset by the channel's first frame index). Speech that runs longer
     than `max_speech_s` without a pause is cut there (flushing the VAD closes the segment and
-    detection carries on — verified with sherpa-onnx 1.13.8). Segment audio comes from the
+    detection carries on — verified with sherpa-onnx 2.0.4). Segment audio comes from the
     int16 history, and pre-roll never reaches back into the previous segment.
     """
 
