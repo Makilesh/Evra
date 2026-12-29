@@ -1,8 +1,8 @@
 """Evra's voices: downloaded when the owner asks, one chosen, each heard as a short sample.
 
 The window hears `voice.state` (the whole state, whenever it changes) and `voice.failed` (a
-sample that could not be heard). A sample is made in the voice worker and played on a thread of
-its own.
+sample that could not be heard), which comes after the state that ends the sample. A sample is
+made in the voice worker and played on a thread of its own.
 
 Nothing may sound while a microphone opens, and no sound stream may be open while devices are
 listed again (that frees it under the player). `hushed()` gives the meeting service such a
@@ -16,6 +16,7 @@ wants quiet asks until the sample's thread has left the player.
 
 from __future__ import annotations
 
+import ssl
 import tarfile
 import threading
 import time
@@ -116,6 +117,7 @@ class VoiceService:
         self._told_progress = 0.0
         self._announcing = False
         self._changed = False
+        self._failure: tuple[int, str] | None = None  # a turn and why, still to be told
 
         self._making = threading.Lock()  # one sample is made at a time; guards _made
         self._made: dict[str, Speech] = {}
@@ -209,9 +211,9 @@ class VoiceService:
 
     # --- quiet ---------------------------------------------------------------------------
 
-    def quiet(self, within_s: float = QUIET_S) -> None:
-        """Stop the sample and wait until none sounds or is about to. One still being made is
-        dropped, not waited for."""
+    def quiet(self, within_s: float = QUIET_S) -> bool:
+        """Stop the sample and wait until none sounds or is about to: False if one still does.
+        One still being made is dropped, not waited for."""
         with self._lock:
             self._turn += 1
             turn, was_playing, self._playing = self._turn, self._playing, ""
@@ -220,16 +222,16 @@ class VoiceService:
             self._announce()
         if not silent:
             log.warning("voice_not_quiet", seconds=within_s)
+        return silent
 
     @contextmanager
-    def hushed(self) -> Iterator[None]:
-        """No sample sounds, and none can start, until this ends."""
+    def hushed(self) -> Iterator[bool]:
+        """No sample can start until this ends, and none sounds: False if one still does."""
         with self._lock:
             self._hushing += 1
             self._hushes += 1
         try:
-            self.quiet()
-            yield
+            yield self.quiet()
         finally:
             with self._lock:
                 self._hushing -= 1
@@ -240,6 +242,7 @@ class VoiceService:
         until = time.monotonic() + CLOSE_S
         with self._lock:
             self._closing = True
+            self._turn += 1  # a sample waiting for its voice would start the worker again
             self._download_stop.set()
             downloading = self._download_thread
         self._idle_stop.set()
@@ -268,10 +271,10 @@ class VoiceService:
             if self._turn != turn:  # stopped, or another voice is on: this one says nothing
                 return
             self._playing = ""
-        self._announce()
+            self._failure = (turn, failed) if failed else None
         if failed:
             log.info("voice_not_heard", reason=failed)
-            self._emit("voice.failed", {"reason": failed})
+        self._announce()
 
     def _speech(self, voice: Voice, turn: int) -> Speech | None:
         """The voice's sample, made once and kept; None when its turn passed while it waited."""
@@ -375,7 +378,8 @@ class VoiceService:
 
     def _announce(self) -> None:
         """Send the whole state. Only one thread sends at a time, and it sends again when
-        something changed meanwhile, so the last state the window hears is the true one."""
+        something changed meanwhile, so the last state the window hears is the true one. A
+        failure follows the state that ends its sample, unless a newer press took over."""
         with self._lock:
             self._changed = True
             if self._announcing:
@@ -387,7 +391,17 @@ class VoiceService:
                     self._announcing = False
                     return
                 self._changed = False
-            self._emit("voice.state", self.state())
+                failure, self._failure = self._failure, None
+            try:
+                self._emit("voice.state", self.state())
+                if failure is not None:
+                    turn, reason = failure
+                    with self._lock:
+                        latest = self._turn == turn
+                    if latest:
+                        self._emit("voice.failed", {"reason": reason})
+            except Exception as exc:  # one lost state must not silence the later ones
+                log.warning("voice_state_not_sent", error=type(exc).__name__)
 
     def _unload_when_idle(self) -> None:
         """Let the voice worker free its memory while nothing is said (BUILD.md §4.2)."""
@@ -404,6 +418,7 @@ def _reason(exc: Exception) -> Reason:
         return "disk"
     if isinstance(exc, ModelError | tarfile.TarError | EOFError):  # a wrong or cut-short file
         return "checksum"
-    if isinstance(exc, urllib.error.HTTPError | PermissionError):  # the internet is there
+    if isinstance(exc, urllib.error.HTTPError):  # a URLError, but the internet is there
         return "error"
-    return "offline" if isinstance(exc, OSError) else "error"
+    network = urllib.error.URLError | TimeoutError | ConnectionError | ssl.SSLError
+    return "offline" if isinstance(exc, network) else "error"

@@ -205,7 +205,7 @@ def make(
     slot: JobSlot | None = None,
     settings: Settings | None = None,
     mic_check_for: Callable[[Callable[[float], None]], Any] | None = None,
-    hush: Callable[[], AbstractContextManager[None]] | None = None,
+    hush: Callable[[], AbstractContextManager[bool]] | None = None,
     mic_lister: Callable[[], MicList] | None = None,
     device_refresher: Callable[[], None] | None = None,
     **kit: Any,
@@ -821,15 +821,16 @@ def test_web_answers_are_saved_without_losing_other_settings(tmp_path: Path) -> 
 class Hush:
     """Notes what the meeting service does while Evra's voice is held quiet."""
 
-    def __init__(self) -> None:
+    def __init__(self, quiet: bool = True) -> None:
+        self.quiet = quiet
         self.on = False
         self.times = 0
 
     @contextmanager
-    def __call__(self) -> Iterator[None]:
+    def __call__(self) -> Iterator[bool]:
         self.times += 1
         self.on = True
-        yield
+        yield self.quiet
         self.on = False
 
 
@@ -843,6 +844,25 @@ def test_the_voice_is_held_quiet_while_devices_are_listed_again(tmp_path: Path) 
     )
     service.list_mics()
     assert (seen, hush.on) == ([True], False)
+
+
+def test_devices_are_not_listed_again_under_a_voice_that_still_sounds(tmp_path: Path) -> None:
+    """That frees the stream it plays on. A list a little old will do, and a recording goes on."""
+    refreshed: list[bool] = []
+    service, events, _, _ = make(
+        tmp_path,
+        hush=Hush(quiet=False),
+        mic_lister=lambda: MicList("Array", ("Array",)),
+        device_refresher=lambda: refreshed.append(True),
+    )
+    with structlog.testing.capture_logs() as logs:
+        assert service.list_mics() == MicList("Array", ("Array",))
+    assert refreshed == []
+    assert [(e["event"], e["log_level"]) for e in logs] == [("devices_not_refreshed", "warning")]
+    assert service.start("")["ok"] is True
+    events.wait_for("transcript.utterance")
+    service.stop()
+    events.wait_for("note.ready")
 
 
 def test_the_voice_is_held_quiet_while_the_mic_check_opens(tmp_path: Path) -> None:
@@ -865,9 +885,9 @@ def test_a_recording_holds_the_voice_quiet_until_it_says_loading(tmp_path: Path)
     at_end: list[str] = []
 
     @contextmanager
-    def hush() -> Iterator[None]:
+    def hush() -> Iterator[bool]:
         at_start.append(service.state()["state"])  # and the service's lock is free
-        yield
+        yield True
         at_end.append(service.state()["state"])
 
     service, events, _, _ = make(tmp_path, hush=hush)

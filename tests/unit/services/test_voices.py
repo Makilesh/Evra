@@ -2,6 +2,7 @@
 made up too, and nothing is downloaded: `ensure` is injected."""
 
 import errno
+import ssl
 import tarfile
 import threading
 import time
@@ -138,6 +139,30 @@ def wait_until(look: Callable[[], Any]) -> Any:
         assert time.monotonic() < deadline, "it never came"
         threading.Event().wait(0.002)
     return found
+
+
+def wait_for_samples() -> None:
+    """Until every sample's thread has ended, whether it sounded or not."""
+    for thread in threading.enumerate():
+        if thread.name == "voice-sample":
+            thread.join(WAIT)
+            assert not thread.is_alive()
+
+
+class HeldEmit:
+    """The window's events, where the first state sent once `hold` is set waits for `go_on`."""
+
+    def __init__(self, events: Events) -> None:
+        self.events = events
+        self.hold = threading.Event()
+        self.held = threading.Event()
+        self.go_on = threading.Event()
+
+    def __call__(self, name: str, payload: Any) -> None:
+        if self.hold.is_set() and not self.held.is_set():
+            self.held.set()
+            assert self.go_on.wait(WAIT)
+        self.events(name, payload)
 
 
 def on_thread(run: Callable[[], object]) -> threading.Event:
@@ -282,12 +307,16 @@ def test_a_stopped_download_keeps_its_part_and_goes_on_later(tmp_path: Path) -> 
     [
         (urllib.error.URLError("no route"), "offline"),
         (TimeoutError("read"), "offline"),
+        (ConnectionResetError("cut off"), "offline"),
+        (ssl.SSLError("record layer failure"), "offline"),
         (DiskFull("full"), "disk"),
         (OSError(errno.ENOSPC, "full"), "disk"),
         (ModelError("failed its checksum"), "checksum"),
         (EOFError("archive cut short"), "checksum"),
         (tarfile.ReadError("not an archive"), "checksum"),
         (PermissionError("in use"), "error"),
+        (FileNotFoundError("the folder went"), "error"),
+        (OSError(errno.EIO, "the disk"), "error"),
         (urllib.error.HTTPError("u", 404, "gone", None, None), "error"),  # type: ignore[arg-type]
         (RuntimeError("odd"), "error"),
     ],
@@ -401,6 +430,64 @@ def test_no_speaker_and_a_broken_voice_are_told_apart(tmp_path: Path) -> None:
     wait_until(rig.heard)
 
 
+def fail_while_another_thread_tells(rig: Rig) -> tuple[HeldEmit, threading.Event]:
+    """Voice 1 fails while a state from before that is still being sent."""
+    emit = HeldEmit(rig.events)
+    rig.service._emit = emit
+    made = rig.voice.slow["voice-1"] = threading.Event()
+    rig.voice.error = RuntimeError("the worker died")
+    rig.service.play("voice-1")
+    assert rig.voice.making.wait(WAIT)
+    emit.hold.set()
+    told = on_thread(lambda: rig.service.set_voice("voice-3"))
+    assert emit.held.wait(WAIT)
+    made.set()
+    wait_for_samples()
+    return emit, told
+
+
+def test_a_failure_is_told_after_the_state_that_ends_its_sample(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    emit, told = fail_while_another_thread_tells(rig)
+    emit.go_on.set()
+    assert told.wait(WAIT)
+    seen = [(name, payload.get("playing")) for name, payload in rig.events.items]
+    assert seen[-2:] == [("voice.state", ""), ("voice.failed", None)]
+    assert rig.events.names().count("voice.failed") == 1
+
+
+def test_a_failure_is_not_told_once_a_newer_voice_is_pressed(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    emit, told = fail_while_another_thread_tells(rig)
+    rig.voice.error = None
+    assert rig.service.play("voice-2") == {"ok": True}
+    emit.go_on.set()
+    assert told.wait(WAIT)
+    wait_until(lambda: rig.heard() and rig.states()[-1]["playing"] == "")
+    wait_for_samples()
+    assert rig.heard() == [2] and "voice.failed" not in rig.events.names()
+
+
+@pytest.mark.parametrize("broken", ["_emit", "_settings"])
+def test_a_state_that_cannot_be_sent_does_not_stop_the_later_ones(
+    tmp_path: Path, broken: str
+) -> None:
+    rig = Rig(tmp_path)
+    works = getattr(rig.service, broken)
+
+    def breaks(*_: Any) -> Any:
+        raise RuntimeError("Voice 3")
+
+    setattr(rig.service, broken, breaks)
+    with structlog.testing.capture_logs() as logs:
+        assert rig.service.set_voice("voice-3") == {"ok": True}
+    assert "voice_state_not_sent" in [entry["event"] for entry in logs]
+    assert "Voice 3" not in repr(logs)
+    setattr(rig.service, broken, works)
+    rig.service.set_voice("voice-2")
+    assert [state["voice"] for state in rig.states()] == ["voice-2"]
+
+
 def test_a_stop_just_before_the_player_starts_still_wins(tmp_path: Path) -> None:
     """The player forgets a stop that comes before it has begun, so the service asks again."""
     rig = Rig(tmp_path)
@@ -438,7 +525,8 @@ def test_while_hushed_nothing_sounds_and_nothing_starts(tmp_path: Path) -> None:
     rig.speaker.holds_at = 1
     rig.service.play("voice-1")
     assert rig.speaker.held.wait(WAIT)
-    with rig.service.hushed():
+    with rig.service.hushed() as quiet:
+        assert quiet is True
         assert not rig.player.playing and rig.speaker.streams[0].closed
         assert rig.service.play("voice-2") == {"ok": False, "reason": "recording"}
         with rig.service.hushed():
@@ -479,7 +567,8 @@ def test_a_player_that_never_goes_quiet_holds_nothing_up_for_long(tmp_path: Path
     rig.service.play("voice-1")
     assert player.asked.wait(WAIT)
     before = time.monotonic()
-    with structlog.testing.capture_logs() as logs, rig.service.hushed():
+    with structlog.testing.capture_logs() as logs, rig.service.hushed() as quiet:
+        assert quiet is False
         assert 1.9 <= time.monotonic() - before < 4
     assert [entry["event"] for entry in logs] == ["voice_not_quiet"]
     player.gate.set()
@@ -568,7 +657,27 @@ def test_closing_does_not_wait_for_a_voice_being_made(tmp_path: Path) -> None:
     assert time.monotonic() - before < 2
     made.set()
     held.set()
+    wait_for_samples()
     assert rig.heard() == [] and "voice.failed" not in rig.events.names()
+
+
+def test_no_voice_is_made_once_closing(tmp_path: Path) -> None:
+    """A sample waits for the one being made, and stopping the worker ends that one."""
+    rig = Rig(tmp_path)
+    made = rig.voice.slow["voice-1"] = threading.Event()
+    rig.service.play("voice-1")
+    assert rig.voice.making.wait(WAIT)
+    rig.service.play("voice-2")
+    rig.voice.stop = made.set  # type: ignore[method-assign]
+    quiet = rig.service.quiet
+
+    def late_quiet(within_s: float) -> None:
+        wait_for_samples()
+        quiet(within_s)
+
+    rig.service.quiet = late_quiet  # type: ignore[method-assign, assignment]
+    rig.service.shutdown()
+    assert [voice for _, voice in rig.voice.said] == ["voice-1"]
 
 
 def test_the_worker_is_let_go_when_idle(tmp_path: Path) -> None:

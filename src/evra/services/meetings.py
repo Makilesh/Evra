@@ -104,7 +104,7 @@ class MeetingService:
         idle_check_s: float = 60.0,
         slot: JobSlot | None = None,
         mic_check_for: Callable[[LevelListener], MicChecker] = _mic_check,
-        hush: Callable[[], AbstractContextManager[None]] = nullcontext,
+        hush: Callable[[], AbstractContextManager[bool]] = lambda: nullcontext(True),
     ) -> None:
         self._paths = paths
         self._settings = settings
@@ -116,7 +116,7 @@ class MeetingService:
         self._list_mics = mic_lister
         self._refresh_devices = device_refresher
         # Evra's own voice is quiet while this is held: always taken before the lock below,
-        # since it waits for a sample to end
+        # since it waits for a sample to end. It says whether the voice did go quiet
         self._hush = hush
         self._lock = threading.Lock()
         self._settings_lock = threading.Lock()
@@ -188,13 +188,17 @@ class MeetingService:
     def list_mics(self) -> MicList:
         """The mics as they are now. Devices are enumerated again only while nothing records
         and no mic is being checked: re-enumerating closes open streams, so the lock keeps a
-        Record from starting meanwhile, and the hush keeps Evra's voice from sounding."""
-        with self._hush(), self._lock:
+        Record from starting meanwhile, and the hush keeps Evra's voice from sounding. Should
+        the voice sound on, the list may be a little old: better than freeing its stream."""
+        with self._hush() as quiet, self._lock:
             if self._state == "idle" and not self._closing and not self._mic_check.running:
-                try:
-                    self._refresh_devices()
-                except Exception as exc:
-                    log.warning("devices_not_refreshed", error=type(exc).__name__)
+                if quiet:
+                    try:
+                        self._refresh_devices()
+                    except Exception as exc:
+                        log.warning("devices_not_refreshed", error=type(exc).__name__)
+                else:
+                    log.warning("devices_not_refreshed", error="voice_not_quiet")
         return self._list_mics()
 
     # --- the welcome card's mic check ------------------------------------------------------
