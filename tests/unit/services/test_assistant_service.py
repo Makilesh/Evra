@@ -249,6 +249,30 @@ def test_regenerate_only_the_last_general_answer(h: Harness) -> None:
     assert service.regenerate(answer["id"], "again") == INVALID
 
 
+def test_a_spoken_answer_given_again_is_a_typed_one(h: Harness) -> None:
+    """So the window no longer calls it spoken, and a restart in the middle fails it as typed."""
+    _, ids = h.chat("general", "Pune", [("Should I move?", "Said half.")])
+    conn = connect(h.paths.db_path)
+    ChatStore(conn).update(ids[-1], state="cut", spoken_ms=700)
+    conn.close()
+    redo = h.service(Fake(streams=["Written."])).regenerate(ids[-1], "again")
+    assert (redo["answer"]["state"], redo["answer"]["spoken"]) == ("asking", False)
+    h.ended()
+    assert h.last(ids[-1])["spoken"] is False
+
+
+def test_continue_chat_stores_no_answer_for_a_skipped_one(h: Harness) -> None:
+    chat_id, ids = h.chat("general", "Pune", [("Rent.", "How much?"), ("A lot.", "")])
+    conn = connect(h.paths.db_path)
+    ChatStore(conn).update(ids[-1], state="skipped", spoken_ms=0)
+    conn.close()
+    new = h.service(Fake()).continue_chat(chat_id)["chat"]
+    conn = connect(h.paths.db_path)
+    summary = ChatStore(conn).get(new["id"]).summary
+    conn.close()
+    assert summary == "Question: Rent.\nAnswer: How much?\n\nQuestion: A lot."
+
+
 def test_general_once_in_my_meetings_is_kept_as_general(h: Harness) -> None:
     """`/general …` in a My meetings chat answers in General, once: its answer is General's
     from the start, so My meetings' history leaves it out (it is not evidence)."""

@@ -489,3 +489,11 @@ it("prepare warms the model for the mode, and a failed warm-up stays quiet", asy
   await waitFor(() => expect(prepare_assistant).toHaveBeenCalledTimes(2));
   expect(prepare_assistant.mock.calls).toEqual([["general"], ["meetings"]]);
 });
+
+it.each(["cut", "skipped"] as const)("a talk's %s answer is over: it stays as it landed", async (state) => {
+  const { result } = await opened({});
+  const landed = { ...STREAMING, state, stage: null, text: state === "cut" ? "Reci" : "", seq: 0 };
+  act(() => updated(landed));
+  act(() => result.current.stop("a1"));
+  expect(shown(result)).toEqual(landed);
+});

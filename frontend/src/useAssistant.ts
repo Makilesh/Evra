@@ -28,7 +28,7 @@ import {
 /** A chat deleted shows so, with Undo, this long before it goes (as a tick does). */
 const REMOVE_HOLD_MS = 5_000;
 
-const FINAL: ReadonlySet<MessageState> = new Set(["answered", "not_found", "unchecked", "stopped", "failed", "removed"]);
+const FINAL: ReadonlySet<MessageState> = new Set(["answered", "not_found", "unchecked", "stopped", "failed", "removed", "cut", "skipped"]);
 
 /** Over: stored, stopped or failed. Until then (sent, asking, streaming) a message is live. */
 export function isFinal(message: ChatMessage): boolean {

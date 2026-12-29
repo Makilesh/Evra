@@ -46,8 +46,8 @@ def _tables(conn: sqlite3.Connection) -> set[str]:
 
 def test_fresh_database_gets_phase1_schema(tmp_path: Path) -> None:
     conn = connect(tmp_path / "evra.db")
-    assert migrate(conn) == 7
-    assert current_version(conn) == 7
+    assert migrate(conn) == 8
+    assert current_version(conn) == 8
     assert _tables(conn) == EXPECTED_TABLES
     indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
     assert {
@@ -63,7 +63,7 @@ def test_fresh_database_gets_phase1_schema(tmp_path: Path) -> None:
 
 def test_migrations_through_0005(tmp_path: Path) -> None:
     conn = connect(tmp_path / "evra.db")
-    assert migrate(conn) == 7
+    assert migrate(conn) == 8
     columns = {r["name"] for r in conn.execute("PRAGMA table_info(action_item)")}
     assert "due_on" in columns
     conn.execute(
@@ -101,15 +101,58 @@ def test_a_note_saved_before_0006_reads_as_complete(tmp_path: Path) -> None:
         " prompt_version, template, transcript_version_id, dropped_claims, is_current)"
         " VALUES ('g1', 'm1', 1, 'ollama', 'gemma4:12b', 'a0-v1', 'one_on_one', 'v1', 2, 1)"
     )
-    assert migrate(conn) == 7
+    assert migrate(conn) == 8
     note = NoteStore(conn).current_note("m1")
     assert note is not None and (note.dropped_claims, note.missing) == (2, Missing())
+
+
+def test_0008_keeps_every_chat_as_typed(tmp_path: Path) -> None:
+    """0008 adds how long a message was spoken; one from before it was typed (NULL)."""
+    from evra.store.chats import ChatStore
+
+    conn = connect(tmp_path / "evra.db")
+    migrate(conn, bundled_migrations()[:7])
+    conn.execute(
+        "INSERT INTO meeting (id, title, started_at, mode, situation, template, state,"
+        " created_at, updated_at) VALUES ('m1', 't', 1, 'one_on_one', 'x', 'x', 'ready', 1, 1)"
+    )
+    conn.execute(
+        "INSERT INTO conversation (id, created_at, updated_at, title, mode)"
+        " VALUES ('c1', 1, 1, 'q', 'general')"
+    )
+    conn.executemany(
+        "INSERT INTO message (id, conversation_id, position, created_at, role, mode, state, text,"
+        " answer_json) VALUES (?, 'c1', ?, 1, ?, ?, ?, ?, ?)",
+        [
+            ("q1", 0, "user", "meetings", "sent", "who?", None),
+            ("a1", 1, "assistant", "meetings", "answered", "", '{"points":[{"text":"Priya"}]}'),
+            ("q2", 2, "user", "general", "sent", "news?", None),
+            ("a2", 3, "assistant", "general", "answered", "Rain [1].", '{"sources":[{"n":1}]}'),
+        ],
+    )
+    conn.execute("INSERT INTO message_meeting (message_id, meeting_id) VALUES ('a1', 'm1')")
+    before = [dict(r) for r in conn.execute("SELECT * FROM message ORDER BY position")]
+    others = "SELECT name, sql FROM sqlite_master WHERE name != 'message' ORDER BY name"
+    schema = [tuple(r) for r in conn.execute(others)]
+
+    assert migrate(conn) == 8
+
+    after = [dict(r) for r in conn.execute("SELECT * FROM message ORDER BY position")]
+    assert after == [{**row, "spoken_ms": None} for row in before]
+    assert [tuple(r) for r in conn.execute(others)] == schema  # indexes and triggers too
+    messages = ChatStore(conn).messages("c1")
+    assert [m.spoken_ms for m in messages] == [None] * 4
+    assert messages[1].meeting_ids == ("m1",) and messages[3].answer == {"sources": [{"n": 1}]}
+    conn.execute("DELETE FROM meeting WHERE id = 'm1'")
+    assert ChatStore(conn).message("a1").state == "removed"
+    conn.execute("DELETE FROM conversation WHERE id = 'c1'")
+    assert conn.execute("SELECT COUNT(*) FROM message").fetchone()[0] == 0
 
 
 def test_migrate_is_idempotent(tmp_path: Path) -> None:
     conn = connect(tmp_path / "evra.db")
     migrate(conn)
-    assert migrate(conn) == 7
+    assert migrate(conn) == 8
 
 
 def test_connection_pragmas(tmp_path: Path) -> None:

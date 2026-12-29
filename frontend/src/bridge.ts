@@ -261,7 +261,8 @@ export interface QuestionUpdated {
 // (a stage, Stop, the stored outcome), then `chats.changed` once its reply is over.
 
 export type ChatMode = "meetings" | "general";
-/** Final: answered, not_found, unchecked, stopped, failed, removed. Live: sent, asking, streaming. */
+/** Final: answered, not_found, unchecked, stopped, failed, removed, and a talk's cut (off) and
+ *  skipped (before any sound). Live: sent, asking, streaming. */
 export type MessageState =
   | "sent"
   | "asking"
@@ -271,7 +272,9 @@ export type MessageState =
   | "unchecked"
   | "stopped"
   | "failed"
-  | "removed";
+  | "removed"
+  | "cut"
+  | "skipped";
 export type AnswerKind = "list" | "topic" | "detail" | "catchup" | "general" | "ask_back" | "decline" | "answer";
 /** Why Python did not take a question: bad input, a recording or a note being written, another
  *  reply (`busy_chat` names its chat; none when the Ask tab's question holds the slot), no such

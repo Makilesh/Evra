@@ -179,6 +179,42 @@ def test_interrupted_marks_asking_and_streaming(conn: sqlite3.Connection) -> Non
     assert store.interrupted() == 0
 
 
+def test_spoken_ms_is_kept(chats: Chats) -> None:
+    chat = chats.create(mode="general", title="t")
+    typed = chats.add(chat.id, role="user", mode="general", state="sent", text="typed")
+    said = chats.add(
+        chat.id, role="user", mode="general", state="sent", text="said", spoken_ms=1200
+    )
+    answer = chats.add(chat.id, role="assistant", mode="general", state="asking", spoken_ms=0)
+    assert [m.spoken_ms for m in (typed, said, answer)] == [None, 1200, 0]
+    cut = chats.update(answer.id, state="cut", text="What had sounded.", spoken_ms=800)
+    assert (cut.state, cut.text, cut.spoken_ms) == ("cut", "What had sounded.", 800)
+    assert chats.messages(chat.id) == [typed, said, cut]
+
+
+def test_a_restart_skips_a_talks_unfinished_answer(conn: sqlite3.Connection) -> None:
+    """Told by the answer's own spoken_ms: one typed after the owner's spoken words still fails."""
+    store = ChatStore(conn)
+    chat = store.create(mode="general", title="t")
+    store.add(chat.id, role="user", mode="general", state="sent", text="said", spoken_ms=900)
+    asking = store.add(chat.id, role="assistant", mode="general", state="asking", spoken_ms=0)
+    speaking = store.add(
+        chat.id, role="assistant", mode="general", state="streaming", text="half", spoken_ms=0
+    )
+    done = store.add(
+        chat.id, role="assistant", mode="general", state="cut", text="Said.", spoken_ms=700
+    )
+    typed = store.add(chat.id, role="assistant", mode="general", state="streaming", text="half")
+    assert store.interrupted() == 3
+    got = [store.message(m.id) for m in (asking, speaking, done, typed)]
+    assert [(m.state, m.text, m.reason) for m in got] == [
+        ("skipped", "", None),
+        ("skipped", "", None),
+        ("cut", "Said.", None),
+        ("failed", "half", "interrupted"),
+    ]
+
+
 def test_memory_chats_never_touch_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     mem = MemoryChats()

@@ -33,6 +33,7 @@ _MONTHS = (
 )  # fmt: skip
 _DASH = "\u2013"
 _KEPT_STATES = ("answered", "unchecked")
+NOT_HEARD = "(no answer was heard)"  # only ever put in a prompt, never stored or shown
 _LIST_NOUNS = {
     "promises": ("promise", "promises"),
     "decisions": ("decision", "decisions"),
@@ -53,7 +54,7 @@ _DECLINE_WORDS = {
 @dataclass(frozen=True)
 class Turn:
     question: str
-    answer: str  # a final answer only (spec §5.1)
+    answer: str  # a final answer only (spec §5.1), or NOT_HEARD
 
 
 @dataclass(frozen=True)
@@ -189,7 +190,8 @@ def answer_text(message: Message) -> str:
 def history_turns(messages: Sequence[Message], *, mode: ChatMode, after: int) -> list[Turn]:
     """Each question after position `after` with its final answer: the last assistant message
     before the next question. A question whose final answer is not answered or unchecked (or, in
-    My meetings, is a General answer, which is not evidence) is left out with it."""
+    My meetings, is a General answer, which is not evidence) is left out with it. General also
+    reads a talk: a `cut` answer as what was heard, and the owner's words of a `skipped` one."""
     return [turn for turn, _ in positioned_turns(messages, mode=mode, after=after)]
 
 
@@ -198,28 +200,36 @@ def positioned_turns(
 ) -> list[tuple[Turn, int]]:
     """`history_turns`' turns, each with the position of its final answer: where a fold that
     takes it in ends (`Chat.summary_upto`)."""
-    ordered = sorted(messages, key=lambda m: m.position)
     turns: list[tuple[Turn, int]] = []
+    for question, final in answered_questions(messages, after):
+        if mode == "meetings" and final.mode == "general":
+            continue
+        if final.state in _KEPT_STATES or (mode == "general" and final.state == "cut"):
+            turns.append((Turn(question.text, answer_text(final)), final.position))
+        elif mode == "general" and final.state == "skipped":
+            turns.append((Turn(question.text, NOT_HEARD), final.position))
+    return turns
+
+
+def answered_questions(messages: Sequence[Message], after: int) -> list[tuple[Message, Message]]:
+    """Each question after position `after` with the last assistant message before the next
+    question, whatever its state; a question with none is left out."""
+    pairs: list[tuple[Message, Message]] = []
     question: Message | None = None
     final: Message | None = None
 
     def close() -> None:
-        if question is None or final is None or question.position <= after:
-            return
-        if final.state not in _KEPT_STATES:
-            return
-        if mode == "meetings" and final.mode == "general":
-            return
-        turns.append((Turn(question.text, answer_text(final)), final.position))
+        if question is not None and final is not None and question.position > after:
+            pairs.append((question, final))
 
-    for message in ordered:
+    for message in sorted(messages, key=lambda m: m.position):
         if message.role == "user":
             close()
             question, final = message, None
         elif question is not None:
             final = message
     close()
-    return turns
+    return pairs
 
 
 def _turn_tokens(turn: Turn) -> int:

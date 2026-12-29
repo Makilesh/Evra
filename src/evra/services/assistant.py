@@ -21,7 +21,7 @@ import structlog
 from evra.assistant.answer_json import apply_chip, apply_choice
 from evra.assistant.commands import Preset, parse_command
 from evra.assistant.commands import starters as starter_questions
-from evra.assistant.compose import general_system, history_turns, meter
+from evra.assistant.compose import NOT_HEARD, general_system, history_turns, meter
 from evra.assistant.general import Steer
 from evra.assistant.plan import CheckedPlan, meetings_system, plan_from_json
 from evra.assistant.reply import Request
@@ -59,6 +59,7 @@ _ANEW: dict[str, Any] = {
     "state": "asking", "text": "", "answer": None, "coverage": None, "action": None,
     "reason": None, "model": None, "prompt_version": None, "tokens_in": None,
     "tokens_out": None, "cached_tokens": None, "seconds": None, "dropped": 0, "meeting_ids": (),
+    "spoken_ms": None,  # given again it is written, not said
 }  # fmt: skip
 
 
@@ -259,7 +260,11 @@ class AssistantService:
                 return _refused("unknown")
             chats, chat = found
             turns = history_turns(chats.messages(chat.id), mode=chat.mode, after=chat.summary_upto)
-            told = [f"Question: {t.question}\nAnswer: {t.answer}" for t in turns]
+            told = [
+                f"Question: {t.question}"
+                + ("" if t.answer == NOT_HEARD else f"\nAnswer: {t.answer}")
+                for t in turns
+            ]
             summary = "\n\n".join(part for part in (chat.summary.strip(), *told) if part)
             new = chats.create(mode=chat.mode, title=f"{chat.title} (continued)")
             chats.fold(new.id, summary, -1)

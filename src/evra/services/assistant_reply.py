@@ -44,7 +44,7 @@ log = structlog.get_logger(__name__)
 BATCH_S = 0.1  # the spike's Q7: an event every 100 ms costs the window about a millisecond
 WATCH_S = 0.25
 GPU_ALL = 0.999  # less of the model than this in VRAM: answers will be slow (spec §5.9)
-KEPT: tuple[MessageState, ...] = ("answered", "unchecked")  # an answer the history keeps
+KEPT: tuple[MessageState, ...] = ("answered", "unchecked")  # an answer that names its chat
 # "reply" while it is written, "stored" once its outcome is, "title" while A19 runs, then "over"
 Phase = Literal["reply", "stored", "title", "over"]
 
