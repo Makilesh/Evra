@@ -58,6 +58,8 @@ class Hit:
 class DocumentSearch(Protocol):
     def ready(self) -> int: ...
 
+    def names(self) -> list[str]: ...
+
     def search(self, question: str, embedder: Embedder | None) -> list[Hit]: ...
 
 
@@ -111,6 +113,11 @@ class DocumentIndex:
     def ready(self) -> int:
         with closing(self._connect()) as conn:
             return DocumentStore(conn).ready_count()
+
+    def names(self) -> list[str]:
+        """The Ready documents' file names, newest first."""
+        with closing(self._connect()) as conn:
+            return DocumentStore(conn).ready_names()
 
     def _matrix(self, conn: sqlite3.Connection) -> tuple[list[str], _Matrix]:
         model = self._embed_model()

@@ -4,13 +4,17 @@ fresh database under private/scratch/assistant/bakeoff/. Scores are counts, neve
 
     uv run python tools/bakeoff_assistant.py --check                  (no Ollama)
     uv run python tools/bakeoff_assistant.py gemma4:12b [MODEL ...] [--plans] [--questions] [--show]
+        [--documents]
 
-With neither --plans nor --questions it scores the plans; with both, both.
+With neither --plans nor --questions it scores the plans; with both, both. --documents gives the
+plan cases the names of document search's four made-up documents, as if they were Ready; it is
+refused when the plan cases don't run.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import sqlite3
 import statistics
@@ -47,11 +51,13 @@ from tools.bakeoff_questions import (
     question_targets,
     score_question,
 )
+from tools.documents_specs import CONTRACT, DECK, HANDBOOK, SPEC
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "private" / "scratch" / "assistant" / "bakeoff"
 QUESTIONS = FIXTURE.parent / "questions.json"
 PLAN_CASES = FIXTURE.parent / "plan_cases.json"
+DOCUMENTS = tuple(sorted((CONTRACT, DECK, SPEC, HANDBOOK)))  # the order A26 was measured in
 FIELDS = ("kind", "side", "overdue", "dates", "labels", "meetings", "lookups", "action")
 _REFS = {"action_item": "promise", "decision": "decision", "open_question": "question"}
 
@@ -241,8 +247,11 @@ def case_lists(
     return turns, plan_lists(conn, rows)
 
 
-def run_plans(model: str, *, show: bool, base: LlmSettings | None = None) -> int:
+def run_plans(
+    model: str, *, show: bool, base: LlmSettings | None = None, documents: bool = False
+) -> int:
     conn, ids, fixture = fresh_database(f"{time.strftime('%Y%m%d-%H%M%S')}-plans")
+    names = DOCUMENTS if documents else ()
     try:
         provider = OllamaProvider(ask_settings(base or LlmSettings()))
         system = meetings_system(today=NOW.date())
@@ -252,15 +261,17 @@ def run_plans(model: str, *, show: bool, base: LlmSettings | None = None) -> int
             model=model,
             system=system,
             turns=warm_turns,
-            lists=warm_lists,
+            lists=dataclasses.replace(warm_lists, documents=names),
             question="Hello",
             now=NOW,
         )
         scores: list[PlanScore] = []
         seconds: list[float] = []
-        print(f"== {model}: plan cases (a20+a14), now = {NOW:%Y-%m-%d %H:%M}")
+        listed = f", {len(names)} documents listed" if names else ""
+        print(f"== {model}: plan cases (a20+a14){listed}, now = {NOW:%Y-%m-%d %H:%M}")
         for case in _load(PLAN_CASES):
             turns, lists = case_lists(conn, case, ids, fixture)
+            lists = dataclasses.replace(lists, documents=names)
             started = time.perf_counter()
             plan: CheckedPlan | None
             try:
@@ -366,9 +377,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="check the case files; no Ollama")
     parser.add_argument("--plans", action="store_true", help="score the plan call (the default)")
     parser.add_argument("--questions", action="store_true", help="answer the questions (step 1)")
+    parser.add_argument("--documents", action="store_true", help="plan with documents listed")
     parser.add_argument("--show", action="store_true", help="print each plan and answer")
     parser.add_argument("--ollama-url", default=LlmSettings().ollama_url, help="another Ollama")
     args = parser.parse_args(argv)
+    plans = not args.check and (args.plans or not args.questions)
+    if args.documents and not plans:
+        parser.error("--documents goes with the plan cases (--plans)")
     base = LlmSettings(ollama_url=args.ollama_url)
     if args.check:
         conn, ids, _ = fresh_database(f"{time.strftime('%Y%m%d-%H%M%S')}-check")
@@ -387,8 +402,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.models:
         parser.error("name at least one model, or use --check")
     for model in args.models:
-        if args.plans or not args.questions:
-            run_plans(model, show=args.show, base=base)
+        if plans:
+            run_plans(model, show=args.show, base=base, documents=args.documents)
         if args.questions:
             run_questions(model, show=args.show, base=base)
     return 0

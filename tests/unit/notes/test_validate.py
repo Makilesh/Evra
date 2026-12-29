@@ -516,3 +516,108 @@ def test_near_prefix_keeps_passages_apart() -> None:
     assert kept is not None and kept.citations == ("d:3", "u:2")
     apart = Grounder(aliases=aliases, utterance_text=texts, near_prefix="u:")
     assert apart.check(bullet) == (None, "number_not_cited")
+
+
+TITLED = {"d-1": "The API allows three requests at once.", "d-2": "Ask the platform team."}
+
+
+def titled_verdict(text: str, title: str, *citations: str) -> str:
+    """Why a bullet citing a passage titled `title` is dropped; "" when it is kept."""
+    grounder = Grounder(
+        aliases={"d:1": "d-1", "d:2": "d-2"}, utterance_text=TITLED, titles={"d:1": title}
+    )
+    return grounder.check(b(text, *(citations or ("d:1",))))[1]
+
+
+@pytest.mark.parametrize(
+    ("title", "text"),
+    [
+        ("Payments API version two", "The Payments API allows three requests at once."),
+        ("Payments API version two", "The Payments API version two allows three requests."),
+        ("payments_api-version_two", "The API version two allows three requests at once."),
+        ("Phase twenty-one plan", "The phase twenty one plan of the API allows three requests."),
+        ("Rollout · Phase two plan", "In the phase two plan the API allows three requests."),
+    ],
+)
+def test_a_title_backs_its_own_name(title: str, text: str) -> None:
+    assert titled_verdict(text, title) == ""
+
+
+@pytest.mark.parametrize(
+    ("title", "text"),
+    [
+        ("Version two", "The API allows two requests at once."),  # one word is no name
+        ("Version two", "The two API requests of a version."),  # not in a row
+        ("Version two", "The API has a version. Two requests are allowed."),
+        ("Version two · Requests", "The API allows two requests at once."),  # across its parts
+        ("Version two", "The API version two hundred requests."),  # another number
+        ("Version two", "The API version two and forty requests."),
+        # the word before the number names nothing, or is no part of the run
+        ("Go live in two weeks", "The API allows a request in two weeks."),
+        ("The two plans", "The two API requests are allowed at once."),
+        ("Two requests", "The API allows two requests at once."),
+        ("Two requests", "Two requests are allowed by the API at once."),
+        ("Give clients two", "Give clients two hundred API requests."),
+        # a noun and its number alone are an ordinary claim: a name has two content words
+        ("Phase two plan", "The API requests are for phase two."),
+        ("Payments API version two", "Version two of the API allows three requests at once."),
+        ("The plan for phase two", "The API requests are for phase two."),
+        # and a date or another number is not one of them, nor what the number stands after
+        ("Friday phase two", "The API requests of Friday phase two."),
+        ("Phase two Q3", "The API requests of phase two Q3."),
+        ("Launch plan March two", "The API launch plan March two."),
+        # digits back nothing, however much of the title is repeated
+        ("ISO 27001 policy", "Under the ISO 27001 policy the API allows three requests."),
+        ("Payments API version 2", "The Payments API version 2 allows three requests."),
+        ("Payments API v2", "The Payments API v2 allows three requests at once."),
+        ("Q4 roadmap", "The Q4 roadmap says the API allows three requests."),
+        ("Launch budget 45k", "The launch budget 45k allows the API three requests."),
+        ("Services agreement 2026", "The Services agreement 2026 allows three API requests."),
+        ("Section 40", "The API allows 40 requests."),
+    ],
+)
+def test_a_title_backs_no_other_number(title: str, text: str) -> None:
+    assert titled_verdict(text, title) == "number_not_cited"
+
+
+@pytest.mark.parametrize(
+    ("kind", "text", "reason"),
+    [
+        ("pdf", "The Handbook PDF allows three API requests at once.", ""),
+        ("docx", "The Handbook PDF allows three API requests at once.", "name_not_cited"),
+        ("mp4", "The Handbook MP4 allows three API requests at once.", "number_not_cited"),
+        ("7z", "The Handbook 7z allows three API requests at once.", "number_not_cited"),
+    ],
+)
+def test_a_files_kind_backs_a_name_and_never_a_number(kind: str, text: str, reason: str) -> None:
+    grounder = Grounder(
+        aliases={"d:1": "d-1"},
+        utterance_text=TITLED,
+        titles={"d:1": "Handbook"},
+        kinds={"d:1": kind},
+    )
+    assert grounder.check(b(text, "d:1"))[1] == reason
+
+
+@pytest.mark.parametrize(
+    ("title", "month"),
+    [
+        ("Report Aug 2026", "August"),
+        ("Report August", "August"),
+        ("Report Sept", "Sept"),
+        ("Friday report", "Friday"),
+        ("Friday report", "Friday's"),
+        ("No reports on Fridays", "Fridays"),
+        ("Report Tues", "Tues"),
+    ],
+)
+def test_a_title_never_backs_a_month_or_a_weekday(title: str, month: str) -> None:
+    """A date is something a document says, so the passage must say it."""
+    text = f"The {month} report says the API allows three requests."
+    assert titled_verdict(text, title) == "name_not_cited"
+
+
+def test_a_title_counts_only_when_its_passage_is_cited() -> None:
+    text = "The Payments platform team is asked."
+    assert titled_verdict(text, "Payments", "d:2") == "name_not_cited"
+    assert titled_verdict(text, "Payments", "d:2", "d:1") == ""

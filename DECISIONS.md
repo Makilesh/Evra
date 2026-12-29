@@ -1456,6 +1456,39 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - Installs already on 1.13.8 change with the next `uv sync`. The speech models are the same files.
   - Speaking (Phase 3) can use sherpa-onnx's voices without bringing espeak-ng back. Some of them read English from word lists on 2.x and skip words the list lacks (upstream issue 4139), which matters when a voice is chosen.
 
+## Answers from a meeting and a document together (2026-12-29)
+
+- **Context:** answers using a meeting and a document lost points (c02 2, c04 1, c05 1, d09 1), d10 and x05 went to General, and x02 was a confident wrong answer. The bake-off now saves every dropped point with its reason:
+  - c02, d09: the point names the document ("The Tallyfern team plan is ..."), but the check compared names with the passage's words only (`name_not_cited`).
+  - c04, c05: the whole question matched no note well enough, so only passages were sent, and the model wrote that the documents don't say the other half (`unsupported`).
+- **Decision** (spec `docs/superpowers/specs/2026-12-29-documents-answers-design.md`):
+  - The check sees a passage's document name and heading apart from its words. They can back a name. Digits in them back nothing, and a spelled-out number only inside a repeated run of title words. Letting them back digits was tried three times, and each time a false number got through.
+  - When a question with passages finds no note, each half is looked up by itself and the best-scoring one is used, then once more without the meetings the plan guessed. A meeting the owner picked is never widened.
+  - The planner gets the Ready documents' names (prompt A26, at most 600 tokens). With no document Ready the prompt is the same as before.
+  - Prompt A25 says to answer about exactly what was asked, and to write no point that only says something is missing.
+- **Measured** (gemma4:12b, one run each, made-up documents and meetings):
+
+  | | Before | After |
+  | --- | --- | --- |
+  | 40 questions: answered / unchecked / not found | 35 / 2 / 3 | 36 / 0 / 4 |
+  | Points dropped | 5 | 0 |
+  | Median and worst seconds | 7.48 and 14.58 | 5.95 and 9.80 |
+  | 24 held-out questions right | 11 | 16 |
+  | Of those, a fact from a meeting and one from a document (10) | 2 | 6 |
+  | A document alone (6) | 5 | 6 |
+  | A meeting alone (4) | 2 | 2 |
+  | Answered nowhere (4) | 2 | 2 |
+  | Points dropped in the held-out 24 | 4 | 0 |
+
+  - The held-out questions were written by someone who saw no result, run once on the final code, then on the code before the fix. Nothing was tuned on them. Right means every fact asked for is there and nothing off the question.
+  - The planner's 50 cases: the right kind 45 of 50 with and without documents, General 8 of 8. Asking back is under its target of 6 of 8 in both (4 without, 5 with). That run lists the names alphabetically; the app sends the newest first.
+  - d10 is answered. x05, which no document answers, went to General in all ten runs, whatever the order of the names. x02 was "not found" in all ten.
+  - A 60-minute call with the embedder on: 6 of 13 facts reach the model with no documents, with the old line budget and with the new one, so the new budget loses nothing.
+- **Consequences:**
+  - One held-out question got worse: h03 (was the outage shorter than the allowed maintenance?) gave the document's half before and now says not found. h07 finds neither half in both. h05 fills the meeting half with a point from another meeting, in both. h09 says single sign-on is on the smallest plan and no longer that it is on every plan.
+  - A question answered nowhere can still get a true but beside-the-point fact with its source (h21, h22), as before.
+  - A true point naming "Q3 roadmap" or "ISO 27001" from a file name is dropped, as before. A passage that contradicts its own heading can still be misread.
+
 ## D18 changed: Solo becomes Talk, inside the Assistant (2026-12-29)
 - **Context:** D18 made Solo a mode of its own, a voice conversation always saved as a note. Three designs were offered: a Solo page, a mic and speaker button on the Assistant, and a page that can be talked over. The owner replaced all three.
 - **Evidence** (this PC, gemma4:12b generating, one run):
