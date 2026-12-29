@@ -328,8 +328,12 @@ class AssistantService:
             return ChatStore(conn).interrupted()
 
     def shutdown(self) -> None:
-        """The window closed: nothing starts; a reply running ends with the app (`recover`)."""
+        """The window closed: nothing starts; a reply running ends with the app (`recover`), and
+        the title call or the folds after one end now."""
         self._slot.close()
+        running = self._reply()
+        if running is not None:
+            running.close()
 
     # --- internals -------------------------------------------------------------------------
 

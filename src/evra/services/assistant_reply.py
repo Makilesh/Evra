@@ -199,6 +199,15 @@ class Reply:
             cancel = self._cancel
         cancel.set(reason)
 
+    def close(self) -> None:
+        """The app is closing: end the title call or the folds under way, and start none. An
+        answer still being written is left to end with the app."""
+        with self._lock:
+            self._halt = self._halt or "closing"
+            writing, cancel = self._phase == "reply", self._cancel
+        if not writing:
+            cancel.set("closing")
+
     def view(self, conn: sqlite3.Connection, message: Message) -> dict[str, Any]:
         """The answer as it is now: while it is written, its state, its text so far and its
         stage; once stored, as stored (its steps kept with it) with the CPU notice."""
@@ -215,6 +224,7 @@ class Reply:
         started = time.monotonic()
         outcome: Outcome | None = None
         titled = False
+        seconds: float | None = None  # the answer's and its title's, not the folds' after them
         try:
             with closing(self._env.connect()) as conn:
                 memory = self._env.memory
@@ -224,6 +234,7 @@ class Reply:
                 stored = self._store(conn, chats, outcome)
                 if provider is not None and stored is not None and self._names_the_chat(stored):
                     titled = self._title(chats, provider, settings)
+                seconds = time.monotonic() - started
                 if provider is not None and stored is not None:
                     self._catch_up(chats, provider, settings, stored)
         except Exception as exc:  # never leave the slot taken
@@ -234,7 +245,8 @@ class Reply:
                 self._phase = "over"
             self._env.ended(self)
             self._env.emit("chats.changed", {})  # its chat is no longer replying, maybe renamed
-            self._log(outcome, time.monotonic() - started, titled)
+            took = time.monotonic() - started if seconds is None else seconds
+            self._log(outcome, took, titled)
             self.finished.set()
 
     def _reply(
@@ -385,16 +397,20 @@ class Reply:
         self, chats: Chats, provider: LlmProvider, settings: LlmSettings, stored: Message
     ) -> None:
         """When the summary the answer read was too far behind to fold before it (`Due.more`),
-        fold it now, a step at a time, each kept as it is made. A question, a recording or a
-        delete ends the step under way; a note waits for that step only."""
-        if stored.state in ("stopped", "failed"):
+        fold it now, a step at a time, each kept as it is made. Only the messages before the
+        question just answered: its answer may still be given again in its place. A question, a
+        recording, a delete or the app closing ends the step under way; a note waits for that
+        step only."""
+        if stored.state in ("stopped", "failed") or not self.job.history:
             return
+        last = self.job.history[-1].position
         kind = summary_kind(stored.mode)
         build = general_system if stored.mode == "general" else meetings_system
         steps = 0
         while not self._env.note_busy():
             kept = chats.get(self.chat_id).summaries[kind]
-            due = due_fold(chats.messages(self.chat_id), kind, kept)
+            before = [m for m in chats.messages(self.chat_id) if m.position <= last]
+            due = due_fold(before, kind, kept)
             if due is None or (steps == 0 and not due.more):  # the next reply folds one step
                 break
             with self._lock:

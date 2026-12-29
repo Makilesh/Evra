@@ -1,11 +1,13 @@
 """A chat whose `whole` summary is far behind: 120 My meetings answers, which only `meetings`
 folds, then General in the same chat, in the continued one, and what stops the catching up."""
 
+import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 
 from evra.assistant.compose import CARRIED_TOKENS, FOLD_TOKENS, due_fold, whole_turns
 from evra.llm.provider import ChatChunk, ChatMessage, LlmTooLong
@@ -41,8 +43,8 @@ def h(tmp_path: Path) -> Iterator[Harness]:
     harness.close()
 
 
-def long_chat(h: Harness) -> str:
-    turns = [(f"Q{n}?", f"A{n} " + "x" * 1345) for n in range(ANSWERS)]
+def long_chat(h: Harness, count: int = ANSWERS) -> str:
+    turns = [(f"Q{n}?", f"A{n} " + "x" * 1345) for n in range(count)]
     return h.chat("meetings", "A long one", turns)[0]
 
 
@@ -143,6 +145,65 @@ def test_a_failed_step_keeps_the_ones_before(h: Harness) -> None:
     assert h.last(reply["answer"]["id"])["state"] == "answered"
     assert kept(h, chat_id)[0].summaries["whole"].text == "Folded 1."
     assert calls == 3
+
+
+@pytest.mark.parametrize("count", [110, 116, 123])
+def test_the_newest_answer_stays_out_of_the_steps(h: Harness, count: int) -> None:
+    """Shorter replaces it, so a summary must not hold the one it replaced."""
+    chat_id = long_chat(h, count)
+    long = "LONG " + "y" * 5995
+    provider = Context([long, *(f"Folded {i}." for i in range(1, 60))])
+    service = h.service(provider)
+    first = service.ask(chat_id, "general", "And in general?")
+    until(lambda: h.slot.busy() is False, "caught up")
+    folds = [c[0][-1].content for c in provider.stream_calls if is_fold(c[0])]
+    assert len(folds) > 1 and not any("LONG" in told for told in folds)
+    provider.streams = ["SHORT.", "Next.", *answers()]
+    assert service.regenerate(first["answer"]["id"], "shorter")["ok"] is True
+    until(lambda: h.slot.busy() is False, "shorter")
+    service.ask(chat_id, "general", "And then?")
+    until(lambda: h.slot.busy() is False, "next")
+    [asked] = [c[0] for c in provider.stream_calls if c[0][-1].content.endswith("And then?")]
+    assert [m.content for m in asked[-3:-1]] == ["And in general?", "SHORT."]
+
+
+def test_closing_the_app_ends_the_steps(h: Harness) -> None:
+    chat_id = long_chat(h)
+    provider = Context(answers(), hold_call=3)
+    service = h.service(provider)
+    service.ask(chat_id, "general", "First?")
+    assert provider.held.wait(WAIT_S)
+    service.shutdown()
+    until(lambda: service._running is None, "ended")
+    assert provider.count == 3
+    assert kept(h, chat_id)[0].summaries["whole"].text == "Folded 1."
+
+
+def test_closing_the_app_while_it_answers_starts_no_step(h: Harness) -> None:
+    chat_id = long_chat(h)
+    provider = Context(answers(), hold_call=1)
+    service = h.service(provider)
+    reply = service.ask(chat_id, "general", "First?")
+    assert provider.held.wait(WAIT_S)
+    service.shutdown()
+    provider.release()
+    until(lambda: service._running is None, "ended")
+    assert h.last(reply["answer"]["id"])["state"] == "answered"  # the answer is not cut short
+    assert provider.count == 1
+
+
+def test_the_log_times_the_answer_not_the_steps(h: Harness) -> None:
+    chat_id = long_chat(h)
+    provider = Context(answers(), hold_call=2)
+    with capture_logs() as logs:
+        h.service(provider).ask(chat_id, "general", "First?")
+        assert provider.held.wait(WAIT_S)
+        time.sleep(1.5)  # the first step takes this long
+        provider.release()
+        h.ended(2)  # as the steps begin, and once they are done
+        until(lambda: any(e["event"] == "assistant_reply" for e in logs), "logged")
+    [line] = [e for e in logs if e["event"] == "assistant_reply"]
+    assert line["seconds"] < 1.5
 
 
 def test_the_continued_chat_carries_the_newest_that_fits(h: Harness) -> None:
