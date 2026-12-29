@@ -192,13 +192,26 @@ it too **(owner)**:
 
 1. A27 gets one more rule: when the turn needs recent, changing or checkable facts, or names a link,
    answer only `[web]`. Every other reply is as fast as before, since nothing is planned for it.
-2. Evra says "Let me look that up." and the state shows "Searching the web". The same lookups as a
-   typed question run, and the answer is written from what they found, in one or two spoken
-   sentences. The sources are shown in the chat, not read out.
-3. The lookup is planned from the owner's own words, this turn's and the one before, never from
-   Evra's. An answer from their meetings can be in the same chat, and a meeting's words must not
-   leave the PC.
-4. If nothing could be read, Evra says so and answers from what it knows.
+2. Evra says "Let me look that up." and the state shows "Searching the web". A rewritten search
+   (below) runs through the same sources as a typed question, and the answer is written from what
+   they found, in one or two spoken sentences. The sources are shown in the chat, not read out.
+3. If nothing could be read, Evra says so and answers from what it knows.
+
+**Evra writes the search, not the owner. (owner)** The words said are rarely good search words
+("so how old is he, anyway?"). Today the call that writes the search (A22) sees only the last
+message, so a follow-up is searched without its subject. In Talk and in typed chats alike:
+
+- It reads the recent conversation and first writes the question out in full ("How old is Arthur
+  Mensch, the head of Mistral AI?"), then searches made to find that answer: the subject by its full
+  name, the year when it matters, no filler, and one search for each separate fact.
+- **If what was found does not hold the answer, it tries once more** with a new search, told what
+  the first one was and what it found. The writer of the answer asks for this before its first word,
+  so a good first search costs nothing extra. Then Evra answers, or says plainly what it could not
+  find. A second try adds about 3 s, and both share today's limit of 20 s. *(my call: once)*
+- The chat shows the searches made, under the answer.
+- **A meeting's words must not leave the PC.** The rewriting never sees My meetings answers. Code
+  then drops any search holding a name or number that is in this chat's My meetings answers but in
+  neither the owner's own words nor a web source.
 
 A web answer starts after about **5 s** (estimate: 3.7 s median to a typed one's first word). With Web
 answers off, nothing touches the network, and Evra says when a question needs fresher facts than it
@@ -227,7 +240,7 @@ full: a list is counted and its first three rows said, and a question back is as
   window shows the words, then the points with their citations. Cutting Evra off shortens the
   words; the points stay, since they were found and checked.
 - **The partner** (A27) reads the whole conversation in both modes, typed and spoken: from a lookup,
-  the words spoken. The web's planner does not (§6.2). So moving the switch never makes it forget.
+  the words spoken. The call that writes a web search does not see My meetings answers (§6.2). So moving the switch never makes it forget.
 - **The planner and the check** keep today's rule: General answers, and Talk replies made without a
   lookup, are never evidence. The question written out in step 1 carries what "she" or "that"
   meant, so the planner does not need them.
@@ -238,10 +251,12 @@ full: a list is counted and its first three rows said, and a question back is as
 - **Pocket** is the voice engine **(owner)**: Kyutai Pocket TTS, int8, CC-BY-4.0, on the processor,
   in a worker process of its own like speech recognition's. 98 MB to download, offered on the first
   Talk or in Settings, checked against pinned SHA-256s, credited in About and the licence register.
-- **Four speakers to start with** *(my call)*: the CC0 voices of `kyutai/tts-voices` `voice-zero/`,
-  read by LibriVox volunteers. All four run at the same speed or nearly (first clause
-  0.27–0.39 s median). One is about 8 dB quieter than the loudest, so Evra evens out their loudness.
-  The owner picks from recorded samples before they are final. Settings gives them plain names, not the readers' names; the readers are credited.
+- **Four voices, and the user switches between them in Settings (owner)**: the CC0 voices of
+  `kyutai/tts-voices` `voice-zero/`, read by LibriVox volunteers. The owner heard all four and kept
+  all four. They run at nearly the same speed (first clause 0.27–0.39 s median). One is about 8 dB
+  quieter than the loudest, so Evra evens out their loudness. Voice 1 is the one a new install
+  starts with. *(my call)* Settings gives them plain names, not the readers' names; the readers are
+  credited. A new choice is used from Evra's next reply on, with nothing more to download.
 - The sample recordings in the model's archive are never unpacked or shipped, and nothing in Evra
   offers to copy a voice.
 - **Settings → Talk** has two choices: *Talk starts in* (General or My meetings) and *Voice*, a list
@@ -338,6 +353,9 @@ No test uses a microphone. A made-up owner, spoken by a different voice, is fed 
 - **The web** (20 turns with Web answers on, 10 needing it): at least 9 looked up, at most 1 of the
   others; an answer starts within 6 s median. No name or number that appears only in a planted
   meeting answer is ever in a request.
+- **Searches written by Evra** (24 follow-ups, typed and spoken, whose subject is only in an earlier
+  turn): the subject is in the search for at least 22; the answer is right for more of them than
+  with today's A22. The 24 questions of `tools/bakeoff_web.py` do no worse than today.
 - **Suggestions** (12 made-up talks, 24 planted suggestions, 12 agreed to and 12 not): **none** of
   the 12 not agreed becomes a decision or a next step; at least 9 of the 12 agreed do.
 - The voice process's memory is measured beside gemma4:12b and the search model.
@@ -358,6 +376,6 @@ already uses the name A26.
 
 ## 12. Left to the builder
 
-Module and event names, the migration's exact columns, thread layout, the wording of A28, A29,
+Module and event names, the migration's exact columns, thread layout, the wording of A28, A29, the new A22,
 the spoken web answer and the solo A0, piece lengths, and the pause lengths once measured. If making a whole piece before
 playing it misses the 2 s target, the voice worker may send its sound in parts.

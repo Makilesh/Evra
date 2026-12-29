@@ -1499,7 +1499,7 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - Hands-free, with the microphone ignored while Evra speaks for now, and a key or button to cut it off. The view shows listening, thinking or speaking. The microphone is never on unless the owner started it.
   - Talk has instructions of its own: a thinking partner with short spoken replies that asks and pushes back.
   - The note is optional. Evra's suggestions never become the owner's decisions or promises unless they agreed.
-  - The voice is chosen in Settings, each with a play button. Pocket is the engine; Kokoro is an optional download to try.
+  - The voice is chosen in Settings, each with a play button. Pocket is the engine, with four CC0 voices the owner heard and kept, switched in Settings; Kokoro is an optional download to try.
 - **Consequences:**
   - `solo` stays the mode of the note a talk leaves; it is not a choice at Record.
   - Kokoro was not on BUILD.md's Appendix V list. It is Apache-2.0, but its word list still has to pass the licence gate, and the `espeak-ng-data` in its archive must never be unpacked or shipped.
@@ -1513,4 +1513,4 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A clear task is saved at once with Undo instead of waiting for a card. This would change "Actions are typed, proposed and confirmed" for this one action.
   - Dates and times are worked out by code from the owner's own words, never by the model, and an unreadable one is asked about.
   - Evra stays in the tray while a reminder waits.
-- **Consequences:** My meetings still never uses the web. In a talk the web lookup is planned from the owner's own words only, since the chat may hold answers from their meetings.
+- **Consequences:** My meetings still never uses the web. Evra writes the web search itself from the conversation, in a talk and in typed chats, and may try once more with a new one (the owner's request). It never sees My meetings answers, and code drops a search holding a name or number found only in them.
