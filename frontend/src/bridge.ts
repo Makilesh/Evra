@@ -659,6 +659,46 @@ export interface DocumentProgress {
   total: number;
 }
 
+// --- The voices (evra.services.voices) ---
+
+/** Where a talk starts: the Assistant's General or My meetings. */
+export type TalkStart = "general" | "meetings";
+
+/** Everything about the voices, as `voice_state` gives it and `voice.state` sends it, whole. */
+export interface VoiceState {
+  /** The engine and every voice are on this PC. */
+  ready: boolean;
+  /** The voice chosen, by id. */
+  voice: string;
+  starts_in: TalkStart;
+  voices: { id: string; name: string }[];
+  /** What is still to download, in MB (10^6 bytes); 0 once ready. */
+  download_mb: number;
+  download: {
+    state: "idle" | "running" | "stopping" | "failed";
+    /** Bytes. */
+    done: number;
+    total: number;
+    /** Only when failed. */
+    reason: "" | "offline" | "disk" | "checksum" | "error";
+  };
+  /** The voice heard now, from the press on, so also while its sample is being made; "" for none. */
+  playing: string;
+  /** Whom the engine and the voices are by, a sentence each. */
+  credits: string[];
+}
+
+/** `voice.failed`: a sample couldn't be heard. It may come before or after the state that ends it. */
+export interface VoiceFailed {
+  reason: "no_speaker" | "error";
+}
+
+export interface VoiceReply {
+  ok: boolean;
+  /** "recording": the microphone is in use; "not_saved": applied, but not written to disk. */
+  reason?: "busy" | "closing" | "unknown" | "not_ready" | "recording" | "not_saved" | "invalid";
+}
+
 export interface EvraApi {
   ping(message: string): Promise<PingReply>;
   app_info(): Promise<AppInfo>;
@@ -758,6 +798,18 @@ export interface EvraApi {
   remove_document(documentId: string): Promise<OkReply>;
   /** Evra's copy, in the program Windows uses for its type. */
   open_document(documentId: string): Promise<OkReply>;
+  /** Null when Python has no voices (tests). */
+  voice_state(): Promise<VoiceState | null>;
+  /** Fetches what is missing; its progress comes as `voice.state`. */
+  download_voices(): Promise<VoiceReply>;
+  /** What was fetched stays for the next download. */
+  stop_voice_download(): Promise<VoiceReply>;
+  /** Plays a voice's sample, instead of the one playing. It doesn't choose the voice. */
+  play_voice(voiceId: string): Promise<VoiceReply>;
+  /** Answers once it is silent. */
+  stop_voice(): Promise<VoiceReply>;
+  set_voice(voiceId: string): Promise<VoiceReply>;
+  set_talk_starts_in(where: TalkStart): Promise<VoiceReply>;
 }
 
 type Handler = (payload: unknown) => void;

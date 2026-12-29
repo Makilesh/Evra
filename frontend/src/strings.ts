@@ -14,6 +14,7 @@ import type {
   SetupStepKind,
   Stage,
   Theme,
+  VoiceState,
 } from "@/bridge";
 
 const APP = __APP_NAME__;
@@ -268,6 +269,36 @@ export const strings = {
     "General can look things up on Wikipedia, Open-Meteo (weather) and Frankfurter (exchange rates), and read links you paste. Only the search words leave this PC, never your meetings.",
   webAnswersOn: "On",
   webAnswersOff: "Off",
+  talk: "Talk",
+  talkHelp: `${APP}'s voice, for talking with it. The voices run on this PC.`,
+  voicesMissing: "The voices aren't downloaded yet.",
+  downloadVoices: (size: string) => `Download voices (${size})`,
+  /** The voices' download, for screen readers. */
+  voicesProgress: "Voices download",
+  voicesFailures: {
+    offline: "Couldn't reach the download. Check your internet connection.",
+    disk: "Not enough disk space for the voices.",
+    checksum: "The download was damaged. Try again.",
+    error: "The download stopped unexpectedly. Try again.",
+  } as Record<Exclude<VoiceState["download"]["reason"], "">, string>,
+  /** Read out as the download gets there; a failure is read out by its own line. */
+  voicesPhases: {
+    idle: "Download stopped.",
+    running: "Downloading the voices.",
+    stopping: "",
+    failed: "",
+    ready: "The voices are ready.",
+  } as Record<VoiceState["download"]["state"] | "ready", string>,
+  voice: "Voice",
+  play: "Play",
+  playVoice: (name: string) => `Play ${name}`,
+  stopVoice: (name: string) => `Stop ${name}`,
+  voiceProblems: {
+    no_speaker: "Couldn't play the voice. Check your speaker in Windows.",
+    recording: "You can hear a voice once the recording ends.",
+    error: "Couldn't play the voice. Try again.",
+  },
+  talkStartsIn: "Talk starts in",
   meetingsFolder: "Meetings folder",
   meetingsFolderHelp: "Your meetings are kept here, and only here.",
   openFolder: "Open folder",

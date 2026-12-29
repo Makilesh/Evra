@@ -9,6 +9,7 @@ import type {
   SettingsInfo,
   SetupCheck,
   Starters,
+  VoiceState,
 } from "@/bridge";
 
 /** The tests' today, after every fixture's day. A date shows its year only outside the year of
@@ -144,6 +145,21 @@ export const SETUP_CHECK: SetupCheck = {
   speech_mb: 740,
 };
 
+/** The voices on this PC, the first one chosen. */
+export const VOICES: VoiceState = {
+  ready: true,
+  voice: "voice-1",
+  starts_in: "general",
+  voices: [1, 2, 3, 4].map((n) => ({ id: `voice-${n}`, name: `Voice ${n}` })),
+  download_mb: 0,
+  download: { state: "idle", done: 0, total: 0, reason: "" },
+  playing: "",
+  credits: ["The voice engine (CC BY 4.0).", "Voice 1 is a reading (CC0)."],
+};
+
+/** A new PC: none of the voices is on it. */
+export const VOICES_MISSING: VoiceState = { ...VOICES, ready: false, download_mb: 103 };
+
 export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
   return {
     ping: vi.fn(async (message: string) => ({ reply: `pong: ${message}` })),
@@ -220,6 +236,13 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     check_mic: vi.fn(async () => ({ ok: true })),
     stop_mic_check: vi.fn(async () => ({ ok: true })),
     open_mic_settings: vi.fn(async () => ({ ok: true })),
+    voice_state: vi.fn(async () => VOICES_MISSING),
+    download_voices: vi.fn(async () => ({ ok: true })),
+    stop_voice_download: vi.fn(async () => ({ ok: true })),
+    play_voice: vi.fn(async () => ({ ok: true })),
+    stop_voice: vi.fn(async () => ({ ok: true })),
+    set_voice: vi.fn(async () => ({ ok: true })),
+    set_talk_starts_in: vi.fn(async () => ({ ok: true })),
     ...overrides,
   };
 }

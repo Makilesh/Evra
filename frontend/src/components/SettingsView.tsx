@@ -2,8 +2,10 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { type EngineKind, type NoteModels, notesOff, type SettingsInfo, type SetupRun, type Theme } from "@/bridge";
 import { Banner } from "@/components/Banner";
 import { CheckIcon, ChevronIcon, CloseIcon } from "@/components/icons";
+import { TalkSettings } from "@/components/TalkSettings";
 import { OWNER_NAME_MAX, tidyName } from "@/ownerName";
 import { sizeOfBytes, strings } from "@/strings";
+import { useVoices } from "@/useVoices";
 
 interface SettingsViewProps {
   appName: string;
@@ -47,6 +49,8 @@ export function SettingsView({
 }: SettingsViewProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const ids = useId();
+  const voices = useVoices(); // here, so leaving the page in any way stops a voice being heard
+  const problem = error || (voices.notSaved ? strings.settingNotSaved : "");
   useEffect(() => heading.current?.focus(), []);
   useEffect(() => {
     onLoadModels();
@@ -74,9 +78,9 @@ export function SettingsView({
           </button>
         </header>
 
-        {error && (
+        {problem && (
           <div className="mt-5 max-w-[42rem]">
-            <Banner message={error} />
+            <Banner message={problem} />
           </div>
         )}
 
@@ -106,11 +110,23 @@ export function SettingsView({
           <Row id={`${ids}-web`} title={strings.webAnswers} help={strings.webAnswersHelp}>
             <WebAnswersSwitch labelledBy={`${ids}-web`} on={settings.web_answers} onChange={onWebAnswers} />
           </Row>
+          {voices.state && !notesOff(settings) && (
+            <Row id={`${ids}-talk`} title={strings.talk} help={strings.talkHelp}>
+              <TalkSettings state={voices.state} voices={voices} />
+            </Row>
+          )}
           <Row id={`${ids}-folder`} title={strings.meetingsFolder} help={strings.meetingsFolderHelp}>
             <Folder path={settings.data_dir} onOpenFolder={onOpenFolder} />
           </Row>
           <Row id={`${ids}-about`} title={strings.about} help={strings.aboutHelp} last>
             <p>{strings.appVersion(appName, settings.version)}</p>
+            {voices.state?.ready && (
+              <ul className="mt-2 max-w-[36rem] text-[13px] leading-5 text-muted">
+                {voices.state.credits.map((credit) => (
+                  <li key={credit}>{credit}</li>
+                ))}
+              </ul>
+            )}
           </Row>
         </ol>
       </div>
