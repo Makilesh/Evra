@@ -350,3 +350,53 @@ def test_closing_the_window_stops_the_document_reader_before_the_meetings(
         dev=False, debug=False, paths=paths, web_dir=_built_ui(tmp_path), opener=fake_opener
     )
     assert (code, closed) == (0, ["documents", "meetings"])
+
+
+def test_the_voices_reach_the_window_and_wait_for_the_microphone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Built without starting the voice worker or a sound; a recording or a mic check refuses a
+    sample, and choices are saved with the other settings."""
+    from evra.config import load_settings
+    from evra.services import voices as voices_module
+    from evra.services.meetings import MeetingService
+
+    paths = AppPaths.under(tmp_path)
+    app = build_app(paths, debug=False)
+    state = app.api.voice_state()
+    assert state is not None and (state["ready"], state["download_mb"]) == (False, 103)
+    assert app.api.play_voice("voice-1") == {"ok": False, "reason": "not_ready"}
+    assert app.api.set_voice("voice-2") == {"ok": True}
+    assert load_settings(paths.settings_file).talk.voice == "voice-2"
+    assert app.voices._worker._worker.alive is False  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(voices_module, "is_ready", lambda spec, models_dir: True)
+    refused = {"ok": False, "reason": "recording"}
+    for busy in ("loading", "recording", "stopping"):
+        monkeypatch.setattr(app.service, "state", lambda busy=busy: {"state": busy})
+        assert app.api.play_voice("voice-1") == refused
+    monkeypatch.setattr(app.service, "state", lambda: {"state": "idle"})
+    monkeypatch.setattr(MeetingService, "checking_mic", property(lambda self: True))
+    assert app.api.play_voice("voice-1") == refused
+    monkeypatch.setattr(MeetingService, "checking_mic", property(lambda self: False))
+    with app.service._hush():  # the meeting service holds this very voice quiet
+        assert app.api.play_voice("voice-1") == refused
+
+
+def test_closing_the_window_quiets_the_voice_before_the_meetings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from evra.services.meetings import MeetingService
+    from evra.services.voices import VoiceService
+
+    closed: list[str] = []
+    monkeypatch.setattr(VoiceService, "shutdown", lambda self: closed.append("voices"))
+    monkeypatch.setattr(MeetingService, "shutdown", lambda self: closed.append("meetings"))
+    code = run_app(
+        dev=False,
+        debug=False,
+        paths=AppPaths.under(tmp_path / "home"),
+        web_dir=_built_ui(tmp_path),
+        opener=lambda **_: None,
+    )
+    assert (code, closed) == (0, ["voices", "meetings"])

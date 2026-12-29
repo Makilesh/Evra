@@ -81,6 +81,25 @@ class SetupSettings(BaseModel):
         return self.profile in NO_MODEL_SETUPS
 
 
+class TalkSettings(BaseModel):
+    """Talking with Evra: its voice, and where a talk starts."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    voice: str = "voice-1"  # an id in models.yaml; one that is gone reads as the first voice
+    starts_in: Literal["general", "meetings"] = "general"
+
+    @field_validator("voice", mode="before")
+    @classmethod
+    def _voice_id(cls, value: object) -> object:
+        return value if isinstance(value, str) else "voice-1"
+
+    @field_validator("starts_in", mode="before")
+    @classmethod
+    def _known_start(cls, value: object) -> object:
+        return value if value in ("general", "meetings") else "general"
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -96,6 +115,7 @@ class Settings(BaseModel):
     web_answers: bool = False
     llm: LlmSettings = Field(default_factory=LlmSettings)
     setup: SetupSettings = Field(default_factory=SetupSettings)
+    talk: TalkSettings = Field(default_factory=TalkSettings)
 
     @field_validator("theme", mode="before")
     @classmethod
@@ -108,6 +128,12 @@ class Settings(BaseModel):
     def _real_bool(cls, value: object) -> object:
         """Only a real true turns it on; anything else in the file means off."""
         return value if isinstance(value, bool) else False
+
+    @field_validator("talk", mode="before")
+    @classmethod
+    def _talk_table(cls, value: object) -> object:
+        """Something else under that name means the defaults, and the rest of the file stays."""
+        return value if isinstance(value, dict | TalkSettings) else {}
 
     @field_validator("owner_name", mode="before")
     @classmethod

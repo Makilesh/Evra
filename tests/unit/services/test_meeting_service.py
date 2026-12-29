@@ -1,7 +1,8 @@
 import json
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ import structlog
 
 from evra.asr.engine import Segment
 from evra.audio.vad import SpeechSegmenter
+from evra.capture.devices import MicList
 from evra.capture.fake import FakeSource
 from evra.capture.session import CaptureSession
 from evra.capture.sources import MicUnavailableError
@@ -203,6 +205,9 @@ def make(
     slot: JobSlot | None = None,
     settings: Settings | None = None,
     mic_check_for: Callable[[Callable[[float], None]], Any] | None = None,
+    hush: Callable[[], AbstractContextManager[None]] | None = None,
+    mic_lister: Callable[[], MicList] | None = None,
+    device_refresher: Callable[[], None] | None = None,
     **kit: Any,
 ) -> tuple[MeetingService, Events, FakeKit, AppPaths]:
     paths = AppPaths.under(tmp_path)
@@ -211,6 +216,12 @@ def make(
     migrate(conn)
     conn.close()
     events, fake_kit = Events(), FakeKit(paths, **kit)
+    optional: dict[str, Any] = {
+        "mic_check_for": mic_check_for,
+        "hush": hush,
+        "mic_lister": mic_lister,
+        "device_refresher": device_refresher,
+    }
     service = MeetingService(
         paths=paths,
         settings=settings or Settings(),
@@ -220,7 +231,7 @@ def make(
         level_interval_s=0.02,
         idle_check_s=idle_check_s,
         slot=slot,
-        **({} if mic_check_for is None else {"mic_check_for": mic_check_for}),
+        **{name: value for name, value in optional.items() if value is not None},
     )
     return service, events, fake_kit, paths
 
@@ -543,8 +554,6 @@ def test_the_chosen_mic_is_remembered(tmp_path: Path) -> None:
 
 
 def test_the_mic_list_is_refreshed_only_while_nothing_records(tmp_path: Path) -> None:
-    from evra.capture.devices import MicList
-
     refreshed: list[bool] = []
     service, events, _, _ = make(tmp_path)
     service._refresh_devices = lambda: refreshed.append(True)  # type: ignore[method-assign]
@@ -760,8 +769,6 @@ def test_a_record_lets_go_of_the_checked_mic_first(tmp_path: Path) -> None:
 
 def test_the_devices_are_not_listed_again_while_a_mic_is_checked(tmp_path: Path) -> None:
     """Listing again closes every open stream, the check's too."""
-    from evra.capture.devices import MicList
-
     refreshed: list[bool] = []
     service, _, _, _ = make_checked(tmp_path)
     service._refresh_devices = lambda: refreshed.append(True)  # type: ignore[method-assign]
@@ -809,3 +816,63 @@ def test_web_answers_are_saved_without_losing_other_settings(tmp_path: Path) -> 
     assert service.settings.web_answers is True
     saved = load_settings(paths.settings_file)
     assert (saved.web_answers, saved.theme) == (True, "dark")
+
+
+class Hush:
+    """Notes what the meeting service does while Evra's voice is held quiet."""
+
+    def __init__(self) -> None:
+        self.on = False
+        self.times = 0
+
+    @contextmanager
+    def __call__(self) -> Iterator[None]:
+        self.times += 1
+        self.on = True
+        yield
+        self.on = False
+
+
+def test_the_voice_is_held_quiet_while_devices_are_listed_again(tmp_path: Path) -> None:
+    hush, seen = Hush(), []
+    service, _, _, _ = make(
+        tmp_path,
+        hush=hush,
+        mic_lister=lambda: MicList("", ()),
+        device_refresher=lambda: seen.append(hush.on),
+    )
+    service.list_mics()
+    assert (seen, hush.on) == ([True], False)
+
+
+def test_the_voice_is_held_quiet_while_the_mic_check_opens(tmp_path: Path) -> None:
+    hush, seen = Hush(), []
+
+    class Check(FakeMicCheck):
+        def start(self, mic_name: str) -> None:
+            seen.append((hush.on, service.checking_mic))
+            super().start(mic_name)
+
+    service, _, _, _ = make(tmp_path, hush=hush, mic_check_for=Check)
+    assert service.check_mic("") == {"ok": True}
+    assert (seen, hush.on, service.checking_mic) == ([(True, False)], False, True)
+    service.stop_mic_check()
+    assert service.checking_mic is False
+
+
+def test_a_recording_holds_the_voice_quiet_until_it_says_loading(tmp_path: Path) -> None:
+    at_start: list[str] = []
+    at_end: list[str] = []
+
+    @contextmanager
+    def hush() -> Iterator[None]:
+        at_start.append(service.state()["state"])  # and the service's lock is free
+        yield
+        at_end.append(service.state()["state"])
+
+    service, events, _, _ = make(tmp_path, hush=hush)
+    assert service.start("")["ok"] is True
+    assert (at_start, at_end) == (["idle"], ["loading"])
+    events.wait_for("transcript.utterance")
+    service.stop()
+    events.wait_for("note.ready")

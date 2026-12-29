@@ -137,6 +137,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "choose_mic",
         "continue_chat",
         "delete_chat",
+        "download_voices",
         "get_meeting",
         "get_settings",
         "guess_owner_name",
@@ -153,6 +154,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "open_link",
         "open_mic_settings",
         "ping",
+        "play_voice",
         "prepare_ask",
         "prepare_assistant",
         "recording_state",
@@ -168,8 +170,10 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "set_meeting_person",
         "set_note_model",
         "set_owner_name",
+        "set_talk_starts_in",
         "set_theme",
         "set_title_bar",
+        "set_voice",
         "set_web_answers",
         "setup_state",
         "skip_setup",
@@ -180,6 +184,9 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "stop_recording",
         "stop_reply",
         "stop_setup",
+        "stop_voice",
+        "stop_voice_download",
+        "voice_state",
         "write_note",
     ]
 
@@ -798,3 +805,65 @@ def test_the_page_colours_the_windows_title_bar(tmp_path: Path) -> None:
     assert len(calls) == 3  # caption, text and border
     assert api.set_title_bar("dark") == {"ok": False}  # not a boolean
     assert len(calls) == 3
+
+
+class StubVoices:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, ...]] = []
+
+    def state(self) -> dict[str, Any]:
+        return {"ready": True}
+
+    def _did(self, *call: str) -> dict[str, Any]:
+        self.calls.append(call)
+        return {"ok": True}
+
+    def download(self) -> dict[str, Any]:
+        return self._did("download")
+
+    def stop_download(self) -> dict[str, Any]:
+        return self._did("stop_download")
+
+    def play(self, voice_id: str) -> dict[str, Any]:
+        return self._did("play", voice_id)
+
+    def stop_playing(self) -> dict[str, Any]:
+        return self._did("stop_playing")
+
+    def set_voice(self, voice_id: str) -> dict[str, Any]:
+        return self._did("set_voice", voice_id)
+
+    def set_starts_in(self, where: str) -> dict[str, Any]:
+        return self._did("set_starts_in", where)
+
+
+def test_voice_calls_go_to_the_voice_service_and_bad_input_is_refused(tmp_path: Path) -> None:
+    voices = StubVoices()
+    api, _ = _api(tmp_path, voices=voices)
+    assert api.voice_state() == {"ready": True}
+    assert api.download_voices() == {"ok": True}
+    assert api.stop_voice_download() == {"ok": True}
+    assert api.play_voice("voice-2") == {"ok": True}
+    assert api.stop_voice() == {"ok": True}
+    assert api.set_voice("voice-3") == {"ok": True}
+    assert api.set_talk_starts_in("meetings") == {"ok": True}
+    for call in (api.play_voice, api.set_voice, api.set_talk_starts_in):
+        for bad in (None, 3, ["voice-1"], True):
+            assert call(bad) == {"ok": False, "reason": "invalid"}  # type: ignore[arg-type]
+    assert voices.calls == [
+        ("download",),
+        ("stop_download",),
+        ("play", "voice-2"),
+        ("stop_playing",),
+        ("set_voice", "voice-3"),
+        ("set_starts_in", "meetings"),
+    ]
+
+
+def test_without_a_voice_service_voice_calls_are_refused(tmp_path: Path) -> None:
+    api, _ = _api(tmp_path)
+    assert api.voice_state() is None
+    refused = {"ok": False, "reason": "invalid"}
+    assert api.download_voices() == api.stop_voice_download() == api.stop_voice() == refused
+    assert api.play_voice("voice-1") == api.set_voice("voice-1") == refused
+    assert api.set_talk_starts_in("general") == refused

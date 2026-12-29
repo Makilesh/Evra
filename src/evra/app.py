@@ -16,15 +16,18 @@ from evra.bridge.events import EventBus
 from evra.config import Settings, Theme, debug_enabled, load_settings
 from evra.constants import APP_NAME
 from evra.logging_setup import LOG_FILE_NAME, configure_logging
+from evra.modelstore import load_voices
 from evra.paths import AppPaths, resolve_paths
 from evra.services.ask import AskService
 from evra.services.assistant import AssistantService
 from evra.services.documents import DocumentService
 from evra.services.meetings import MeetingService
 from evra.services.slot import JobSlot
+from evra.services.voices import VoiceService
 from evra.setup import catalog as setup_catalog
 from evra.setup.engine import Engine, engine_for
 from evra.setup.service import SetupService
+from evra.speech.player import Player
 from evra.store.db import connect
 from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
@@ -34,6 +37,7 @@ from evra.ui.titlebar import TitleBar
 from evra.ui.window import WEB_DIR, UiNotBuiltError, open_main_window, resolve_ui_url
 from evra.web.gather import WebSources
 from evra.web.http import WebHttp
+from evra.workers.tts import TtsClient
 
 log = structlog.get_logger(__name__)
 
@@ -63,6 +67,7 @@ class App:
     asker: AskService
     assistant: AssistantService
     documents: DocumentService
+    voices: VoiceService
     setup: SetupService
     engine: Engine
     title_bar: TitleBar
@@ -91,6 +96,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         kit=RecordingKit(paths),
         slot=slot,
         provider_factory=engine.provider,
+        hush=lambda: voices.hushed(),  # made below
     )
 
     def recording_busy() -> bool:
@@ -140,6 +146,17 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
     )
     documents.recover()  # a document a closed app left Reading waits again...
     documents.start()  # ...before the reader can pick anything up
+    voice_catalog = load_voices()
+    voices = VoiceService(
+        paths=paths,
+        catalog=voice_catalog,
+        settings=lambda: service.settings,
+        change_settings=service.change_settings,
+        emit=bus.emit,
+        busy=lambda: recording_busy() or service.checking_mic,
+        synthesizer=TtsClient.for_models(paths.models_dir, voice_catalog),
+        player=Player(),
+    )
     setup = SetupService(
         paths=paths,
         catalog=catalog,
@@ -162,6 +179,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         setup=setup,
         ollama=engine,
         documents=documents,
+        voices=voices,
         pick_files=pick_document_files,
         title_bar=title_bar,
         db_path=paths.db_path,
@@ -178,6 +196,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         asker=asker,
         assistant=assistant,
         documents=documents,
+        voices=voices,
         setup=setup,
         engine=engine,
         title_bar=title_bar,
@@ -227,6 +246,7 @@ def run_app(
             )
         finally:  # the window is closed: save a running recording, stop the workers
             app.bus.detach()
+            app.voices.shutdown()  # first, so nothing is heard once the window is gone
             app.asker.shutdown()
             app.assistant.shutdown()
             app.setup.shutdown()

@@ -1,10 +1,13 @@
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from evra.config import (
     OWNER_NAME_MAX,
     LlmSettings,
     Settings,
+    TalkSettings,
     clean_owner_name,
     debug_enabled,
     load_settings,
@@ -131,3 +134,30 @@ def test_web_answers_default_off(tmp_path: Path) -> None:
     assert (loaded.web_answers, loaded.theme) == (False, "dark")
     save_settings(path, Settings(web_answers=True))
     assert load_settings(path).web_answers is True
+
+
+def test_talk_settings_round_trip_and_defaults_are_not_written(tmp_path: Path) -> None:
+    assert (Settings().talk.voice, Settings().talk.starts_in) == ("voice-1", "general")
+    path = tmp_path / "settings.toml"
+    save_settings(path, Settings(talk=TalkSettings(voice="voice-3")))
+    assert tomllib.loads(path.read_text(encoding="utf-8")) == {"talk": {"voice": "voice-3"}}
+    assert load_settings(path).talk == TalkSettings(voice="voice-3")
+
+
+@pytest.mark.parametrize(
+    ("written", "talk"),
+    [
+        ('[talk]\nvoice = 3\nstarts_in = "meetings"\n', TalkSettings(starts_in="meetings")),
+        ('[talk]\nvoice = "voice-2"\nstarts_in = "web"\n', TalkSettings(voice="voice-2")),
+        ('[talk]\nvoice = "voice-2"\nstarts_in = ["x"]\n', TalkSettings(voice="voice-2")),
+        ("talk = 5\n", TalkSettings()),
+    ],
+)
+def test_a_wrong_talk_value_falls_back_alone(
+    tmp_path: Path, written: str, talk: TalkSettings
+) -> None:
+    path = tmp_path / "settings.toml"
+    path.write_text(f'theme = "dark"\n{written}', encoding="utf-8")
+    loaded = load_settings(path)
+    assert (loaded.talk, loaded.theme) == (talk, "dark")
+    assert not (tmp_path / "settings.toml.bad").exists()

@@ -13,6 +13,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -103,6 +104,7 @@ class MeetingService:
         idle_check_s: float = 60.0,
         slot: JobSlot | None = None,
         mic_check_for: Callable[[LevelListener], MicChecker] = _mic_check,
+        hush: Callable[[], AbstractContextManager[None]] = nullcontext,
     ) -> None:
         self._paths = paths
         self._settings = settings
@@ -113,6 +115,9 @@ class MeetingService:
         self._level_interval = level_interval_s
         self._list_mics = mic_lister
         self._refresh_devices = device_refresher
+        # Evra's own voice is quiet while this is held: always taken before the lock below,
+        # since it waits for a sample to end
+        self._hush = hush
         self._lock = threading.Lock()
         self._settings_lock = threading.Lock()
         self._state: State = "idle"
@@ -183,8 +188,8 @@ class MeetingService:
     def list_mics(self) -> MicList:
         """The mics as they are now. Devices are enumerated again only while nothing records
         and no mic is being checked: re-enumerating closes open streams, so the lock keeps a
-        Record from starting meanwhile."""
-        with self._lock:
+        Record from starting meanwhile, and the hush keeps Evra's voice from sounding."""
+        with self._hush(), self._lock:
             if self._state == "idle" and not self._closing and not self._mic_check.running:
                 try:
                     self._refresh_devices()
@@ -193,6 +198,10 @@ class MeetingService:
         return self._list_mics()
 
     # --- the welcome card's mic check ------------------------------------------------------
+
+    @property
+    def checking_mic(self) -> bool:
+        return self._mic_check.running
 
     def check_mic(self, mic_name: str) -> dict[str, Any]:
         """Measure `mic_name` ("" = Windows default): its loudness comes as `mic.level` events
@@ -203,7 +212,8 @@ class MeetingService:
         if refused:
             return {"ok": False, "reason": refused}
         try:
-            self._mic_check.start(mic_name)
+            with self._hush():  # until `checking_mic` says so, or it would hear Evra's voice
+                self._mic_check.start(mic_name)
         except CaptureError as exc:
             log.info("mic_check_failed", error=type(exc).__name__)
             return {"ok": False, "reason": "mic", "error": str(exc), "hint": exc.hint}
@@ -230,7 +240,8 @@ class MeetingService:
     # --- recording -------------------------------------------------------------------------
 
     def start(self, mic_name: str) -> dict[str, Any]:
-        with self._lock:
+        # Evra's voice stays quiet until the state says "loading", which then refuses it
+        with self._hush(), self._lock:
             refused = "closing" if self._closing else "" if self._state == "idle" else "busy"
             payload = self._payload() if refused else self._set("loading")
         self._announce(payload)

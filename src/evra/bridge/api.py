@@ -242,6 +242,24 @@ class DocumentControl(Protocol):
     def open(self, document_id: object) -> dict[str, bool]: ...
 
 
+class VoiceControl(Protocol):
+    """Evra's voices (`evra.services.voices.VoiceService`)."""
+
+    def state(self) -> dict[str, Any]: ...
+
+    def download(self) -> dict[str, Any]: ...
+
+    def stop_download(self) -> dict[str, Any]: ...
+
+    def play(self, voice_id: str) -> dict[str, Any]: ...
+
+    def stop_playing(self) -> dict[str, Any]: ...
+
+    def set_voice(self, voice_id: str) -> dict[str, Any]: ...
+
+    def set_starts_in(self, where: str) -> dict[str, Any]: ...
+
+
 class OwnerOllama(Protocol):
     """The Ollama the owner installed (`evra.setup.engine.Engine`)."""
 
@@ -264,6 +282,7 @@ class BridgeApi:
         setup: Setup | None = None,
         ollama: OwnerOllama | None = None,
         documents: DocumentControl | None = None,
+        voices: VoiceControl | None = None,
         pick_files: Callable[[], list[str] | None] = lambda: None,
         title_bar: TitleBar | None = None,
         mic_lister: Callable[[], MicList] = list_mics,
@@ -281,6 +300,7 @@ class BridgeApi:
         self._setup = setup
         self._ollama = ollama
         self._documents = documents
+        self._voices = voices
         self._pick_files = pick_files
         self._title_bar = title_bar
         self._db_path = db_path
@@ -677,6 +697,47 @@ class BridgeApi:
         if self._setup is None:
             return {"ok": False}
         return self._setup.skip()
+
+    # --- Evra's voices (Settings, Talk): changes come as `voice.state` events, a sample that
+    # could not be heard as `voice.failed`. The service knows which voices and places exist.
+
+    def voice_state(self) -> dict[str, Any] | None:
+        return None if self._voices is None else self._voices.state()
+
+    def download_voices(self) -> dict[str, Any]:
+        """Download what is missing of the voices: the owner pressed the button."""
+        if self._voices is None:
+            return {"ok": False, "reason": "invalid"}
+        return self._voices.download()
+
+    def stop_voice_download(self) -> dict[str, Any]:
+        if self._voices is None:
+            return {"ok": False, "reason": "invalid"}
+        return self._voices.stop_download()
+
+    def play_voice(self, voice_id: str) -> dict[str, Any]:
+        """Play a voice's sample, instead of the one playing. Choosing it is `set_voice`."""
+        if self._voices is None or not isinstance(voice_id, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._voices.play(voice_id)
+
+    def stop_voice(self) -> dict[str, Any]:
+        if self._voices is None:
+            return {"ok": False, "reason": "invalid"}
+        return self._voices.stop_playing()
+
+    def set_voice(self, voice_id: str) -> dict[str, Any]:
+        if self._voices is None or not isinstance(voice_id, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._voices.set_voice(voice_id)
+
+    def set_talk_starts_in(self, where: str) -> dict[str, Any]:
+        """Where a talk starts: "general" or "meetings"."""
+        if self._voices is None or not isinstance(where, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._voices.set_starts_in(where)
+
+    # --- documents -------------------------------------------------------------------------
 
     def list_documents(self) -> list[dict[str, Any]]:
         return [] if self._documents is None else self._documents.list()
