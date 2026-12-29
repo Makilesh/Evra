@@ -1,5 +1,6 @@
 """Model catalogue (models.yaml) and the downloads of the files Evra fetches itself (BUILD.md
-§4.5): the speech models, and the AI engine's files for first-run setup (`evra.setup`).
+§4.5): the speech models, Evra's voices, and the AI engine's files for first-run setup
+(`evra.setup`).
 
 Downloads resume, every file is checked against its SHA-256, and only the listed files are
 taken out of an archive. A `.verified` marker records a model that passed its checks. A download
@@ -17,15 +18,16 @@ import tarfile
 import threading
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 import yaml
 
 # Inside the package, so an installed or frozen Evra finds it as a source checkout does.
 CATALOG = Path(__file__).with_name("models.yaml")
+POCKET_ID = "pocket-tts-int8"  # the speech engine all of Evra's voices share
 MARKER = ".verified"
 CHUNK = 1 << 20
 Fetcher = Callable[[str, Path], None]
@@ -66,21 +68,59 @@ class ModelSpec:
         return models_dir / self.id
 
 
+@dataclass(frozen=True)
+class Voice:
+    id: str
+    name: str
+    clip: ModelSpec  # the reading the engine copies the voice from
+    gain_db: float  # brings a quieter clip's speech up to the level of the others
+
+
+@dataclass(frozen=True)
+class VoiceCatalog:
+    engine: ModelSpec
+    voices: tuple[Voice, ...]
+
+    @property
+    def specs(self) -> tuple[ModelSpec, ...]:
+        return (self.engine, *(v.clip for v in self.voices))
+
+    def voice(self, voice_id: str) -> Voice:
+        """The voice with this id; the first one for an id the catalogue no longer has."""
+        return next((v for v in self.voices if v.id == voice_id), self.voices[0])
+
+
+def _read(path: Path) -> dict[str, Any]:
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+
+def _model_spec(entry: Mapping[str, Any]) -> ModelSpec:
+    source = entry["source"]
+    return ModelSpec(
+        id=entry["id"],
+        url=source["url"],
+        archive=source.get("archive"),
+        licence=entry["licence"],
+        files=tuple(ModelFile(f["name"], f["sha256"]) for f in entry["files"]),
+        size_mb=int(entry.get("size_mb", 0)),
+        attribution=entry.get("attribution", ""),
+    )
+
+
 def load_catalog(path: Path = CATALOG) -> dict[str, ModelSpec]:
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    specs: dict[str, ModelSpec] = {}
-    for m in raw.get("models") or []:
-        source = m["source"]
-        specs[m["id"]] = ModelSpec(
-            id=m["id"],
-            url=source["url"],
-            archive=source.get("archive"),
-            licence=m["licence"],
-            files=tuple(ModelFile(f["name"], f["sha256"]) for f in m["files"]),
-            size_mb=int(m.get("size_mb", 0)),
-            attribution=m.get("attribution", ""),
-        )
-    return specs
+    """The speech recognition models; the voices are apart (`load_voices`)."""
+    return {m["id"]: _model_spec(m) for m in _read(path).get("models") or []}
+
+
+def load_voices(path: Path = CATALOG) -> VoiceCatalog:
+    """Evra's speaking voices, downloaded only when asked for, never by first-run setup."""
+    raw = _read(path)["speech_output"]
+    return VoiceCatalog(
+        engine=_model_spec(raw["engine"]),
+        voices=tuple(
+            Voice(v["id"], v["name"], _model_spec(v), float(v["gain_db"])) for v in raw["voices"]
+        ),
+    )
 
 
 def sha256_of(path: Path) -> str:

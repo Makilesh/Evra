@@ -157,6 +157,17 @@ def test_the_engine_and_ollama_models_are_gated_too() -> None:
     assert names == {"ollama": "MIT", "gemma4:12b": "Apache-2.0", "custom:4b": "Custom"}
 
 
+def test_the_voice_engine_and_every_voice_are_gated_too(policy: Policy) -> None:
+    import yaml
+
+    text = (ROOT / "src" / "evra" / "models.yaml").read_text(encoding="utf-8")
+    models = {c.name: c for c in model_components(yaml.safe_load(text))}
+    ids = ["pocket-tts-int8", "voice-1", "voice-2", "voice-3", "voice-4"]
+    assert set(ids) <= models.keys()
+    assert [models[i].licence for i in ids] == ["CC-BY-4.0", *["CC0-1.0"] * 4]
+    assert all(models[i].attribution and evaluate(models[i], policy) is None for i in ids)
+
+
 def test_artwork_from_a_font_is_listed_with_its_attribution(policy: Policy) -> None:
     catalogue = {
         "artwork": [
