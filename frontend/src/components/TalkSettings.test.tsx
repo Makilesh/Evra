@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { emit, setApiForTests, type EvraApi, type VoiceState } from "@/bridge";
+import { emit, setApiForTests, type EvraApi, type VoiceReply, type VoiceState } from "@/bridge";
 import { SettingsView } from "@/components/SettingsView";
 import { SETTINGS, VOICES, VOICES_MISSING, makeFakeApi } from "@/test/fakeApi";
 
@@ -113,6 +113,45 @@ describe("before the voices are downloaded", () => {
     expect(fireEvent.keyDown(row.getByRole("button", { name: "Stop" }), { key: "Enter", repeat: true })).toBe(false);
   });
 
+  it("says 0 MB before anything has come", async () => {
+    const { row } = await open(VOICES_MISSING);
+    downloading({ state: "running", done: 0, total: 103 * MB });
+    expect(row.getByText("0 MB of 103 MB")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["Download", /^Download voices/, VOICES_MISSING.download],
+    ["Try again", "Try again", { state: "failed", done: 0, total: 0, reason: "offline" }],
+  ] as const)("doesn't stop the download that a double click on %s began", async (_, name, download) => {
+    const { api, row } = await open({ ...VOICES_MISSING, download });
+    vi.mocked(api.download_voices).mockImplementation(async () => {
+      emit("voice.state", { ...VOICES_MISSING, download: { state: "running", done: 0, total: 0, reason: "" } });
+      return { ok: true };
+    });
+    const button = row.getByRole("button", { name });
+    fireEvent.click(button, { detail: 1 });
+    expect(await row.findByRole("button", { name: "Stop" })).toBe(button);
+    fireEvent.click(button, { detail: 2 }); // the browser counts the clicks of a double click
+    await act(async () => {}); // a stop would be asked for by now
+    expect(api.download_voices).toHaveBeenCalledTimes(1);
+    expect(api.stop_voice_download).not.toHaveBeenCalled();
+  });
+
+  it("keeps its one row, the line left and the button right, in every state", async () => {
+    const { row } = await open(VOICES_MISSING);
+    const button = row.getByRole("button", { name: /^Download voices/ });
+    const box = button.parentElement!;
+    const place = () => ["flex", "items-center", "gap-4", "px-4", "py-3"].filter((name) => box.classList.contains(name));
+    expect(box).toHaveClass("bg-band");
+    expect(place()).toHaveLength(5);
+    expect(box.lastElementChild).toBe(button);
+    downloading({ state: "running", total: 103 * MB });
+    expect(row.getByRole("button", { name: "Stop" }).parentElement).toBe(box);
+    expect(place()).toHaveLength(5);
+    downloading({ state: "failed", reason: "error" });
+    expect(place()).toHaveLength(5);
+  });
+
   it("reads out the start, a stop and the end, never the progress", async () => {
     const { row } = await open(VOICES_MISSING);
     const status = row.getByRole("status");
@@ -162,6 +201,25 @@ describe("choosing a voice", () => {
     await userEvent.click(row.getByRole("radio", { name: "Voice 2" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save that change.");
     expect(row.getByRole("radio", { name: "Voice 2" })).toBeChecked();
+  });
+
+  it("takes back a choice refused for another reason, and doesn't say it applies", async () => {
+    const answer = promised<{ ok: boolean; reason: "unknown" }>();
+    const { row } = await open(VOICES, { set_voice: vi.fn(() => answer.promise) });
+    await userEvent.click(row.getByRole("radio", { name: "Voice 2" }));
+    expect(row.getByRole("radio", { name: "Voice 2" })).toBeChecked();
+    await act(async () => answer.resolve({ ok: false, reason: "unknown" }));
+    expect(row.getByRole("radio", { name: "Voice 1" })).toBeChecked();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("has only the voices in the group, the play buttons beside it", async () => {
+    const { row } = await open(VOICES);
+    const group = row.getByRole("radiogroup", { name: "Voice" });
+    expect(within(group).getAllByRole("radio")).toHaveLength(4);
+    expect(within(group).queryByRole("button")).toBeNull();
+    const names = row.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+    expect(names).toEqual(["Play Voice 1", "Play Voice 2", "Play Voice 3", "Play Voice 4"]);
   });
 
   it("chooses where Talk starts", async () => {
@@ -222,6 +280,30 @@ describe("hearing a voice", () => {
     const { row } = await open(VOICES, { play_voice: vi.fn(async () => ({ ok: false, reason: "recording" as const })) });
     await userEvent.click(row.getByRole("button", { name: "Play Voice 1" }));
     expect(await row.findByText("You can hear a voice once the recording ends.")).toBeInTheDocument();
+  });
+});
+
+describe("a play refused", () => {
+  it("offers the download when the voices are gone", async () => {
+    const { api, row } = await open(VOICES, {
+      play_voice: vi.fn(async () => ({ ok: false, reason: "not_ready" as const })),
+    });
+    vi.mocked(api.voice_state).mockResolvedValue(VOICES_MISSING);
+    await userEvent.click(row.getByRole("button", { name: "Play Voice 1" }));
+    expect(await row.findByRole("button", { name: "Download voices (103 MB)" })).toBeInTheDocument();
+    tell({}); // downloaded again: nothing is left to say about that play
+    expect(row.queryByText(/Couldn't play/)).toBeNull();
+  });
+
+  it("says nothing when a later press has taken over", async () => {
+    const first = promised<{ ok: boolean; reason: "recording" }>();
+    const play_voice = vi.fn(async (): Promise<VoiceReply> => ({ ok: true })).mockImplementationOnce(() => first.promise);
+    const { row } = await open(VOICES, { play_voice });
+    await userEvent.click(row.getByRole("button", { name: "Play Voice 1" }));
+    await userEvent.click(row.getByRole("button", { name: "Play Voice 2" }));
+    await act(async () => first.resolve({ ok: false, reason: "recording" }));
+    await waitFor(() => expect(play_voice).toHaveBeenLastCalledWith("voice-2"));
+    expect(row.queryByText("You can hear a voice once the recording ends.")).toBeNull();
   });
 });
 

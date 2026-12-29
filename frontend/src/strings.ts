@@ -634,9 +634,9 @@ export function size(mb: number): string {
   return mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`;
 }
 
-/** Bytes in the same units. */
+/** Bytes in the same units; "0 MB" only for none at all. */
 export function sizeOfBytes(bytes: number): string {
-  return size(bytes / 1_000_000);
+  return bytes === 0 ? "0 MB" : size(bytes / 1_000_000);
 }
 
 let engineKind: EngineKind = "external";

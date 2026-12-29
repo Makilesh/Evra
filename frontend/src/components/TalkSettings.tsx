@@ -77,13 +77,12 @@ function VoicesDownload({
   return (
     <div
       className={cn(
-        "flex max-w-[30rem]",
-        running || failed ? "items-center gap-4 px-4 py-3" : "flex-col items-start gap-3",
-        running && "rounded-lg bg-band",
-        failed && "rounded-[10px] bg-band-deep",
+        "flex max-w-[30rem] items-center gap-4 px-4 py-3",
+        failed ? "rounded-[10px] bg-band-deep" : "rounded-lg bg-band",
       )}
     >
-      <div className="min-w-0 flex-1">
+      {/* as tall as a line with its progress, so the button stays where it was pressed */}
+      <div className="flex min-h-[2.1875rem] min-w-0 flex-1 flex-col justify-center">
         <p
           key={failed ? "failed" : "line"} // a new element, so the alert is read out
           role={failed ? "alert" : undefined}
@@ -110,8 +109,9 @@ function VoicesDownload({
       <button
         type="button"
         aria-disabled={stopping || undefined} // not `disabled`, which would drop the focus
-        onClick={() => {
-          if (stopping) return;
+        onClick={(event) => {
+          // a double click's second half lands on the Stop that its first half brought
+          if (stopping || event.detail > 1) return;
           if (running) voices.stopDownload();
           else voices.download();
         }}
@@ -123,8 +123,8 @@ function VoicesDownload({
         }}
         className={cn(
           "inline-flex h-8 shrink-0 items-center rounded-lg px-3 text-[13px] leading-5 font-semibold transition-colors",
-          failed ? "bg-ink text-pad hover:bg-ink/88" : running ? "bg-pad" : "bg-band hover:bg-band-deep",
-          running && (stopping ? "cursor-not-allowed text-muted" : "hover:bg-band-deep"),
+          failed ? "bg-ink text-pad hover:bg-ink/88" : "bg-pad",
+          !failed && (stopping ? "cursor-not-allowed text-muted" : "hover:bg-band-deep"),
         )}
       >
         {action}
@@ -140,34 +140,41 @@ function VoicePicker({ state, voices }: { state: VoiceState; voices: Voices }) {
       <h3 id={id} className="caps text-[13px] leading-4 text-muted">
         {strings.voice}
       </h3>
-      <div role="radiogroup" aria-labelledby={id} className="mt-2 grid gap-1">
-        {state.voices.map((voice) => {
-          const playing = voice.id === state.playing;
-          return (
-            // the button is beside the choice, not in it: hearing a voice doesn't choose it
-            <div key={voice.id} className="flex gap-2">
-              <Choice
-                group={id}
-                name={voice.name}
-                chosen={voice.id === state.voice}
-                onChoose={() => voices.chooseVoice(voice.id)}
-              />
+      {/* two columns of equal rows: the group holds only its radios, and hearing a voice
+          doesn't choose it */}
+      <div className="mt-2 flex gap-2">
+        <div role="radiogroup" aria-labelledby={id} className="grid min-w-0 flex-1 gap-1">
+          {state.voices.map((voice) => (
+            <Choice
+              key={voice.id}
+              group={id}
+              name={voice.name}
+              chosen={voice.id === state.voice}
+              onChoose={() => voices.chooseVoice(voice.id)}
+            />
+          ))}
+        </div>
+        <div className="grid shrink-0 gap-1">
+          {state.voices.map((voice) => {
+            const playing = voice.id === state.playing;
+            return (
               <button
+                key={voice.id}
                 type="button"
                 aria-label={playing ? strings.stopVoice(voice.name) : strings.playVoice(voice.name)}
                 onClick={() => (playing ? voices.stop() : void voices.play(voice.id))}
                 onKeyDown={pressOnce}
                 className={cn(
-                  "inline-flex h-8 w-[4.75rem] shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] leading-5 font-semibold transition-colors",
+                  "inline-flex h-8 w-[4.75rem] items-center gap-1.5 rounded-lg px-2.5 text-[13px] leading-5 font-semibold transition-colors",
                   playing ? "bg-rule text-pad hover:bg-rule-ink" : "bg-band hover:bg-band-deep",
                 )}
               >
                 {playing ? <StopIcon /> : <PlayIcon />}
                 {playing ? strings.stop : strings.play}
               </button>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
       <p role="status" className={cn("text-[13px] leading-5 text-muted", voices.problem && "mt-2")}>
         {voices.problem && strings.voiceProblems[voices.problem]}

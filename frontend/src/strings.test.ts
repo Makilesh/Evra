@@ -8,6 +8,7 @@ import {
   noteFailureText,
   setEngineKind,
   size,
+  sizeOfBytes,
   strings,
 } from "@/strings";
 
@@ -195,5 +196,7 @@ describe("download sizes", () => {
     expect(size(12_345)).toBe("12.3 GB");
     expect(size(120_400)).toBe("120 GB"); // a disk's free space: no decimal that big
     expect(size(0.4)).toBe("1 MB"); // never "0 MB" for something still to download
+    expect(sizeOfBytes(0)).toBe("0 MB"); // though nothing has come yet
+    expect(sizeOfBytes(1)).toBe("1 MB");
   });
 });

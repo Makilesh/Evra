@@ -58,8 +58,8 @@ export function useVoices() {
         given.current++;
         setState(payload as VoiceState);
       }),
-      // It comes before or after the state that ends the sample, and names no voice: what plays
-      // is only ever the state's.
+      // It comes after the state that ends the sample, and names no voice: what plays is only
+      // ever the state's.
       onEvent("voice.failed", (payload) => setProblem((payload as VoiceFailed).reason)),
     ];
     read();
@@ -74,9 +74,10 @@ export function useVoices() {
     const press = ++presses.current;
     setProblem(null);
     const reply = await inTurn(sounds, async (api) => (open.current ? api.play_voice(id) : { ok: true }));
+    if (reply.reason === "not_ready" && open.current) return read(); // the voices are gone: the row offers them
     if (reply.ok || reply.reason === "closing" || !open.current || press !== presses.current) return;
     setProblem(reply.reason === "recording" ? "recording" : "error");
-  }, []);
+  }, [read]);
 
   const stop = useCallback(() => void inTurn(sounds, (api) => api.stop_voice()), []);
 
@@ -85,9 +86,10 @@ export function useVoices() {
     setChosen((now) => ({ ...now, ...choice }));
     const reply = await inTurn(saves, save);
     if (!open.current) return;
-    setNotSaved(!reply.ok);
     // not saved, it still applies until the app closes; refused for another reason, it doesn't
-    if (reply.ok || reply.reason === "not_saved") setState((now) => now && { ...now, ...choice });
+    const unsaved = reply.reason === "not_saved";
+    setNotSaved(unsaved);
+    if (reply.ok || unsaved) setState((now) => now && { ...now, ...choice });
     if (nth === choices.current) setChosen({});
   }, []);
 

@@ -688,7 +688,7 @@ export interface VoiceState {
   credits: string[];
 }
 
-/** `voice.failed`: a sample couldn't be heard. It may come before or after the state that ends it. */
+/** `voice.failed`: a sample couldn't be heard. It comes after the state that ends it. */
 export interface VoiceFailed {
   reason: "no_speaker" | "error";
 }
