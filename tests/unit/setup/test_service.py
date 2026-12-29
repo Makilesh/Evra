@@ -10,7 +10,7 @@ from evra.config import NO_MODEL_SETUPS, LlmSettings, Settings, SetupSettings
 from evra.llm.admin import InstalledModel, PullFailed
 from evra.llm.cancel import Cancel
 from evra.llm.provider import ChatMessage, ChatResult, LlmCancelled, LlmUnavailable
-from evra.modelstore import MARKER, DiskFull, ModelSpec
+from evra.modelstore import MARKER, DiskFull, ModelError, ModelSpec
 from evra.paths import AppPaths
 from evra.setup.catalog import Catalog, LlmModel, Profile, load
 from evra.setup.hardware import Gpu, Hardware
@@ -323,6 +323,7 @@ def test_stopping_ends_the_run_and_keeps_the_setup_unfinished(world: World) -> N
         (lambda w: setattr(w, "pull_failure", "network"), "network"),
         (lambda w: setattr(w, "pull_failure", "not_found"), "not_found"),
         (lambda w: setattr(w, "install_error", DiskFull("full")), "disk"),
+        (lambda w: setattr(w, "install_error", ModelError("failed its checksum")), "damaged"),
         (lambda w: setattr(w, "speech_ok", False), "check"),
     ],
 )

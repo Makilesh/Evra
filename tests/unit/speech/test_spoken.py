@@ -711,3 +711,51 @@ def test_the_polish_patterns_are_fast(unit: str) -> None:
     started = time.perf_counter()
     spoken(written)
     assert time.perf_counter() - started < 0.5
+
+
+# "5m" is minutes when its sentence has another duration
+MINUTES = [
+    ("Wait 30s, then 5m", "Wait thirty seconds, then five minutes"),
+    ("Wait 5m, then 30s.", "Wait five minutes, then thirty seconds."),
+    ("It took 2h, not 5m.", "It took two hours, not five minutes."),
+    ("1h 30m, then 5m", "one hour thirty minutes, then five minutes"),
+    ("15min or 5m", "fifteen minutes or five minutes"),
+    ("30s, then 1m", "thirty seconds, then one minute"),
+    ("30s, then 1-5m", "thirty seconds, then one to five minutes"),
+    ("30s, then a 15m walk", "thirty seconds, then a fifteen minute walk"),
+    # the duration is in another sentence
+    ("Wait 30s. The cable is 5m.", "Wait thirty seconds. The cable is five metres."),
+    ("It is 5m long. Wait 30s.", "It is five metres long. Wait thirty seconds."),
+    ("- Wait 30s\n- Take 5m", "Wait thirty seconds. Take five metres."),
+    # no duration, or not a bare "5m"
+    ("a 5m cable", "a five metres cable"),
+    ("5m users in 30s", "five million users in thirty seconds"),
+    ("5M in 30s", "five million in thirty seconds"),
+    ("5 m in 30s", "five metres in thirty seconds"),
+    ("5m/s for 30s", "five metres a second for thirty seconds"),
+    ("5m\N{SUPERSCRIPT TWO} in 2h", "five metres squared in two hours"),
+    ("5m in 30 seconds", "five metres in thirty seconds"),
+    ("5m in 30ms", "five metres in thirty milliseconds"),
+    # decades and models are no durations
+    ("In the 10s it was 5m", "In the tens it was five metres"),
+    ("In the 1990s it was 5m", "In the nineteen nineties it was five metres"),
+    ("10s of cables, each 5m", "tens of cables, each five metres"),
+    ("An iPhone 4s fell 5m", "An iPhone four s fell five metres"),
+]
+
+
+@pytest.mark.parametrize(("written", "said"), MINUTES)
+def test_metres_or_minutes(written: str, said: str) -> None:
+    assert spoken(written) == said
+
+
+def test_hr_beside_metres_makes_them_minutes() -> None:
+    assert spoken("2hr, then 5m").endswith(", then five minutes")
+
+
+@pytest.mark.parametrize("unit", ["5m ", "5m, 30s. ", "5m. ", "30s 5m ", "1,11,", "1h 5m ", ". "])
+def test_metres_or_minutes_is_fast(unit: str) -> None:
+    written = (unit * (20_000 // len(unit) + 1))[:20_000]
+    started = time.perf_counter()
+    spoken(written)
+    assert time.perf_counter() - started < 0.5

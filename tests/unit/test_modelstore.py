@@ -1,6 +1,7 @@
 import errno
 import hashlib
 import io
+import random
 import tarfile
 import threading
 import urllib.error
@@ -75,6 +76,35 @@ def test_archive_is_downloaded_extracted_verified_and_marked(tmp_path: Path) -> 
     assert not list(tmp_path.glob("*.download"))
     ensure_model(spec, tmp_path, fetch)
     assert len(calls) == 1  # second call: nothing to do
+
+
+def test_an_archive_damaged_in_the_middle_is_a_model_error(tmp_path: Path) -> None:
+    """bz2 says only OSError("Invalid data stream"), with no errno."""
+    files = {"a.onnx": random.Random(0).randbytes(2_000_000)}  # several bz2 blocks
+    archive = bytearray(_archive(files))
+    middle = len(archive) // 2
+    archive[middle : middle + 64] = bytes(64)
+    spec = _spec(files, "tar.bz2")
+    with pytest.raises(ModelError, match="checksum"):
+        ensure_model(spec, tmp_path, lambda url, dest: dest.write_bytes(archive))
+    assert not is_ready(spec, tmp_path)
+    assert not list(tmp_path.glob("*.download"))  # so the next try fetches it afresh
+
+
+@pytest.mark.parametrize("code", [errno.ENOSPC, errno.EACCES])
+def test_an_error_with_a_number_while_unpacking_is_left_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    def fail(source: object, out: object, length: int) -> None:
+        raise OSError(code, "no")
+
+    files = {"a.onnx": b"AAA"}
+    monkeypatch.setattr(modelstore.shutil, "copyfileobj", fail)
+    with pytest.raises(OSError) as err:
+        ensure_model(
+            _spec(files, "tar.bz2"), tmp_path, lambda url, dest: dest.write_bytes(_archive(files))
+        )
+    assert err.value.errno == code
 
 
 def test_single_file_model(tmp_path: Path) -> None:

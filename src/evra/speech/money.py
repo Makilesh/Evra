@@ -159,6 +159,13 @@ _K_NOUNS = frozenset(
 )
 
 
+# Beside one of these in its sentence, a bare "5m" is minutes. `decades` ran before: an "s" that
+# is still here means seconds.
+_DURATION = re.compile(rf"{_NUMBER_START}{AMOUNT}(?:s|h|min|hr)(?![A-Za-z])")
+_SENTENCE_END = re.compile(r"(?<=[.!?] )|(?<=[.!?][\"')] )")
+_POWERS = ("squared", "cubed")
+
+
 def _next_word(match: re.Match[str]) -> str:
     found = _NOUN.match(match.string, match.end())
     return found[1] if found else ""
@@ -179,6 +186,11 @@ def _unit(amount: str, unit: str, singular: bool) -> str:
 
 def measures(text: str) -> str:
     """ "5kg" and "10k": the unit or scale in full, the digits left for the numbers step."""
+    return "".join(map(_measures, _SENTENCE_END.split(text)))
+
+
+def _measures(sentence: str) -> str:
+    timed = _DURATION.search(sentence) is not None
 
     def two_parts(match: re.Match[str]) -> str:
         first, unit, second, smaller = match.groups()
@@ -195,8 +207,10 @@ def measures(text: str) -> str:
         if unit == "m" and word in _MILLIONS_OF and " " not in match[0]:
             said = f"{amount} million"
         elif unit:
-            minutes = unit == "m" and (word.lower() in _MINUTES_NOUNS or noun in _MINUTES_NOUNS)
-            said = _unit(amount, "min" if minutes else unit, minutes or _modifies(match))
+            before_noun = unit == "m" and (word.lower() in _MINUTES_NOUNS or noun in _MINUTES_NOUNS)
+            bare = unit == "m" and " " not in match[0] and not per_second and word not in _POWERS
+            minutes = before_noun or (timed and bare)
+            said = _unit(amount, "min" if minutes else unit, before_noun or _modifies(match))
             if per_second:
                 said += " a second"
         elif short in ("k", "K") and (word.lower() in _K_NOUNS or noun in _K_NOUNS):
@@ -205,4 +219,4 @@ def measures(text: str) -> str:
             said = f"{amount}{_scale(short or spaced_scale)}"
         return apart(match, f"more than {said}" if plus else said)
 
-    return _MEASURE.sub(measure, _TWO_PARTS.sub(two_parts, text))
+    return _MEASURE.sub(measure, _TWO_PARTS.sub(two_parts, sentence))

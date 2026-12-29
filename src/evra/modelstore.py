@@ -245,6 +245,11 @@ def ensure_model(
             stage("unpacking")
             try:
                 _extract(archive, spec, target)
+            except OSError as exc:
+                if exc.errno is not None:
+                    raise
+                # bz2 found the damage: its own error has no errno
+                raise ModelError(f"{spec.id}: the archive failed its checksum") from exc
             finally:
                 archive.unlink(missing_ok=True)
         elif spec.archive is None:
