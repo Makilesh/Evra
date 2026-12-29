@@ -1,8 +1,10 @@
+import threading
 from typing import Any
 
 import numpy as np
 import pytest
 
+from evra.audio import devices_lock
 from evra.capture.mic import MicSource
 from evra.capture.sources import MIC_PRIVACY_HINT, MicUnavailableError
 
@@ -120,3 +122,19 @@ def test_a_stream_that_does_not_start_is_closed() -> None:
     with pytest.raises(MicUnavailableError):
         MicSource(backend=sd).start()
     assert streams[0].closed
+
+
+def test_closing_waits_for_the_sound_devices_however_long(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A running recording must close its stream: giving up would leave it open."""
+    monkeypatch.setattr(devices_lock, "RECORD_WAIT_S", 0.01)
+    sd = FakeSd()
+    mic = MicSource(backend=sd, wait=devices_lock.DeviceWait())
+    mic.start()
+    stopping = threading.Thread(target=mic.stop, daemon=True)
+    with devices_lock.SOUND_DEVICES:
+        stopping.start()
+        stopping.join(0.1)
+        assert stopping.is_alive()
+        assert sd.stream is not None and not sd.stream.closed
+    stopping.join(10)
+    assert sd.stream.closed

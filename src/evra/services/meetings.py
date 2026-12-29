@@ -19,9 +19,11 @@ from typing import Any, Literal, Protocol
 
 import structlog
 
+from evra.audio import devices_lock
+from evra.audio.devices_lock import SOUND_DEVICES, held_within
 from evra.capture.devices import MicList, list_mics, refresh_devices
 from evra.capture.mic_check import LevelListener, MicCheck
-from evra.capture.sources import CaptureError
+from evra.capture.sources import CaptureError, devices_busy
 from evra.config import LlmSettings, Settings, Theme, load_settings, save_settings
 from evra.llm.ollama import OllamaProvider, listed_names
 from evra.llm.provider import LlmError, LlmModelMissing, LlmProvider
@@ -45,6 +47,7 @@ log = structlog.get_logger(__name__)
 State = Literal["idle", "loading", "recording", "stopping", "processing"]
 Emit = Callable[[str, Mapping[str, Any]], object]
 LIST_MODELS_TIMEOUT_S = 3.0
+LIST_WAIT_S = 1.0  # for a sound device that is just opening or closing
 
 
 class Recording(Protocol):
@@ -115,12 +118,14 @@ class MeetingService:
         self._slot = slot  # asking's and the Assistant's: a note job waits for it to be free
         self._level_interval = level_interval_s
         self._list_mics = mic_lister
+        self._mics = MicList("", ())  # as last listed
         self._refresh_devices = device_refresher
         # Evra's own voice is quiet while this is held: always taken before the lock below,
         # since it waits for a sample to end. It says whether the voice did go quiet
         self._hush = hush
-        # Held while the mic check opens its microphone and while devices are listed again, which
-        # frees every open stream: always taken after the hush and before the lock below
+        # Held while the mic check opens or closes its microphone and while devices are listed
+        # again, which frees every open stream: always taken after the hush and before the lock
+        # below. A Record passes through it once the state says "loading", before it opens one
         self._mic_opening = threading.Lock()
         self._lock = threading.Lock()
         self._settings_lock = threading.Lock()
@@ -191,12 +196,19 @@ class MeetingService:
 
     def list_mics(self) -> MicList:
         """The mics as they are now. Devices are enumerated again only while nothing records
-        and no mic is being checked: re-enumerating closes open streams, so the locks keep a
-        check's mic from opening and a Record from starting meanwhile, and the hush keeps Evra's
-        voice from sounding. Should the voice sound on, the list may be a little old: better
-        than freeing its stream."""
-        with self._hush() as quiet, self._mic_opening, self._lock:
-            if self._state == "idle" and not self._closing and not self._mic_check.running:
+        and no mic is being checked: re-enumerating closes open streams, so `_mic_opening` keeps
+        a check's mic and a Record's from opening meanwhile, and the hush keeps Evra's voice from
+        sounding. Should the voice sound on, the list may be a little old: better than freeing
+        its stream. While Windows is busy with a device, it is the list as it last was."""
+        with (
+            self._hush() as quiet,
+            held_within(self._mic_opening, LIST_WAIT_S) as still,
+            held_within(SOUND_DEVICES, LIST_WAIT_S if still else 0) as free,
+        ):
+            if not (still and free):
+                log.warning("mics_not_listed", error="devices_busy")
+                return self._mics
+            if not self._check_refused() and not self._mic_check.running:
                 if quiet:
                     try:
                         self._refresh_devices()
@@ -204,7 +216,8 @@ class MeetingService:
                         log.warning("devices_not_refreshed", error=type(exc).__name__)
                 else:
                     log.warning("devices_not_refreshed", error="voice_not_quiet")
-        return self._list_mics()
+            self._mics = self._list_mics()
+            return self._mics
 
     # --- the welcome card's mic check ------------------------------------------------------
 
@@ -232,18 +245,26 @@ class MeetingService:
             return {"ok": False, "reason": "mic", "error": type(exc).__name__, "hint": ""}
         refused = self._check_refused()  # a Record that started meanwhile ends the check
         if refused:
-            self._mic_check.stop()
+            self._end_mic_check()
             return {"ok": False, "reason": refused}
         return {"ok": True}
 
     def stop_mic_check(self) -> dict[str, Any]:
-        self._mic_check.stop()
+        self._end_mic_check()
         return {"ok": True}
 
-    def _end_mic_check(self) -> None:
-        """Once the state refuses a new check: end the one that runs, or is just opening."""
-        with self._mic_opening:
-            self._mic_check.stop()
+    def _end_mic_check(self) -> bool:
+        """End the check that runs, or is just opening. False when its microphone has not closed
+        within RECORD_WAIT_S: it does so later, and devices are not listed again before that."""
+
+        def end() -> None:
+            with self._mic_opening:
+                self._mic_check.stop()
+
+        ending = threading.Thread(target=end, name="mic-check-closer", daemon=True)
+        ending.start()
+        ending.join(devices_lock.RECORD_WAIT_S)
+        return not ending.is_alive()
 
     def _check_refused(self) -> str:
         with self._lock:
@@ -264,8 +285,9 @@ class MeetingService:
             return {"ok": False, "reason": refused}
         if not quiet:  # as in list_mics: better a list a little old than a freed stream
             log.warning("devices_not_refreshed", error="voice_not_quiet")
-        self._end_mic_check()  # the welcome card's check lets go of the microphone
         try:
+            if not self._end_mic_check():  # the welcome card's check lets go of the microphone
+                raise devices_busy()
             self._kit.prepare()
             if self._is_closing():  # the window closed while speech recognition loaded
                 return self._back_to_idle({"ok": False, "reason": "closing"})

@@ -51,8 +51,10 @@ log = structlog.get_logger(__name__)
 
 SAMPLE = f"Hello, I'm {APP_NAME}. So, what's on your mind today?"
 PROGRESS_EVERY_S = 0.2
-QUIET_S = 2.0  # a recording never waits longer than this for a sample to end
-CLOSE_S = 1.5  # nor does closing the window, for all of it together
+# The longest a recording waits for a sample to end. One that doesn't end is still opening its
+# speaker, or closing it, and the recording then waits for the device itself (RECORD_WAIT_S)
+QUIET_S = 2.0
+CLOSE_S = 1.5  # the longest closing the window waits, for all of it together
 STOP_AGAIN_S = 0.01
 MB = 1_000_000
 

@@ -46,7 +46,7 @@ def refresh_devices(backend: Any = None) -> None:
         sd._initialize()
 
 
-def _full_name(name: str, names: list[str]) -> str:
+def full_name(name: str, names: list[str]) -> str:
     if len(name) != MME_NAME_LIMIT:
         return name
     longer = [n for n in names if len(n) > len(name) and n.startswith(name)]
@@ -64,13 +64,13 @@ def _entries(sd: Any) -> tuple[list[tuple[int, str]], str]:
         devices = list(sd.query_devices())
     names = [str(d["name"]) for d in devices if d["max_input_channels"] > 0]
     entries = [
-        (index, _full_name(str(d["name"]), names))
+        (index, full_name(str(d["name"]), names))
         for index, d in enumerate(devices)
         if d["hostapi"] == default["hostapi"]
         and d["max_input_channels"] > 0
         and str(d["name"]) not in PSEUDO_DEVICES
     ]
-    return entries, _full_name(str(default["name"]), names)
+    return entries, full_name(str(default["name"]), names)
 
 
 def list_mics(backend: Any = None) -> MicList:

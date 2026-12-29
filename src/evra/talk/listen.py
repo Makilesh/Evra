@@ -5,7 +5,8 @@ meeting timeline. The times it tells are worked out from the sound itself: where
 something happened, and when the blocks from there on arrived. A block can only come late, so the
 earliest one tells the time, to within the 16 ms steps of Windows' clock (and as well as the
 driver knows its own latency). Speech detection adds to that: it works in steps of 32 ms and
-keeps a little of the silence, so an end comes out up to about 0.1 s after the last loud sound.
+keeps a little of the silence, so an end comes out about 0.1 s after the last loud sound (0.07 to
+0.21 s in 60 readings of one sentence by Evra's own voice).
 """
 
 from __future__ import annotations
@@ -34,13 +35,15 @@ log = structlog.get_logger(__name__)
 TICK_S: Final = 0.01
 LEVEL_EVERY_S: Final = 1 / 15
 LOST_AFTER_S = 2.0  # a microphone that gives no sound this long, not even silence, is gone
+STEADY_S = 10.0  # this much sound after a reopen, and it may be reopened once more
 STOP_S: Final = 0.8  # stop() never waits longer
 BLOCKS_TIMED: Final = 200  # 2 s of them: the end of speech is known 0.4 s after it
 
 
 @dataclass(frozen=True)
 class SpeechStarted:
-    """Silero is sure of speech, about 0.3 s after it began; `at` is that later moment."""
+    """Silero is sure of speech; `at` is that moment. Usually 0.33 s after the first sound, but
+    it wants 0.25 s without a break, so a soft or halting start can take 0.8 s."""
 
     at: float  # time.monotonic
 
@@ -170,9 +173,10 @@ class _Listening:
         if self._ear is None:
             self._ear = _Ear(time.monotonic_ns())
 
-    def stop(self) -> None:
+    def stop(self) -> bool:
         """The stream is closed on a thread of its own: Windows may still be opening it, or the
-        listener's thread be busy in `on_event`, and neither may hold this up."""
+        listener's thread be busy in `on_event`, and neither may hold this up. Says whether it is
+        closed; asked again later, it says so then."""
         until = time.monotonic() + STOP_S
         self._halt.set()
         closing = threading.Thread(target=self._close, name="talk-mic-closer", daemon=True)
@@ -183,6 +187,7 @@ class _Listening:
         thread = self._thread
         if thread is not None and thread.ident and thread is not threading.current_thread():
             thread.join(max(0.0, until - time.monotonic()))
+        return not closing.is_alive()
 
     def _open(self) -> AudioSource | None:
         """None when it was stopped meanwhile."""
@@ -192,39 +197,47 @@ class _Listening:
             with SOUND_DEVICES:  # held throughout, or the index could go stale
                 source = self._source_for(self._resolve(self._mic_name))
                 source.start()
-            self._source = source
-        return None if self._halt.is_set() else source
+                self._source = source
+                if self._halt.is_set():  # closed before anyone can list the devices again
+                    self._shut()
+                    return None
+            return source
 
     def _close(self) -> None:
         with self._stream:
-            source, self._source = self._source, None
-            if source is not None:
-                try:
-                    source.stop()
-                except Exception as exc:
-                    log.warning("talk_mic_not_closed", error=type(exc).__name__)
+            self._shut()
+
+    def _shut(self) -> None:  # the caller holds _stream
+        source, self._source = self._source, None
+        if source is not None:
+            try:
+                source.stop()
+            except Exception as exc:
+                log.warning("talk_mic_not_closed", error=type(exc).__name__)
 
     def _run(self, source: AudioSource, detection: _Detection) -> None:
         try:
             self._listen(source, detection)
         except Exception as exc:  # never leave the microphone open with nobody listening
             log.warning("talk_listening_failed", error=type(exc).__name__)
-        if self._halt.is_set():
-            return
         self._close()
-        log.info("talk_mic_lost")
-        self._on_event(MicLost())
+        if not self._halt.is_set():  # asked last: closing can take a while
+            log.info("talk_mic_lost")
+            self._on_event(MicLost())
 
     def _listen(self, source: AudioSource, detection: _Detection) -> None:
         """Until it is stopped, or the microphone is lost."""
         ear = self._ear
         loudest, level_due = 0.0, 0.0
         sound_at, reopened = time.monotonic(), False
+        steady = 0.0  # seconds of sound since it was reopened
         while not self._halt.wait(TICK_S):
             chunks = source.ring.drain()
             now = time.monotonic()
             if chunks:
-                sound_at, reopened = now, False
+                sound_at = now
+                steady += sum(len(chunk.data) for chunk in chunks) / source.native_rate
+                reopened = reopened and steady < STEADY_S
             elif now - sound_at >= LOST_AFTER_S:
                 self._tell(detection.finish(), ear)
                 if reopened:
@@ -235,7 +248,7 @@ class _Listening:
                     return
                 log.info("talk_mic_reopened")
                 source, detection = again, _Detection(self._vad(), again)
-                sound_at, reopened = time.monotonic(), True
+                sound_at, reopened, steady = time.monotonic(), True, 0.0
                 continue
             if self._ear is not ear:  # muted, or unmuted: nothing is left from before
                 ear, loudest = self._ear, 0.0
@@ -264,8 +277,8 @@ class Listener:
     `on_event` is called from the listener's own thread with no lock held. An event that is
     being handed over as `mute` or `stop` is called may still arrive just after it.
 
-    A microphone that stops giving sound is opened once more, and lost if that brings none
-    either; once sound comes again, so does its next try.
+    A microphone that stops giving sound is opened once more, and lost if it stops again before
+    it has given 10 s of sound.
     """
 
     def __init__(
@@ -285,10 +298,19 @@ class Listener:
 
     def start(self, mic_name: str) -> str:
         """Open `mic_name` ("" is Windows' default), ending any listening before it, and return
-        its name. A CaptureError, with its hint, when it can't be opened, or was stopped
-        before it had."""
+        its whole name, as list_mics shows it. A CaptureError, with its hint, when it can't be
+        opened, or was stopped before it had, or the one before it does not close."""
         listening = _Listening(mic_name, self._vad, self._on_event, self._source_for, self._resolve)
-        self._end(listening)
+        with self._lock:
+            before, self._listening = self._listening, listening
+        if before is not None and not before.stop():
+            with self._lock:
+                if self._listening is listening:  # so that `stop` goes on telling the truth
+                    self._listening = before
+            raise CaptureError(
+                "the microphone used before is still closing",
+                "Wait a moment, or unplug or switch off a headset that isn't responding.",
+            )
         return listening.start()
 
     def mute(self) -> None:
@@ -304,13 +326,11 @@ class Listener:
             if self._listening is not None:
                 self._listening.unmute()
 
-    def stop(self) -> None:
-        """Close the microphone, within 1 s. One that Windows is still busy opening is closed as
-        soon as it has opened. Speech that still runs gives no SpeechEnded."""
-        self._end(None)
-
-    def _end(self, following: _Listening | None) -> None:
+    def stop(self) -> bool:
+        """Close the microphone, and return within 1 s: True once its stream is closed (or there
+        was none), False when Windows is still busy opening or closing it. It is then closed as
+        soon as that ends, and until `stop` says True the devices must not be listed again.
+        Speech that still runs gives no SpeechEnded."""
         with self._lock:
-            before, self._listening = self._listening, following
-        if before is not None:
-            before.stop()
+            listening = self._listening
+        return listening is None or listening.stop()

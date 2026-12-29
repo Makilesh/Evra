@@ -1,3 +1,4 @@
+import contextlib
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -11,6 +12,8 @@ from evra.audio.devices_lock import SOUND_DEVICES
 from evra.audio.frames import NS, SAMPLE_RATE, Float32Array
 from evra.audio.ringbuffer import ChunkRing
 from evra.audio.vad import VAD_WINDOW, silero_vad
+from evra.capture.devices import list_mics, refresh_devices
+from evra.capture.mic import MicSource
 from evra.capture.sources import MIC_PRIVACY_HINT, CaptureError, MicUnavailableError
 from evra.modelstore import load_voices
 from evra.paths import resolve_paths
@@ -278,13 +281,17 @@ def test_real_speech_through_the_real_silero(spoken: Float32Array, rate: int) ->
     rig.listener.start("")
     began = time.monotonic_ns()
     rig.mics[0].hear(np.concatenate([quiet(0.5, rate), speech, quiet(1.0, rate)]), began)
-    ended = rig.heard.wait_for(SpeechEnded)
+    _drained(rig.mics[0])
+    rig.heard.wait_for(Level, len(rig.heard.of(Level)) + 2)  # what was taken is also told
     rig.listener.stop()
-    [started, *_] = rig.heard.of(SpeechStarted)
+    # the voice reads it a little differently each time: a soft start is heard later, and a long
+    # pause would make two of it
+    started, ended = rig.heard.of(SpeechStarted)[0], rig.heard.of(SpeechEnded)
     first, last = (began / NS + 0.5 + above[i] / rate for i in (0, -1))
-    assert 0.2 <= started.at - first <= 0.6
-    assert -0.1 <= ended.at - last <= 0.25
-    assert len(ended.segment.pcm) / SAMPLE_RATE == pytest.approx(last - first + 0.3, abs=0.35)
+    assert first < started.at < last
+    speech_from = ended[0].at - len(ended[0].segment.pcm) / SAMPLE_RATE + 0.3  # after the pre-roll
+    assert started.at - speech_from == pytest.approx(0.314, abs=0.04)  # as soon as Silero could
+    assert -0.1 <= ended[-1].at - last <= 0.35
 
 
 @pytest.fixture(scope="module")
@@ -413,6 +420,7 @@ def test_a_mic_that_comes_back_goes_on_and_has_its_try_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(listen, "LOST_AFTER_S", 0.05)
+    monkeypatch.setattr(listen, "STEADY_S", 1.0)
     rig = Rig(FakeMic(), FakeMic(48_000), FakeMic())
     back = np.concatenate([loud(0.5, 48_000), quiet(0.6, 48_000)])
     rig.mics[1].at_start = lambda: rig.mics[1].hear(back)
@@ -422,6 +430,19 @@ def test_a_mic_that_comes_back_goes_on_and_has_its_try_again(
     assert [m.starts for m in rig.mics] == [1, 1, 1]
     kinds = [type(e) for e in rig.heard.of(SpeechStarted, SpeechEnded, MicLost)]
     assert kinds == [SpeechStarted, SpeechEnded, MicLost]
+
+
+def test_a_mic_that_gives_a_little_each_time_is_lost_the_second_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(listen, "LOST_AFTER_S", 0.05)
+    rig = Rig(*(FakeMic() for _ in range(5)))
+    for mic in rig.mics:
+        mic.at_start = lambda mic=mic: mic.hear(quiet(0.01))  # type: ignore[misc]
+    rig.listener.start("")
+    rig.heard.wait_for(MicLost)
+    rig.listener.stop()
+    assert [m.starts for m in rig.mics] == [1, 1, 0, 0, 0]
 
 
 def test_a_mic_that_cannot_be_opened_again_is_lost_even_while_muted(
@@ -581,3 +602,144 @@ def test_stop_while_it_is_opened_once_more(monkeypatch: pytest.MonkeyPatch) -> N
     opened.set()
     assert closed.wait(WAIT)
     assert rig.heard.of(MicLost) == []
+
+
+def test_a_loss_is_not_told_after_a_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(listen, "LOST_AFTER_S", 0.05)
+    rig = Rig(FakeMic(), FakeMic())
+    closing, closed = threading.Event(), threading.Event()
+
+    def slowly() -> None:
+        closing.set()
+        assert closed.wait(WAIT)
+
+    rig.mics[1].stop = slowly  # type: ignore[method-assign]
+    rig.listener.start("")
+    assert closing.wait(WAIT)
+    assert rig.listener.stop() is False
+    threads = [t for t in threading.enumerate() if t.name == "talk-listener"]
+    closed.set()
+    for thread in threads:
+        thread.join(WAIT)
+    assert rig.heard.of(MicLost) == []
+    assert rig.listener.stop() is True
+
+
+class Port:
+    """sounddevice over a PortAudio that frees every stream when it lists devices again. Its
+    streams take until `opened` to start. Notes each use of a freed one."""
+
+    PortAudioError = OSError
+
+    def __init__(self) -> None:
+        self.opening, self.opened, self.listed = (threading.Event() for _ in range(3))
+        self.streams: list[PortStream] = []
+        self.after_free: list[str] = []
+
+    def query_devices(self, device: Any = None, kind: str | None = None) -> Any:
+        return {"name": "Mic", "default_samplerate": 48_000.0}
+
+    def InputStream(self, **_: Any) -> "PortStream":
+        self.streams.append(PortStream(self))
+        return self.streams[-1]
+
+    def _terminate(self) -> None:
+        for stream in self.streams:
+            stream.freed = True
+
+    def _initialize(self) -> None:
+        self.listed.set()
+
+
+class PortStream:
+    latency = 0.0
+
+    def __init__(self, port: Port) -> None:
+        self.port, self.freed, self.closed = port, False, False
+
+    def _use(self, name: str) -> None:
+        if self.freed:
+            self.port.after_free.append(name)
+
+    def start(self) -> None:
+        self.port.opening.set()
+        assert self.port.opened.wait(WAIT)
+
+    def stop(self) -> None:
+        self._use("stop")
+
+    def close(self) -> None:
+        self._use("close")
+        self.closed = True
+
+
+def test_devices_listed_again_right_after_a_stop_free_no_stream_in_use() -> None:
+    port = Port()
+    listener = Listener(
+        vad=LoudVad,
+        on_event=lambda event: None,
+        source_for=lambda device: MicSource(device, backend=port),
+        resolver=lambda name: None,
+    )
+
+    def start() -> None:
+        with contextlib.suppress(CaptureError):
+            listener.start("")
+
+    starting = threading.Thread(target=start, daemon=True)
+    starting.start()
+    assert port.opening.wait(WAIT)
+    assert listener.stop() is False  # it gave up waiting: the stream is not closed yet
+    assert listener.stop() is False  # asking again tells the same
+    threading.Thread(target=refresh_devices, args=(port,), daemon=True).start()
+    assert not port.listed.wait(0.05)  # it waits for the open
+    port.opened.set()
+    starting.join(WAIT)
+    assert listener.stop() is True
+    assert port.listed.wait(WAIT)
+    assert port.streams[0].closed
+    assert port.after_free == []
+
+
+def test_starting_again_waits_for_the_one_before_to_close() -> None:
+    """Else its late close could come after the devices are listed again."""
+    rig = Rig(FakeMic(), FakeMic())
+    closed = threading.Event()
+    rig.mics[0].stop = lambda: closed.wait(WAIT) and None  # type: ignore[method-assign]
+    rig.listener.start("")
+    with pytest.raises(CaptureError):
+        rig.listener.start("")
+    assert rig.mics[1].starts == 0
+    assert rig.listener.stop() is False
+    closed.set()
+    rig.listener.start("")
+    assert rig.mics[1].open
+    assert rig.listener.stop() is True
+
+
+def test_the_name_told_is_the_whole_one() -> None:
+    """MME cuts a name at 31 characters; the list of microphones shows it whole."""
+
+    class Named(Port):
+        def query_devices(self, device: Any = None, kind: str | None = None) -> Any:
+            whole = "Microphone Array (Realtek(R) Audio)"
+            rows = [
+                {"name": name, "hostapi": i, "max_input_channels": 1, "default_samplerate": 48e3}
+                for i, name in enumerate([whole[:31], whole])
+            ]
+            return rows[0] if kind else rows
+
+    port = Named()
+    port.opened.set()
+    listener = Listener(
+        vad=LoudVad,
+        on_event=lambda event: None,
+        source_for=lambda device: MicSource(device, backend=port),
+        resolver=lambda name: 0,
+    )
+    try:
+        assert (
+            listener.start("") == list_mics(port).default == "Microphone Array (Realtek(R) Audio)"
+        )
+    finally:
+        listener.stop()

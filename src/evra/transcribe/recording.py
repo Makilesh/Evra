@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from evra.asr.parakeet import PARAKEET_ID
+from evra.audio.devices_lock import DeviceWait
 from evra.audio.frames import Frames, Int16Array
 from evra.audio.level import meter_level
 from evra.audio.vad import SpeechSegment, SpeechSegmenter, silero_vad
@@ -173,19 +174,21 @@ class RecordingKit:
     ) -> LiveRecording:
         """A recording ready to start. `refresh` lists the devices again first, to see mics
         connected since start-up; that frees every open stream, so say False while one may
-        still play."""
+        still play. A MicUnavailableError when Windows stays busy with another sound device,
+        here or as the recording starts."""
         from evra.capture.mic import MicSource
         from evra.capture.windows import DefaultOutputWatcher, LoopbackSource
 
         self.prepare()
         vad_path = self._vad_path
         assert vad_path is not None
-        if refresh:
-            refresh_devices()
-        device = mic if isinstance(mic, int) else resolve_mic(mic or "")
-        session = CaptureSession(
-            MicSource(device), LoopbackSource(), watcher_factory=DefaultOutputWatcher
-        )
+        wait = DeviceWait()
+        with wait.hold():  # throughout, or the index could go stale
+            if refresh:
+                refresh_devices()
+            device = mic if isinstance(mic, int) else resolve_mic(mic or "")
+            source = MicSource(device, wait=wait)
+        session = CaptureSession(source, LoopbackSource(), watcher_factory=DefaultOutputWatcher)
         segmenters = {ch: SpeechSegmenter(ch, silero_vad(vad_path)) for ch in (0, 1)}
         return LiveRecording(
             session=session,

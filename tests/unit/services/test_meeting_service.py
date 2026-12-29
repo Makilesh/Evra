@@ -11,16 +11,18 @@ import pytest
 import structlog
 
 from evra.asr.engine import Segment
+from evra.audio import devices_lock
 from evra.audio.vad import SpeechSegmenter
 from evra.capture.devices import MicList
 from evra.capture.fake import FakeSource
 from evra.capture.session import CaptureSession
-from evra.capture.sources import MicUnavailableError
+from evra.capture.sources import DEVICES_BUSY_HINT, MicUnavailableError
 from evra.config import LlmSettings, Settings, SetupSettings, load_settings
 from evra.llm.provider import ChatMessage, ChatResult, LlmModelMissing, LlmProvider, LlmUnavailable
 from evra.modelstore import ModelError
 from evra.notes.title import TITLE_TIMEOUT_S, has_placeholder_title
 from evra.paths import AppPaths
+from evra.services import meetings
 from evra.services.meetings import MeetingService
 from evra.services.slot import JobSlot
 from evra.store.db import connect
@@ -810,6 +812,97 @@ def test_the_devices_are_not_listed_again_while_a_checked_mic_opens(tmp_path: Pa
     assert listed.wait(10), "locked up"
     assert under_it == [False]
     assert not refreshed.is_set()
+
+
+@pytest.mark.parametrize("ended_by", ["owner", "record"])
+def test_the_devices_are_not_listed_again_while_a_checked_mic_closes(
+    tmp_path: Path, ended_by: str
+) -> None:
+    service, _, check, _ = make_checked(tmp_path)
+    closing, refreshed = threading.Event(), threading.Event()
+    under_it: list[bool] = []
+
+    def close_slowly() -> None:
+        check.running = False
+        if not under_it:
+            closing.set()
+            under_it.append(refreshed.wait(0.2))
+
+    service._refresh_devices = refreshed.set  # type: ignore[method-assign]
+    service._list_mics = lambda: MicList("Array", ("Array",))  # type: ignore[method-assign]
+    if ended_by == "record":  # it starts while the check's microphone opens
+        opened = check.start
+
+        def open_during_record(mic_name: str) -> None:
+            opened(mic_name)
+            service._state = "loading"
+
+        check.start = open_during_record  # type: ignore[method-assign]
+    check.stop = close_slowly  # type: ignore[method-assign]
+
+    def check_and_end() -> None:
+        service.check_mic("")
+        if ended_by == "owner":
+            service.stop_mic_check()
+
+    ending = threading.Thread(target=check_and_end, daemon=True)
+    ending.start()
+    assert closing.wait(10)
+    service._state = "idle"  # that recording failed at once
+    service.list_mics()
+    ending.join(10)
+    assert under_it == [False]
+
+
+def _hold_devices(held: threading.Event, let_go: threading.Event) -> None:
+    with devices_lock.SOUND_DEVICES:
+        held.set()
+        let_go.wait(10)
+
+
+def test_a_busy_sound_device_keeps_no_one_waiting_for_the_mic_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(meetings, "LIST_WAIT_S", 0.3)
+    listed: list[bool] = []
+
+    def lister() -> MicList:
+        listed.append(True)
+        return MicList("Array", ("Array",))
+
+    service, *_ = make(tmp_path, mic_lister=lister, device_refresher=lambda: None)
+    assert service.list_mics() == MicList("Array", ("Array",))
+    held, let_go = threading.Event(), threading.Event()
+    threading.Thread(target=_hold_devices, args=(held, let_go), daemon=True).start()
+    assert held.wait(10)
+    answers: list[MicList] = []
+    listing = threading.Thread(target=lambda: answers.append(service.list_mics()), daemon=True)
+    listing.start()
+    began = time.monotonic()
+    listing.join(0.1)
+    assert service.state()["state"] == "idle"
+    assert time.monotonic() - began < 0.25  # the state is told while the list still waits
+    listing.join(5)
+    assert answers == [MicList("Array", ("Array",))]  # as it was
+    assert listed == [True]
+    let_go.set()
+
+
+def test_a_record_gives_up_on_a_checked_mic_that_does_not_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(devices_lock, "RECORD_WAIT_S", 0.1)
+    service, _, check, _ = make_checked(tmp_path)
+    service.check_mic("")
+    closed = threading.Event()
+    check.stop = lambda: closed.wait(10) and None  # type: ignore[method-assign]
+    assert service.start("") == {
+        "ok": False,
+        "error": "Windows is still busy with another sound device.",
+        "hint": DEVICES_BUSY_HINT,
+    }
+    assert service.state()["state"] == "idle"
+    closed.set()
 
 
 def test_a_check_that_waited_while_a_record_started_opens_no_mic(tmp_path: Path) -> None:
