@@ -263,3 +263,11 @@ def test_a_document_removed_mid_search_is_left_out(
     monkeypatch.setattr(DocumentStore, "chunks", chunks_then_remove)
     hits = rig.index.search("notice period", None)
     assert [h.chunk_id for h in hits] == kept
+
+
+def test_names_are_the_ready_documents_newest_first(rig: Rig) -> None:
+    assert rig.index.names() == []
+    rig.document("Old.pdf", [(1, "", "Alpha.", None)])
+    rig.document("Unread.pdf", [(1, "", "Beta.", None)], state="waiting")
+    rig.document("New.pdf", [(1, "", "Gamma.", None)])
+    assert rig.index.names() == ["New.pdf", "Old.pdf"]

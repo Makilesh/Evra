@@ -217,3 +217,12 @@ def test_finish_embedding_sets_only_documents_with_nothing_stale(store: Document
     assert store.get(half.id).embed_model is None  # type: ignore[union-attr]
     assert store.get(waiting.id).embed_model is None  # type: ignore[union-attr]
     assert store.finish_embedding("m1") == 0  # already set
+
+
+def test_ready_names_are_the_ready_documents_newest_first(store: DocumentStore) -> None:
+    for n, (name, state) in enumerate(
+        [("old.pdf", "ready"), ("mid.pdf", "reading"), ("new.pdf", "ready"), ("bad.pdf", "failed")]
+    ):
+        doc = _add(store, name=name, sha=name, now=1000 + n)
+        store.set_state(doc.id, state)  # type: ignore[arg-type]
+    assert store.ready_names() == ["new.pdf", "old.pdf"]

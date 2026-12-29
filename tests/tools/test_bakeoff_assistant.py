@@ -6,8 +6,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from evra.assistant.dates import DateRange
 from evra.assistant.plan import CheckedPlan
+from tools import bakeoff_assistant as bakeoff
 from tools.bakeoff_assistant import RUNS, PlanScore, main, score_plan, summary
 from tools.bakeoff_questions import (
     Observed,
@@ -17,6 +20,7 @@ from tools.bakeoff_questions import (
     question_targets,
     score_question,
 )
+from tools.documents_specs import CONTRACT, DECK, HANDBOOK, SPEC
 
 IDS = {"Priya Raman": "person-p", "Lee Chen": "person-l", "m2": "meeting-2", "m3": "meeting-3"}
 
@@ -314,3 +318,38 @@ def test_question_summary_counts_and_targets() -> None:
     assert missed["median typed list answer <= 3 s"] == ("3.50 s (worst 4.00 s)", False)
     assert missed["median first General token <= 1.5 s"] == ("-", False)
     assert missed["median topic answer <= 10 s"][1] is False
+
+
+@pytest.mark.parametrize(
+    ("flags", "held"),
+    [([], ()), (["--documents"], (CONTRACT, SPEC, DECK, HANDBOOK))],
+)
+def test_plan_cases_can_run_with_the_made_up_documents_listed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, flags: list[str], held: tuple[str, ...]
+) -> None:
+    seen: list[tuple[str, ...]] = []
+
+    def planned(*_: Any, lists: Any, **__: Any) -> CheckedPlan:
+        seen.append(lists.documents)
+        return plan()
+
+    monkeypatch.setattr(bakeoff, "make_plan", planned)
+    monkeypatch.setattr(bakeoff, "RUNS", tmp_path)
+    assert main(["fake:1b", "--plans", *flags]) == 0
+    assert len(seen) > 50  # the warm call and every case
+    assert set(seen) == {held}
+
+
+@pytest.mark.parametrize("argv", [["fake:1b", "--questions"], ["--check"]])
+def test_documents_without_the_plan_cases_is_refused(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    def never(*_: Any, **__: Any) -> Any:
+        raise AssertionError("ran")
+
+    for name in ("run_plans", "run_questions", "fresh_database"):
+        monkeypatch.setattr(bakeoff, name, never)
+    with pytest.raises(SystemExit) as refused:
+        main([*argv, "--documents"])
+    assert refused.value.code == 2
+    assert "--documents goes with the plan cases" in capsys.readouterr().err

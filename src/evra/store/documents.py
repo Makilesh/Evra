@@ -131,6 +131,13 @@ class DocumentStore:
             self._conn.execute("SELECT count(*) FROM document WHERE state = 'ready'").fetchone()[0]
         )
 
+    def ready_names(self) -> builtins.list[str]:
+        """The file names of the Ready documents, newest first."""
+        rows = self._conn.execute(
+            "SELECT name FROM document WHERE state = 'ready' ORDER BY added_at DESC, rowid DESC"
+        ).fetchall()
+        return [r["name"] for r in rows]
+
     def next_waiting(self) -> Document | None:
         row = self._conn.execute(
             f"SELECT {_DOC_COLUMNS} FROM document WHERE state = 'waiting'"
