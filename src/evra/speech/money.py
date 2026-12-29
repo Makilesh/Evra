@@ -142,10 +142,13 @@ _MINUTES_NOUNS = frozenset(
         *SECONDS_NOUNS.split("|"),
         *["meeting", "session", "walk", "drive", "run", "slot", "chat", "talk", "demo"],
         *["interview", "standup", "nap", "commute", "ride"],
+        *["sync", "workshop", "discussion", "block", "planning"],
+        *["follow-up", "follow up", "one-on-one"],
     ]
 )
 # after "a" or "the", the unit before one of these is singular: "a two hour meeting"
 _MODIFIED = _MINUTES_NOUNS | {"race"}
+_NOUN = re.compile(r" ((?i:follow[- ]up|one-on-one)(?![A-Za-z])|[A-Za-z]+)")
 _MILLIONS_OF = frozenset(["users", "people", "customers", "downloads", "budget"])
 # "4K monitor" and "a 5K run" keep their letter
 _K_NOUNS = frozenset(
@@ -157,7 +160,7 @@ _K_NOUNS = frozenset(
 
 
 def _next_word(match: re.Match[str]) -> str:
-    found = _WORD.match(match.string, match.end())
+    found = _NOUN.match(match.string, match.end())
     return found[1] if found else ""
 
 

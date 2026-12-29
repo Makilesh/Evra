@@ -666,3 +666,48 @@ def test_the_round_three_patterns_are_fast(unit: str) -> None:
     spoken(written)
     spoken(written + "x")
     assert time.perf_counter() - started < 1.0
+
+
+# the polish round: "OK" as a word, and lengths before more kinds of meeting
+POLISH = [
+    ("OK", "okay"),
+    ("OK, I'll do it.", "okay, I'll do it."),
+    ("Is that ok?", "Is that okay?"),
+    ("**Ok**. Next", "okay. Next"),
+    ("Yes, OK.", "Yes, okay."),
+    ("Is Priya OK with it?", "Is Priya okay with it?"),
+    ("She OK'd it", "She okay'd it"),
+    ("It's O.K. to go", "It's okay to go"),
+    ("O.K., go", "okay, go"),
+    ("It is O.K. We left.", "It is okay. We left."),
+    ("That is o.k.", "That is okay."),
+    ("a BOOK and a TOKEN", "a BOOK and a TOKEN"),
+    ("Tulsa, OK", "Tulsa, OK"),
+    ("the Oklahoma City, OK office", "the Oklahoma City, OK office"),
+    ("a 30 min sync", "a thirty minute sync"),
+    ("a 30m sync", "a thirty minute sync"),
+    ("the 45 min workshop", "the forty-five minute workshop"),
+    ("a 2h workshop", "a two hour workshop"),
+    ("a 30 min discussion", "a thirty minute discussion"),
+    ("a 30 min block", "a thirty minute block"),
+    ("a 30 min follow-up", "a thirty minute follow-up"),
+    ("a 30 min follow up", "a thirty minute follow up"),
+    ("a 30 min one-on-one", "a thirty minute one-on-one"),
+    ("a 1h 30m planning meeting", "a one hour thirty minute planning meeting"),
+    ("The 30 min one of us lost", "The thirty minutes one of us lost"),
+]
+
+
+@pytest.mark.parametrize(("written", "said"), POLISH)
+def test_the_polish_round(written: str, said: str) -> None:
+    assert spoken(written) == said
+
+
+@pytest.mark.parametrize(
+    "unit", ["OK ", "O.K.", "Tulsa, OK, ", "A", "Aa, ", "a 1h follow-", "a 1 min one-on-"]
+)
+def test_the_polish_patterns_are_fast(unit: str) -> None:
+    written = (unit * (20_000 // len(unit) + 1))[:20_000]
+    started = time.perf_counter()
+    spoken(written)
+    assert time.perf_counter() - started < 0.5

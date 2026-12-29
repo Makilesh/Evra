@@ -178,3 +178,29 @@ def test_real_short_reply_that_used_to_run_on_is_short() -> None:
     speech = real_engine(seed=2).say("OK", "voice-1")  # 16 s of sound without a cap
     assert speech.retries == 2  # the seed is the same each time, so every take runs on
     assert 0 < len(speech.samples) / speech.sample_rate < 3
+
+
+def capped(tmp_path: Path, takes: list[int]) -> tuple[FakeTts, PocketEngine]:
+    tts = FakeTts([0.5], takes)
+    clips = {"v": (write_clip(tmp_path / "a.wav"), 0.0)}
+    return tts, PocketEngine(Path("unused"), clips, tts=tts)
+
+
+def test_a_long_text_never_asks_for_more_than_the_engines_own_limit(tmp_path: Path) -> None:
+    tts, engine = capped(tmp_path, [500, 40])
+    assert engine.say("x" * 800, "v").retries == 1  # one sentence that ran to that limit
+    assert tts.caps == ["500", "500"]
+
+
+def test_many_sentences_longer_than_one_may_be_are_not_a_take_that_ran_on(tmp_path: Path) -> None:
+    class Sentences(FakeTts):
+        def generate(self, text: str, config: Any, callback: Any) -> Any:
+            for frames in (300, 300):  # the engine's limit is for each sentence
+                self.takes = [frames]
+                audio = super().generate(text, config, callback)
+            return audio
+
+    tts = Sentences([0.5])
+    clips = {"v": (write_clip(tmp_path / "a.wav"), 0.0)}
+    engine = PocketEngine(Path("unused"), clips, tts=tts)
+    assert engine.say("x" * 800, "v").retries == 0

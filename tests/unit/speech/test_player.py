@@ -1,3 +1,4 @@
+import contextlib
 import subprocess
 import sys
 import threading
@@ -73,13 +74,20 @@ class FakeStream:
     def _ask(self) -> None:
         frames = self.kwargs["blocksize"]
         out = np.full((frames, self.kwargs["channels"]), 77, dtype=self.kwargs["dtype"])
-        dac = self.clock + self.latency if self.speaker.tells_dac_time else 0.0
-        times = SimpleNamespace(currentTime=self.clock, outputBufferDacTime=dac)
+        now = self.clock if self.speaker.clock_runs else 0.0
+        dac = now + self.latency if self.speaker.tells_dac_time else 0.0
+        times = SimpleNamespace(currentTime=now, outputBufferDacTime=dac)
         self.kwargs["callback"](out, frames, times, None)
         self.blocks.append(out[:, 0].copy())
         self.clock += frames / self.kwargs["samplerate"]
 
     def _run(self) -> None:
+        # a callback that raises ends the stream: sounddevice answers paAbort for it
+        with contextlib.suppress(Exception):
+            self._ask_until_halted()
+        self.kwargs["finished_callback"]()
+
+    def _ask_until_halted(self) -> None:
         while not self._halt.is_set():
             if len(self.blocks) == self.speaker.fails_at:
                 break
@@ -92,7 +100,6 @@ class FakeStream:
                     break
             self._ask()
             self._halt.wait(0.001)  # slow enough that ending too early cuts the sound
-        self.kwargs["finished_callback"]()
 
     def written(self) -> Int16Array:
         return np.concatenate(self.blocks) if self.blocks else np.zeros(0, dtype=np.int16)
@@ -109,6 +116,7 @@ class FakeSpeaker:
     def __init__(self) -> None:
         self.latency = 0.18
         self.tells_dac_time = True
+        self.clock_runs = True
         self.open_error: Exception | None = None
         self.start_error: Exception | None = None
         self.fails_at: int | None = None  # the stream dies when it would ask for this block
@@ -208,6 +216,38 @@ def test_the_end_is_heard_when_the_driver_tells_no_time(
     said = speech(BLOCK * 3)
     assert player.play(said) is True
     assert heard_whole(speaker.streams[0], said)
+
+
+def test_the_last_word_gets_a_little_longer_than_the_driver_says(
+    player: Player, speaker: FakeSpeaker
+) -> None:
+    said = speech(BLOCK * 3)
+    assert player.play(said) is True
+    assert len(speaker.streams[0].heard()) >= len(said.samples) + RATE // 10
+
+
+def test_stop_in_the_margin_after_the_end_is_at_once(player: Player, speaker: FakeSpeaker) -> None:
+    speaker.holds_at = 13  # the two blocks end at the 11th, by the driver's clock
+    playing = Playing(player, speech(BLOCK * 2))
+    assert speaker.held.wait(WAIT)
+    assert player.playing
+    player.stop()
+    assert playing.result() is False
+    assert len(speaker.streams[0].blocks) == 14
+
+
+@pytest.mark.parametrize("tells_dac_time", [True, False])
+def test_a_clock_that_stands_still_does_not_hold_play_for_ever(
+    player: Player, speaker: FakeSpeaker, tells_dac_time: bool
+) -> None:
+    speaker.clock_runs, speaker.tells_dac_time = False, tells_dac_time
+    said = speech(BLOCK * 3)
+    playing = Playing(player, said)
+    assert playing.result() is True
+    [stream] = speaker.streams
+    assert heard_whole(stream, said)
+    silent = len(stream.blocks) - 3
+    assert 59 <= silent < 200  # 0.18 s of latency and 1 s, and what the fake asks as it ends
 
 
 def test_no_samples_is_played_without_a_speaker(player: Player, speaker: FakeSpeaker) -> None:
@@ -315,6 +355,17 @@ def test_a_speaker_that_fails_in_the_middle(player: Player, speaker: FakeSpeaker
     # PortAudio ended it by itself, perhaps to free it: it must be left alone
     speaker.streams[0].freed = True
     speaker.fails_at = None
+    assert player.play(speech(BLOCK * 3)) is True
+    assert not speaker.streams[0].used_after_free
+
+
+def test_a_fault_while_filling_a_block_ends_it(player: Player, speaker: FakeSpeaker) -> None:
+    two_channels = Speech(np.ones((BLOCK * 3, 2), dtype=np.int16), RATE)
+    before = time.perf_counter()
+    with pytest.raises(NoSpeaker):
+        player.play(two_channels)
+    assert time.perf_counter() - before < 1  # told by the stream, not by its silence
+    speaker.streams[0].freed = True  # PortAudio ended it by itself
     assert player.play(speech(BLOCK * 3)) is True
     assert not speaker.streams[0].used_after_free
 

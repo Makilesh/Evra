@@ -181,6 +181,34 @@ def _emphasis(text: str) -> str:
     return text.replace("*", "").replace("`", "").replace("~~", "").replace("_", " ")
 
 
+# Step: okay. The voice often babbles after a bare "OK", and hardly ever after "okay".
+
+# "O.K." keeps its last stop where that ends the sentence
+_OK = re.compile(r"\b[Oo][Kk]\b|(?<![\w.])[Oo]\.[Kk]\b(?:\.(?= ?[a-z,;:?!)]))?")
+_PLACE = re.compile(r"\b([A-Z][a-z]+), \Z")
+_ZIP = re.compile(r" \d{5}\b")
+# before ", OK" these are no place, so it is not Oklahoma's code
+_NO_PLACES = frozenset(
+    [
+        *["Yes", "Yeah", "Yep", "No", "Well", "Sure", "Right", "Alright", "Fine", "So", "Oh"],
+        *["Ah", "Hmm", "Now", "Then", "And", "But", "Great", "Good", "Perfect", "Cool", "Thanks"],
+        *["Sorry", "Hey", "Hi", "Hello"],
+    ]
+)
+
+
+def _okay(text: str) -> str:
+    def said(match: re.Match[str]) -> str:
+        if match[0] == "OK":
+            start = match.start()
+            place = _PLACE.search(text[max(0, start - 30) : start])
+            if (place and place[1] not in _NO_PLACES) or _ZIP.match(text, match.end()):
+                return match[0]
+        return "okay"
+
+    return _OK.sub(said, text)
+
+
 # Step: marks. Comparisons, arrows and the other signs that change what the numbers mean, before
 # anything turns those numbers into words.
 
@@ -387,6 +415,7 @@ _STEPS: tuple[Callable[[str], str], ...] = (
     _citations,
     _lines,
     _emphasis,
+    _okay,
     _marks,
     dates,
     _phones,

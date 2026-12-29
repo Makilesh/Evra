@@ -15,6 +15,8 @@ from evra.speech.pocket import Speech
 
 BLOCK_MS: Final = 20
 STALL_SECONDS = 3.0  # a speaker that asks for nothing this long is gone
+MARGIN_SECONDS: Final = 0.1  # after the end, for what Windows or Bluetooth adds to the latency
+CLOCK_SECONDS: Final = 1.0  # past the latency, a clock that still says "not heard" is wrong
 
 
 class NoSpeaker(RuntimeError):
@@ -34,6 +36,7 @@ class _Sound:
         self._samples = speech.samples
         self._next = 0
         self._heard_at = 0.0  # on the stream's clock, once the last sample is written
+        self._silent = 0  # blocks asked for since then
         self.latency = 0.0  # seconds, the stream's own
         self.blocks = 0
         self.wake = threading.Event()  # one of the three below is set
@@ -52,8 +55,11 @@ class _Sound:
             self._next += len(block)
             # some drivers tell no DAC time, so the end is never put before the stream's latency
             starts = max(times.outputBufferDacTime, times.currentTime + self.latency)
-            self._heard_at = starts + BLOCK_MS / 1000
-        elif times.currentTime >= self._heard_at:
+            self._heard_at = starts + BLOCK_MS / 1000 + MARGIN_SECONDS
+            return
+        self._silent += 1
+        waited = self._silent * BLOCK_MS / 1000
+        if times.currentTime >= self._heard_at or waited >= self.latency + CLOCK_SECONDS:
             self.heard = True
             self.wake.set()
 
@@ -88,7 +94,8 @@ class Player:
 
     def play(self, speech: Speech) -> bool:
         """Blocks until the end was heard (True) or it was stopped (False), by `stop` or by a
-        later `play`. Raises NoSpeaker."""
+        later `play`. Raises NoSpeaker. An empty speech is heard at once, and doesn't stop the
+        sound that plays."""
         if not len(speech.samples):
             return True
         sound = _Sound(speech)
@@ -132,7 +139,8 @@ class Player:
         finally:
             if sound.lost:
                 # PortAudio ended it by itself and may be freeing it, so it is not touched again,
-                # only kept: PortAudio's thread may still be leaving `ended`
+                # only kept: PortAudio's thread may still be leaving `ended`. So a stream whose
+                # speaker went away stays open until the devices are next listed again
                 self._lost_stream = stream
             else:
                 stream.abort()  # at the natural end only silence is left to drop

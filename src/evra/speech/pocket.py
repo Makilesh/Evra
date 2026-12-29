@@ -17,6 +17,7 @@ from evra.audio.frames import Float32Array, Int16Array
 VOICE_RATE: Final = 24_000  # what Pocket speaks at
 NUM_STEPS: Final = 5
 FRAME_SAMPLES: Final = 1920  # Pocket makes sound 80 ms at a time
+ENGINE_FRAMES: Final = 500  # the most the engine makes of one sentence, unless told less
 MAX_RETRIES: Final = 2
 
 
@@ -99,10 +100,11 @@ class PocketEngine:
             raise ValueError(self._broken[voice_id])
         config, gain = self._voices[voice_id]
         max_frames = _max_frames(text)
-        config.extra = {"max_frames": str(max_frames)}
+        config.extra = {"max_frames": str(min(max_frames, ENGINE_FRAMES))}
         retries = 0
         audio, frames = self._take(text, config)
-        while frames >= max_frames and retries < MAX_RETRIES:
+        # exactly the engine's own limit is one sentence that ran to it; more is several sentences
+        while (frames >= max_frames or frames == ENGINE_FRAMES) and retries < MAX_RETRIES:
             retries += 1
             audio, frames = self._take(text, config)
         if not audio.samples:
