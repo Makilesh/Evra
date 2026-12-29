@@ -169,14 +169,19 @@ class RecordingKit:
         situation: str,
         on_utterance: UtteranceListener | None = None,
         on_level: LevelListener | None = None,
+        refresh: bool = True,
     ) -> LiveRecording:
+        """A recording ready to start. `refresh` lists the devices again first, to see mics
+        connected since start-up; that frees every open stream, so say False while one may
+        still play."""
         from evra.capture.mic import MicSource
         from evra.capture.windows import DefaultOutputWatcher, LoopbackSource
 
         self.prepare()
         vad_path = self._vad_path
         assert vad_path is not None
-        refresh_devices()  # see mics connected since start-up; nothing records yet
+        if refresh:
+            refresh_devices()
         device = mic if isinstance(mic, int) else resolve_mic(mic or "")
         session = CaptureSession(
             MicSource(device), LoopbackSource(), watcher_factory=DefaultOutputWatcher

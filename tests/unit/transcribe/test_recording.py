@@ -64,3 +64,21 @@ def test_the_kit_reloads_after_the_idle_worker_was_released(
     assert kit.release_if_idle() is True
     kit.prepare()
     assert asr.warmups == 2  # the next recording loads it again
+
+
+@pytest.mark.parametrize("refresh", [True, False])
+def test_the_devices_are_listed_again_only_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refresh: bool
+) -> None:
+    """Listing again frees every open stream, one that still plays Evra's voice too."""
+    listed: list[bool] = []
+    module = "evra.transcribe.recording"
+    monkeypatch.setattr(f"{module}.ensure_speech_models", lambda paths: {"silero-vad": tmp_path})
+    monkeypatch.setattr(f"{module}.refresh_devices", lambda: listed.append(True))
+    monkeypatch.setattr(f"{module}.resolve_mic", lambda name: 0)
+    monkeypatch.setattr(f"{module}.silero_vad", lambda path: None)
+    monkeypatch.setattr("evra.capture.mic.MicSource", lambda device: None)
+    monkeypatch.setattr("evra.capture.windows.LoopbackSource", lambda: None)
+    kit = RecordingKit(AppPaths.under(tmp_path), asr=FakeAsr())  # type: ignore[arg-type]
+    kit.new_recording(None, title="t", situation="s", refresh=refresh)
+    assert listed == ([True] if refresh else [])

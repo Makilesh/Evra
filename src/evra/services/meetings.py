@@ -67,6 +67,7 @@ class Kit(Protocol):
         situation: str,
         on_utterance: Callable[[Utterance], None] | None = None,
         on_level: Callable[[int, float], None] | None = None,
+        refresh: bool = True,
     ) -> Recording: ...
 
     def release_if_idle(self) -> bool: ...
@@ -245,12 +246,14 @@ class MeetingService:
 
     def start(self, mic_name: str) -> dict[str, Any]:
         # Evra's voice stays quiet until the state says "loading", which then refuses it
-        with self._hush(), self._lock:
+        with self._hush() as quiet, self._lock:
             refused = "closing" if self._closing else "" if self._state == "idle" else "busy"
             payload = self._payload() if refused else self._set("loading")
         self._announce(payload)
         if refused:
             return {"ok": False, "reason": refused}
+        if not quiet:  # as in list_mics: better a list a little old than a freed stream
+            log.warning("devices_not_refreshed", error="voice_not_quiet")
         self._mic_check.stop()  # the welcome card's check lets go of the microphone
         try:
             self._kit.prepare()
@@ -262,6 +265,7 @@ class MeetingService:
                 situation=self._settings.default_situation,
                 on_utterance=self._on_utterance,
                 on_level=self._on_level,
+                refresh=quiet,
             )
             meeting_id = recording.start()
         except CaptureError as exc:

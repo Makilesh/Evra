@@ -100,6 +100,7 @@ class FakeKit:
             prepare_delay,
         )
         self.mics: list[object] = []
+        self.refreshes: list[bool] = []
         self.closed = False
         self.releases = 0
 
@@ -116,8 +117,10 @@ class FakeKit:
         situation: str,
         on_utterance: Callable[[Utterance], None] | None = None,
         on_level: Callable[[int, float], None] | None = None,
+        refresh: bool = True,
     ) -> LiveRecording | GatedRecording:
         self.mics.append(mic)
+        self.refreshes.append(refresh)
         if self.mic_error is not None:
             raise self.mic_error
         tone = (0.3 * np.sin(np.arange(16_000 * 3) / 5)).astype(np.float32)
@@ -860,6 +863,33 @@ def test_devices_are_not_listed_again_under_a_voice_that_still_sounds(tmp_path: 
     assert refreshed == []
     assert [(e["event"], e["log_level"]) for e in logs] == [("devices_not_refreshed", "warning")]
     assert service.start("")["ok"] is True
+    events.wait_for("transcript.utterance")
+    service.stop()
+    events.wait_for("note.ready")
+
+
+@pytest.mark.parametrize("quiet", [True, False])
+def test_a_recording_lists_devices_again_only_when_the_voice_is_quiet(
+    tmp_path: Path, quiet: bool
+) -> None:
+    """Listing again frees the stream a voice still sounds on. The recording starts anyway."""
+    service, events, kit, _ = make(tmp_path, hush=Hush(quiet=quiet))
+    with structlog.testing.capture_logs() as logs:
+        assert service.start("")["ok"] is True
+    assert kit.refreshes == [quiet]
+    skipped = [(e["error"], e["log_level"]) for e in logs if e["event"] == "devices_not_refreshed"]
+    assert skipped == ([] if quiet else [("voice_not_quiet", "warning")])
+    events.wait_for("transcript.utterance")
+    service.stop()
+    events.wait_for("note.ready")
+
+
+def test_the_voice_is_not_held_quiet_while_speech_recognition_loads(tmp_path: Path) -> None:
+    hush, seen = Hush(), []
+    service, events, kit, _ = make(tmp_path, hush=hush)
+    kit.prepare = lambda: seen.append(hush.on)  # type: ignore[method-assign]
+    assert service.start("")["ok"] is True
+    assert (seen, hush.times) == ([False], 1)
     events.wait_for("transcript.utterance")
     service.stop()
     events.wait_for("note.ready")
