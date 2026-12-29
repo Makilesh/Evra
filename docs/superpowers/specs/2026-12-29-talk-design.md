@@ -1,6 +1,6 @@
 # Talk: a voice conversation inside the Assistant (design)
 
-Status: for the owner's approval. No code before that. What the owner decided on 2026-12-29 is
+Status: approved by the owner on 2026-12-29. What the owner decided on 2026-12-29 is
 marked **(owner)**; everything marked *(my call)* is a proposal they can change.
 
 ## 1. Why

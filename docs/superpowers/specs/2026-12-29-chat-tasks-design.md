@@ -1,6 +1,6 @@
 # Tasks and reminders from a chat or a talk (design)
 
-Status: for the owner's approval. No code before that. **(owner)** marks what the owner asked for on
+Status: approved by the owner on 2026-12-29. **(owner)** marks what the owner asked for on
 2026-12-29; *(my call)* marks a proposal they can change. It goes with
 `2026-12-29-talk-design.md` and works the same for typed chats.
 
