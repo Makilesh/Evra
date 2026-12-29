@@ -138,6 +138,20 @@ def test_a_minute_later_only_the_last_message_differs() -> None:
     assert first[:-1] == second[:-1] and first[-1] != second[-1]
 
 
+def test_a_talk_after_120_answers_fits_and_keeps_its_beginning() -> None:
+    log = []
+    for n in range(120):
+        log += [message(2 * n, "user", f"Q{n}?"), message(2 * n + 1, "assistant", "x" * 1350)]
+    turns = partner_turns(log, -1)
+    provider = FakeProvider([], streams=["One.", "Two."])
+    run(provider, turns=turns, said="So?")
+    run(provider, turns=[*turns, Turn("So?", "One.")], said="And?")
+    first, second = (call[0] for call in provider.stream_calls)
+    assert sum(estimate_tokens(m.content) for m in first) < 10_000
+    assert first[-3].content == "Q119?"
+    assert second[: len(first) - 1] == first[:-1]
+
+
 def test_no_summary_says_none() -> None:
     provider = FakeProvider([], streams=["Why?"])
     run(provider)

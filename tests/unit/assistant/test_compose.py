@@ -7,11 +7,13 @@ from typing import Any
 import pytest
 
 from evra.assistant.compose import (
+    FOLD_TOKENS,
     NOT_HEARD,
     RECENT_MAX_TOKENS,
     RECENT_MIN_TOKENS,
     SUMMARY_TOKENS,
     SYSTEM_TOKENS,
+    TURNS_TOKENS,
     Turn,
     answer_text,
     compose,
@@ -21,6 +23,7 @@ from evra.assistant.compose import (
     history_turns,
     meter,
     needs_fold,
+    newest_turns,
     positioned_turns,
     to_fold,
     told,
@@ -249,6 +252,42 @@ def test_a_cut_answer_says_what_was_heard(state: str) -> None:
     points = {"points": [{"text": "Never sounded."}]}
     cut = message(1, "assistant", "What sounded.", state=state, kind="topic", answer=points)
     assert answer_text(cut) == ("What sounded." if state == "cut" else "Never sounded.")
+
+
+def test_a_fold_far_behind_goes_in_steps() -> None:
+    log = [message(n, "assistant" if n % 2 else "user", f"t{n} " + "x" * 670) for n in range(200)]
+    kept, folded, steps = Summary(), [], []
+    while (due := due_fold(log, "whole", kept)) is not None:
+        assert sum(estimate_tokens(text) for text in told(due.turns)) <= FOLD_TOKENS
+        folded += [t.question for t in due.turns]
+        steps.append(due.more)
+        kept = Summary("S", due.upto)
+    assert len(steps) > 3 and steps == [True] * (len(steps) - 1) + [False]
+    left = [t.question for t, _ in whole_turns(log, kept.upto)]
+    assert folded + left == [m.text for m in log if m.role == "user"]
+
+
+def test_a_turn_too_long_for_a_step_is_cut_to_fit() -> None:
+    log = [message(0, "user", "Q " + "q" * 90_000), message(1, "assistant", "A " + "a" * 90_000)]
+    due = due_fold([*log, message(2, "user", "next"), message(3, "assistant", "x" * 9000)],
+                   "meetings", Summary())  # fmt: skip
+    assert due is not None and (due.upto, due.more) == (1, True)
+    [turn] = due.turns
+    assert turn.question.startswith("Q q") and turn.answer.startswith("A a")
+    assert sum(estimate_tokens(text) for text in told([turn])) <= FOLD_TOKENS
+
+
+def test_the_newest_turns_keep_the_same_beginning() -> None:
+    turns = [Turn(f"q{n}", "x" * 1350) for n in range(60)]
+    starts = []
+    for count in range(1, 61):
+        kept = newest_turns(turns[:count])
+        assert sum(estimate_tokens(text) for text in told(kept)) <= TURNS_TOKENS
+        assert kept == turns[count - len(kept) : count]
+        starts.append(count - len(kept))
+    assert starts == sorted(starts) and 1 < len(set(starts)) <= 12  # a new start now and then
+    [only] = newest_turns([Turn("q", "x" * 90_000)])
+    assert estimate_tokens(only.answer) <= TURNS_TOKENS and only.question == "q"
 
 
 def test_told_keeps_the_words_of_a_turn_nobody_answered() -> None:

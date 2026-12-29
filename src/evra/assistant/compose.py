@@ -5,6 +5,7 @@ which old turns fold into the chat's summary, and the fold call (A21). Logs noth
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -14,7 +15,7 @@ from evra.constants import APP_NAME
 from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_part
 from evra.llm.provider import JSON_SAMPLING, ChatMessage, LlmProvider
-from evra.notes.context import as_data, estimate_tokens
+from evra.notes.context import CHARS_PER_TOKEN, as_data, estimate_tokens
 from evra.store.chats import ChatMode, Message, Summary, SummaryKind
 
 SYSTEM_TOKENS = 1000
@@ -22,6 +23,10 @@ INSTRUCTIONS_TOKENS = 500
 SUMMARY_TOKENS = 800
 RECENT_MIN_TOKENS = 2000
 RECENT_MAX_TOKENS = 3000
+FOLD_TOKENS = 8000  # the turns one fold takes in, well inside the context (32,768)
+CARRIED_TOKENS = 5000  # the most of a summary a prompt holds, and what "Continue" carries
+TURNS_TOKENS = 6000  # the most earlier turns an answer reads; past it the oldest are left out,
+TURNS_STEP_TOKENS = 3000  # this much at a time, so two prompts in a row begin the same
 EVIDENCE_TOKENS = 10_000
 ANSWER_TOKENS = 2000
 METER_FROM = 0.75
@@ -64,10 +69,12 @@ class Turn:
 
 @dataclass(frozen=True)
 class Due:
-    """The turns to fold now, and the position the new summary runs to (`Summary.upto`)."""
+    """One step of a fold: the turns to fold now and the position the new summary then runs to
+    (`Summary.upto`). `more`: turns that are due already are left for another step."""
 
     turns: list[Turn]
     upto: int
+    more: bool
 
 
 @dataclass(frozen=True)
@@ -81,6 +88,18 @@ def long_date(day: date) -> str:
     return f"{_WEEKDAYS[day.weekday()]} {day.day} {_MONTHS[day.month - 1]} {day.year}"
 
 
+def newest_text(text: str, room: int) -> str:
+    """`text`, or its end when it is over `room` tokens."""
+    if estimate_tokens(text) <= room:
+        return text
+    return text[-int(room * CHARS_PER_TOKEN) :]
+
+
+def summary_data(summary: str) -> str:
+    """A chat's summary as every prompt holds it: inert, at most CARRIED_TOKENS, or "(none)"."""
+    return as_data(newest_text(summary, CARRIED_TOKENS)) if summary.strip() else "(none)"
+
+
 def general_system(*, today: date, instructions: Sequence[str] = (), summary: str = "") -> str:
     """A16, filled: the system message every General call shares."""
     told = "\n".join(as_data(i) for i in instructions if i.strip())
@@ -88,7 +107,7 @@ def general_system(*, today: date, instructions: Sequence[str] = (), summary: st
         name=APP_NAME,
         today=long_date(today),
         instructions=told or "(none)",
-        summary=as_data(summary) if summary.strip() else "(none)",
+        summary=summary_data(summary),
     )
 
 
@@ -108,7 +127,7 @@ def general_no_lookup_system(*, today: date, summary: str = "", tried: bool = Fa
         lookup=_READ_NOTHING if tried else _NOT_LOOKED_UP,
         today=long_date(today),
         instructions="(none)",
-        summary=as_data(summary) if summary.strip() else "(none)",
+        summary=summary_data(summary),
     )
 
 
@@ -118,7 +137,7 @@ def general_web_system(*, today: date, summary: str = "") -> str:
         name=APP_NAME,
         today=long_date(today),
         instructions="(none)",
-        summary=as_data(summary) if summary.strip() else "(none)",
+        summary=summary_data(summary),
     )
 
 
@@ -260,15 +279,41 @@ def summary_turns(
 
 
 def due_fold(messages: Sequence[Message], kind: SummaryKind, kept: Summary) -> Due | None:
-    """What to fold (`fold`) into the chat's `kind` summary, now `kept`: the fewest oldest turns
-    that bring it within its budget (S20), none when only the summary is over. None while all of
-    it fits. Everything any reader of that summary reads up to `Due.upto` is in the turns."""
+    """What to fold next (`fold`) into the chat's `kind` summary, now `kept`: the fewest oldest
+    turns that bring it within its budget (S20), none when only the summary is over. At most
+    FOLD_TOKENS of them, a longer turn cut to that: the caller stores each step and asks again
+    until None, when all of it fits. Everything any reader of that summary reads up to `Due.upto`
+    is in the turns."""
     pairs = summary_turns(messages, kind, kept.upto)
     turns = [turn for turn, _ in pairs]
     if not needs_fold(kept.text, turns):
         return None
     count = to_fold(turns)
-    return Due(turns[:count], pairs[count - 1][1] if count else kept.upto)
+    if count == 0:
+        return Due([], kept.upto, more=False)
+    step = used = 0
+    while step < count and (used := used + _told_tokens(turns[step])) <= FOLD_TOKENS:
+        step += 1
+    now = turns[:step] or [_cut(turns[0], FOLD_TOKENS)]
+    return Due(now, pairs[len(now) - 1][1], more=len(now) < count)
+
+
+def newest_turns(
+    turns: Sequence[Turn], room: int = TURNS_TOKENS, step: int = TURNS_STEP_TOKENS
+) -> list[Turn]:
+    """The newest turns that fit in `room` tokens, always the last one (cut if it is longer). The
+    oldest go `step` tokens at a time, so as turns are added the first one kept stays the same
+    for a while and Ollama reuses what it has read."""
+    over = sum(_told_tokens(t) for t in turns) - room
+    if over <= 0:
+        return list(turns)
+    drop = math.ceil(over / step) * step
+    first = 0
+    while drop > 0 and first < len(turns) - 1:
+        drop -= _told_tokens(turns[first])
+        first += 1
+    kept = list(turns[first:])
+    return [_cut(kept[0], room)] if len(kept) == 1 else kept
 
 
 def told(turns: Sequence[Turn]) -> list[str]:
@@ -280,6 +325,17 @@ def told(turns: Sequence[Turn]) -> list[str]:
         else f"Question: {t.question}\nAnswer: {t.answer}"
         for t in turns
     ]
+
+
+def carried_summary(summary: str, turns: Sequence[Turn]) -> str:
+    """What "Continue in a new chat" hands on: the summary, then as many of the newest turns not
+    in it yet as fit CARRIED_TOKENS with it."""
+    head = newest_text(summary.strip(), CARRIED_TOKENS // 2 if turns else CARRIED_TOKENS)
+    room = CARRIED_TOKENS - estimate_tokens(head + "\n\n")
+    parts = told(newest_turns(turns, room, step=1)) if turns else []
+    while len(parts) > 1 and estimate_tokens("\n\n".join((head, *parts))) > CARRIED_TOKENS:
+        parts.pop(0)  # the blank lines between them took it over
+    return "\n\n".join(part for part in (head, *parts) if part)
 
 
 def answered_questions(messages: Sequence[Message], after: int) -> list[tuple[Message, Message]]:
@@ -301,6 +357,21 @@ def answered_questions(messages: Sequence[Message], after: int) -> list[tuple[Me
             final = message
     close()
     return pairs
+
+
+def _told_tokens(turn: Turn) -> int:
+    """A turn's tokens with the words that mark its two sides, near enough for its messages too."""
+    return estimate_tokens(told([turn])[0] + "\n")
+
+
+def _cut(turn: Turn, room: int) -> Turn:
+    """`turn` with the ends of its question and answer cut so that it fits `room` tokens."""
+    if _told_tokens(turn) <= room:
+        return turn
+    left = room - _told_tokens(Turn("", "")) - 1
+    question = turn.question[: int(left * CHARS_PER_TOKEN / 2)]
+    answer = turn.answer[: int(left * CHARS_PER_TOKEN) - len(question)]
+    return Turn(question, answer)
 
 
 def _turn_tokens(turn: Turn) -> int:
@@ -347,11 +418,12 @@ def fold(
     turns: Sequence[Turn],
     cancel: Cancel | None,
 ) -> str:
-    """A21: the summary and the turns, folded into a new summary within SUMMARY_TOKENS. LlmCancelled
-    and LlmError pass through."""
+    """A21: the summary and the turns, folded into a new summary within SUMMARY_TOKENS. `system`
+    is the answers' own system message with no summary in it: the summary goes in once, in A21.
+    LlmCancelled and LlmError pass through."""
     user = load_part("a21_fold").render(
         name=APP_NAME,
-        earlier=as_data(summary) if summary.strip() else "(none)",
+        earlier=summary_data(summary),
         turns=as_data("\n".join(told(turns))) if turns else "(none)",
     )
     composed = compose(system, (), user)

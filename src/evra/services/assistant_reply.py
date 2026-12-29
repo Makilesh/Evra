@@ -2,11 +2,12 @@
 each stage to the window as it starts. Its text goes out in batches every BATCH_S, and is kept,
 so a chat opened meanwhile shows the text sent so far; each live event carries the next count
 (`seq`), so the window adds every later batch once. The outcome is stored with the stages it
-took (RULING 22), then sent. After a chat's first answer, a title is proposed (A19).
+took (RULING 22), then sent. After a chat's first answer, a title is proposed (A19). After one that
+did not wait for a summary far behind, the summary is brought up to date, a step at a time.
 
 A watcher ends the reply once a recording starts. The owner's Stop shows "Stopped" at once. A
-question that arrives while the title is written takes the slot from it. Logs carry the mode,
-kind, state, stages, seconds and counts, never a question, an answer or a title."""
+question that arrives during the title call or those folds takes the slot from them. Logs carry
+the mode, kind, state, stages, seconds and counts, never a question, an answer or a title."""
 
 from __future__ import annotations
 
@@ -22,7 +23,15 @@ from typing import Any, Literal
 
 import structlog
 
-from evra.assistant.compose import NOT_HEARD, general_system, history_turns, summary_kind
+from evra.assistant.compose import (
+    NOT_HEARD,
+    due_fold,
+    fold,
+    general_system,
+    history_turns,
+    newest_turns,
+    summary_kind,
+)
 from evra.assistant.plan import meetings_system
 from evra.assistant.reply import AnswerKind, Deps, Outcome, Request, Stage, run_reply
 from evra.assistant.title import propose_title
@@ -45,8 +54,9 @@ BATCH_S = 0.1  # the spike's Q7: an event every 100 ms costs the window about a 
 WATCH_S = 0.25
 GPU_ALL = 0.999  # less of the model than this in VRAM: answers will be slow (spec §5.9)
 KEPT: tuple[MessageState, ...] = ("answered", "unchecked")  # an answer that names its chat
-# "reply" while it is written, "stored" once its outcome is, "title" while A19 runs, then "over"
-Phase = Literal["reply", "stored", "title", "over"]
+# "reply" while it is written, "stored" once its outcome is, "title" while A19 runs, "folding"
+# while its chat's summary catches up, then "over"
+Phase = Literal["reply", "stored", "title", "folding", "over"]
 
 
 def assistant_settings(llm: LlmSettings) -> LlmSettings:
@@ -82,6 +92,7 @@ class Env:
     ended: Callable[[Reply], None]  # the service lets go of the reply and frees the slot
     web: Callable[[], WebSources | None] = lambda: None  # asked per reply: Web answers on or off
     documents: Callable[[], DocumentSearch | None] = lambda: None  # what My meetings searches
+    note_busy: Callable[[], bool] = lambda: False  # a note is being made, or waits for the slot
 
 
 @dataclass(frozen=True)
@@ -135,6 +146,12 @@ class Reply:
     def answer_id(self) -> str:
         return self.job.answer.id
 
+    @property
+    def replying(self) -> bool:
+        """False once only its chat's summary is still being brought up to date."""
+        with self._lock:
+            return self._phase not in ("folding", "over")
+
     def start(self) -> None:
         """Start the watcher, then the reply. Raises if a thread can't start; then none runs."""
         watcher = threading.Thread(target=self._watch, name="assistant-watch", daemon=True)
@@ -164,8 +181,9 @@ class Reply:
         return True
 
     def give_way(self) -> bool:
-        """A question arrived. Once the answer is stored, the title call (running or to come)
-        gives way to it and the chat keeps its title. False while the answer is written."""
+        """A question arrived. Once the answer is stored, the title call and the folds after it
+        (running or to come) give way to it; the chat keeps its title and the folds done. False
+        while the answer is written."""
         with self._lock:
             if self._phase == "reply":
                 return False
@@ -175,7 +193,7 @@ class Reply:
         return True
 
     def end(self, reason: str) -> None:
-        """End whatever runs, the title call included (a recording, a delete)."""
+        """End whatever runs, the title call and the folds included (a recording, a delete)."""
         with self._lock:
             self._halt = self._halt or reason
             cancel = self._cancel
@@ -206,6 +224,8 @@ class Reply:
                 stored = self._store(conn, chats, outcome)
                 if provider is not None and stored is not None and self._names_the_chat(stored):
                     titled = self._title(chats, provider, settings)
+                if provider is not None and stored is not None:
+                    self._catch_up(chats, provider, settings, stored)
         except Exception as exc:  # never leave the slot taken
             log.warning("assistant_reply_failed", error=type(exc).__name__)
         finally:
@@ -342,7 +362,7 @@ class Reply:
         chat = chats.get(self.chat_id)
         kept = chat.summaries[summary_kind(chat.mode)]
         read = history_turns(chats.messages(chat.id), mode=chat.mode, after=kept.upto)
-        turns = [turn for turn in read if turn.answer != NOT_HEARD]
+        turns = newest_turns([turn for turn in read if turn.answer != NOT_HEARD])
         if chat.title_set or not turns:
             return False
         with self._lock:
@@ -360,6 +380,47 @@ class Reply:
             log.info("chat_not_titled", reason=failure_reason(exc))
             return False
         return title is not None and chats.rename(chat.id, title, by_owner=False)
+
+    def _catch_up(
+        self, chats: Chats, provider: LlmProvider, settings: LlmSettings, stored: Message
+    ) -> None:
+        """When the summary the answer read was too far behind to fold before it (`Due.more`),
+        fold it now, a step at a time, each kept as it is made. A question, a recording or a
+        delete ends the step under way; a note waits for that step only."""
+        if stored.state in ("stopped", "failed"):
+            return
+        kind = summary_kind(stored.mode)
+        build = general_system if stored.mode == "general" else meetings_system
+        steps = 0
+        while not self._env.note_busy():
+            kept = chats.get(self.chat_id).summaries[kind]
+            due = due_fold(chats.messages(self.chat_id), kind, kept)
+            if due is None or (steps == 0 and not due.more):  # the next reply folds one step
+                break
+            with self._lock:
+                if self._halt is not None:
+                    break
+                self._phase = "folding"
+                self._cancel = cancel = Cancel()
+            if steps == 0:
+                self._env.emit("chats.changed", {})  # its chat is no longer replying
+            try:
+                text = fold(
+                    provider,
+                    model=settings.model,
+                    system=build(today=self._env.now().date()),
+                    summary=kept.text,
+                    turns=due.turns,
+                    cancel=cancel,
+                )
+            except LlmError as exc:
+                log.info("chat_not_folded", reason=failure_reason(exc), steps=steps)
+                return
+            if not text or not chats.fold(self.chat_id, kind, text, due.upto):
+                break
+            steps += 1
+        if steps:
+            log.info("chat_folded", kind=kind, steps=steps)
 
     # --- the watcher's thread ------------------------------------------------------------------
 

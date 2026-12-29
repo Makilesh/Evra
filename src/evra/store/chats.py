@@ -135,7 +135,11 @@ class Chats(Protocol):
     def update(self, message_id: str, **fields: Any) -> Message: ...
     def rename(self, chat_id: str, title: str, *, by_owner: bool) -> bool: ...
     def set_mode(self, chat_id: str, mode: ChatMode) -> None: ...
-    def fold(self, chat_id: str, kind: SummaryKind, text: str, upto: int) -> None: ...
+    def fold(self, chat_id: str, kind: SummaryKind, text: str, upto: int) -> bool:
+        """Keep `text` as the chat's `kind` summary up to message position `upto`. False, and
+        nothing changed, when the one kept already runs further: a fold begun before it."""
+        ...
+
     def delete(self, chat_id: str) -> bool: ...
 
 
@@ -272,15 +276,17 @@ class ChatStore:
         with writing(self._conn):
             self._conn.execute("UPDATE conversation SET mode = ? WHERE id = ?", (mode, chat_id))
 
-    def fold(self, chat_id: str, kind: SummaryKind, text: str, upto: int) -> None:
+    def fold(self, chat_id: str, kind: SummaryKind, text: str, upto: int) -> bool:
         self.get(chat_id)
         with writing(self._conn):
-            self._conn.execute(
+            cur = self._conn.execute(
                 "INSERT INTO conversation_summary (conversation_id, kind, text, upto)"
                 " VALUES (?, ?, ?, ?) ON CONFLICT (conversation_id, kind)"
-                " DO UPDATE SET text = excluded.text, upto = excluded.upto",
+                " DO UPDATE SET text = excluded.text, upto = excluded.upto"
+                " WHERE excluded.upto >= conversation_summary.upto",
                 (chat_id, kind, text, upto),
             )
+        return cur.rowcount > 0
 
     def delete(self, chat_id: str) -> bool:
         with writing(self._conn):
@@ -458,12 +464,15 @@ class MemoryChats:
         with self._lock:
             self._chats[chat_id] = dataclasses.replace(self._chat(chat_id), mode=mode)
 
-    def fold(self, chat_id: str, kind: SummaryKind, text: str, upto: int) -> None:
+    def fold(self, chat_id: str, kind: SummaryKind, text: str, upto: int) -> bool:
         with self._lock:
             chat = self._chat(chat_id)
+            if upto < chat.summaries[kind].upto:
+                return False
             self._chats[chat_id] = dataclasses.replace(
                 chat, summaries={**chat.summaries, kind: Summary(text, upto)}
             )
+        return True
 
     def delete(self, chat_id: str) -> bool:
         with self._lock:

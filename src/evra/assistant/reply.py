@@ -1,11 +1,11 @@
 """One reply on the Assistant page (spec §5.1-§5.5, §5.9): old turns folded first when the budget
-needs it (S20), then a General answer streamed (A16), or My meetings' plan (stored, a starter's,
-a command's or A14's) and the answer its kind takes: the rows with no answer call, points checked
-against the notes or lines code found first (A15), the prep brief (A13 v3), or asking back,
-offering General and declining by code. A topic or a detail also searches every Ready document
-(the passages take their share of the evidence first); a list, a catch-up, an ask-back and General
-never do. A proposed action is only recorded in this step. Logs carry modes, kinds, states, codes
-and counts, never a question, a name, a passage or an answer."""
+needs it (S20) and one step does it, then a General answer streamed (A16), or My meetings' plan
+(stored, a starter's, a command's or A14's) and the answer its kind takes: the rows with no answer
+call, points checked against the notes or lines code found first (A15), the prep brief (A13 v3),
+or asking back, offering General and declining by code. A topic or a detail also searches every
+Ready document (the passages take their share of the evidence first); a list, a catch-up, an
+ask-back and General never do. A proposed action is only recorded in this step. Logs carry modes,
+kinds, states, codes and counts, never a question, a name, a passage or an answer."""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ from evra.assistant.compose import (
     general_system,
     general_web_system,
     history_turns,
+    newest_turns,
     summary_kind,
 )
 from evra.assistant.dates import DateRange
@@ -141,7 +142,7 @@ def run_reply(
     *,
     on_stage: Callable[[Stage, int | None, AnswerKind | None], None],
     on_delta: Callable[[str, str], None],
-    on_fold: Callable[[SummaryKind, str, int], None],
+    on_fold: Callable[[SummaryKind, str, int], object],
     cancel: Cancel,
 ) -> Outcome:
     """Answer `request` in `chat`, whose earlier messages are `history`. Reports each stage as it
@@ -195,12 +196,12 @@ class _Reply:
         history: Sequence[Message],
         *,
         on_delta: Callable[[str, str], None],
-        on_fold: Callable[[SummaryKind, str, int], None],
+        on_fold: Callable[[SummaryKind, str, int], object],
     ) -> Outcome:
         try:
             if self.request.mode == "general":
                 kept = self._fold(chat, history, "general", on_fold)
-                turns = history_turns(history, mode="general", after=kept.upto)
+                turns = newest_turns(history_turns(history, mode="general", after=kept.upto))
                 names = self._names()
                 return self._general(self.request.text, kept.text, turns, names, on_delta)
             with closing(self.deps.connect()) as conn:
@@ -213,25 +214,28 @@ class _Reply:
         chat: Chat,
         history: Sequence[Message],
         mode: ChatMode,
-        on_fold: Callable[[SummaryKind, str, int], None],
+        on_fold: Callable[[SummaryKind, str, int], object],
     ) -> Summary:
         """The summary an answer in `mode` reads, its oldest turns folded in first once it is
-        past its budget (S20)."""
+        past its budget (S20). One too far behind for a single fold is read as it is, with the
+        newest turns that fit: the answer does not wait, and the service folds after it."""
         kind = summary_kind(mode)
         kept = chat.summaries[kind]
         due = due_fold(history, kind, kept)
-        if due is None:
+        if due is None or due.more:
             return kept
         self.on_stage("folding", None)
         build = general_system if mode == "general" else meetings_system
         text = fold(
             self.deps.provider,
             model=self.deps.llm.model,
-            system=build(today=self.now.date(), summary=kept.text),  # the block it replaces
+            system=build(today=self.now.date()),
             summary=kept.text,
             turns=due.turns,
             cancel=self.cancel,
         )
+        if not text:  # nothing came back: nothing is lost
+            return kept
         on_fold(kind, text, due.upto)
         return Summary(text, due.upto)
 
@@ -320,7 +324,7 @@ class _Reply:
         chat: Chat,
         history: Sequence[Message],
         on_delta: Callable[[str, str], None],
-        on_fold: Callable[[SummaryKind, str, int], None],
+        on_fold: Callable[[SummaryKind, str, int], object],
     ) -> Outcome:
         """The plan, from the request, a starter, a command or the plan call; then its answer."""
         people = PersonStore(conn).list_people()
@@ -331,12 +335,12 @@ class _Reply:
             command = parse_command(conn, request.text, self.now)
         if command is not None and command.general is not None:  # General, this once
             whole = self._fold(chat, history, "general", on_fold)
-            general_turns = history_turns(history, mode="general", after=whole.upto)
+            read = history_turns(history, mode="general", after=whole.upto)
             names = [p.name for p in people]
-            return self._general(command.general, whole.text, general_turns, names, on_delta)
+            return self._general(command.general, whole.text, newest_turns(read), names, on_delta)
         kept = self._fold(chat, history, "meetings", on_fold)
         system = meetings_system(today=self.now.date(), summary=kept.text)
-        turns = history_turns(history, mode="meetings", after=kept.upto)
+        turns = newest_turns(history_turns(history, mode="meetings", after=kept.upto))
         if plan is None and request.preset is not None:
             if request.person_id is None and request.preset in ("catch_up", "open_from_last"):
                 return self._ask_back(conn, _waiting_plan(request.preset), "who", people)

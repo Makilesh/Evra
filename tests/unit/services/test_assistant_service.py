@@ -405,7 +405,8 @@ def test_continue_chat_carries_a_summary(h: Harness) -> None:
     h.ended()
     assert h.last(asked["answer"]["id"])["stages"][0] == {"stage": "folding", "count": None}
     [(fold_messages, *_)] = provider.stream_calls
-    assert fold_messages[0].content == meetings_system(today=NOW.date(), summary=carried)
+    assert fold_messages[0].content == meetings_system(today=NOW.date())
+    assert carried in fold_messages[1].content  # there once, not in the system message too
     conn = connect(h.paths.db_path)
     folded = ChatStore(conn).get(new["id"])
     conn.close()

@@ -20,7 +20,7 @@ from typing import Any, Literal
 import structlog
 
 from evra.assistant.compose import Turn as Turn
-from evra.assistant.compose import compose, long_date
+from evra.assistant.compose import compose, long_date, summary_data
 from evra.assistant.dates import DateRange, resolve_range
 from evra.constants import APP_NAME
 from evra.llm.cancel import Cancel
@@ -163,7 +163,7 @@ def meetings_system(*, today: date, instructions: Sequence[str] = (), summary: s
         name=APP_NAME,
         today=long_date(today),
         instructions=told or "(none)",
-        summary=as_data(summary) if summary.strip() else "(none)",
+        summary=summary_data(summary),
     )
 
 

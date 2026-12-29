@@ -21,7 +21,13 @@ import structlog
 from evra.assistant.answer_json import apply_chip, apply_choice
 from evra.assistant.commands import Preset, parse_command
 from evra.assistant.commands import starters as starter_questions
-from evra.assistant.compose import general_system, meter, summary_kind, summary_turns, told
+from evra.assistant.compose import (
+    carried_summary,
+    general_system,
+    meter,
+    summary_kind,
+    summary_turns,
+)
 from evra.assistant.general import Steer
 from evra.assistant.plan import CheckedPlan, meetings_system, plan_from_json
 from evra.assistant.reply import Request
@@ -136,7 +142,7 @@ class AssistantService:
             chats = [*self._memory.list(), *ChatStore(conn).list()]
         chats.sort(key=lambda chat: chat.updated_at, reverse=True)
         running = self._reply()
-        replying = None if running is None else running.chat_id
+        replying = running.chat_id if running is not None and running.replying else None
         return [chat_summary(chat, replying=chat.id == replying) for chat in chats]
 
     def open_chat(self, chat_id: object) -> dict[str, Any] | None:
@@ -155,7 +161,7 @@ class AssistantService:
                 else message_view(conn, m)
                 for m in chats.messages(chat.id)
             ]
-        shown = chat_summary(chat, replying=running is not None)
+        shown = chat_summary(chat, replying=running is not None and running.replying)
         kept = chat.summaries[summary_kind(chat.mode)]
         return {"chat": shown, "messages": messages, "meter": meter(kept.text)}
 
@@ -253,7 +259,8 @@ class AssistantService:
     def continue_chat(self, chat_id: object) -> dict[str, Any]:
         """A new chat in the same mode, kept or not as this one, titled "{title} (continued)",
         whose summaries are each this one's and the turns not folded into it yet (so My meetings
-        is given its own answers only): the first reply that reads one folds it."""
+        is given its own answers only), at most CARRIED_TOKENS: `carried_summary`. The first reply
+        that reads one folds it."""
         if not isinstance(chat_id, str):
             return _refused("invalid")
         with closing(self._connect()) as conn:
@@ -265,8 +272,7 @@ class AssistantService:
             new = chats.create(mode=chat.mode, title=f"{chat.title} (continued)")
             for kind, kept in chat.summaries.items():
                 turns = [turn for turn, _ in summary_turns(messages, kind, kept.upto)]
-                parts = [part for part in (kept.text.strip(), *told(turns)) if part]
-                chats.fold(new.id, kind, "\n\n".join(parts), -1)
+                chats.fold(new.id, kind, carried_summary(kept.text, turns), -1)
             return {"ok": True, "chat": chat_summary(chats.get(new.id), replying=False)}
 
     def prepare(self, mode: object) -> dict[str, Any]:
@@ -351,7 +357,8 @@ class AssistantService:
         return None
 
     def take_from_title(self) -> bool:
-        """A stored answer's title call gives way; the slot is taken once free (GIVE_WAY_S).
+        """A stored answer's title call, or the folds after it, gives way; the slot is taken once
+        free (GIVE_WAY_S).
         A meeting's Ask tab takes it this way too (app.py), so its question is never refused."""
         running = self._reply()
         if running is None or not running.give_way():
@@ -497,6 +504,7 @@ class AssistantService:
             now=self._now,
             emit=self._emit,
             recording_busy=self._recording_busy,
+            note_busy=self._note_busy,
             ended=self._ended,
             web=self._web,
             documents=self._documents,

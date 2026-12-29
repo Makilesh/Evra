@@ -137,6 +137,16 @@ def test_fold_is_kept(chats: Chats) -> None:
     assert [c.summaries for c in chats.list()] == [want]
 
 
+def test_a_stale_fold_changes_nothing(chats: Chats) -> None:
+    chat = chats.create(mode="general", title="t")
+    assert chats.fold(chat.id, "whole", "To five.", 5) is True
+    assert chats.fold(chat.id, "whole", "To three.", 3) is False
+    assert chats.get(chat.id).summaries["whole"] == Summary("To five.", 5)
+    assert chats.fold(chat.id, "whole", "Shorter.", 5) is True  # the same turns, said shorter
+    assert chats.fold(chat.id, "meetings", "Its own.", 1) is True  # the other's upto is its own
+    assert chats.get(chat.id).summaries["whole"] == Summary("Shorter.", 5)
+
+
 def test_list_newest_first(chats: Chats) -> None:
     older = chats.create(mode="meetings", title="older")
     time.sleep(0.003)

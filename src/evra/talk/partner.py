@@ -12,7 +12,7 @@ from typing import Final
 
 import structlog
 
-from evra.assistant.compose import Turn, compose, whole_turns
+from evra.assistant.compose import Turn, compose, newest_turns, summary_data, whole_turns
 from evra.assistant.general import GENERAL_SAMPLING, general_user
 from evra.constants import APP_NAME
 from evra.llm.cancel import Cancel
@@ -43,11 +43,10 @@ def partner_turns(messages: Sequence[Message], after: int) -> list[Turn]:
 
 
 def partner_system(summary: str) -> str:
-    """A27, filled: the system message every spoken reply shares, and the fold's (`fold`). It has
-    no clock, so Ollama reuses it and the turns after it from one minute to the next."""
-    return load_part("a27_talk").render(
-        name=APP_NAME, summary=as_data(summary) if summary.strip() else "(none)"
-    )
+    """A27, filled: the system message every spoken reply shares, and, with no summary, the
+    fold's (`fold`). It has no clock, so Ollama reuses it and the turns after it from one
+    minute to the next."""
+    return load_part("a27_talk").render(name=APP_NAME, summary=summary_data(summary))
 
 
 def reply(
@@ -62,9 +61,12 @@ def reply(
     cancel: Cancel,
 ) -> PartnerResult:
     """Stream the reply to `said`, calling `on_delta(text)` for each piece of text. `summary` is
-    the chat's `whole` one and `turns` those after it; they go in as given, so the caller folds
-    old ones (`compose.due_fold`). LlmCancelled and other LlmErrors pass through."""
-    messages = compose(partner_system(summary), turns, general_user(as_data(said), now)).messages
+    the chat's `whole` one and `turns` those after it, of which the newest that fit go in
+    (`newest_turns`): the caller folds old ones, a step at a time (`compose.due_fold`).
+    LlmCancelled and other LlmErrors pass through."""
+    messages = compose(
+        partner_system(summary), newest_turns(turns), general_user(as_data(said), now)
+    ).messages
     started = time.perf_counter()
     written: list[str] = []
     tokens_in = tokens_out = 0
