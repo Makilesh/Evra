@@ -7,8 +7,7 @@ made in the voice worker and played on a thread of its own.
 Nothing may sound while a microphone opens, and no sound stream may be open while devices are
 listed again (that frees it under the player). `hushed()` gives the meeting service such a
 moment. Each play takes a new turn, and stopping takes one too, so a sample whose turn has
-passed is never played. The player forgets a stop that comes before it has begun, so whoever
-wants quiet asks until the sample's thread has left the player.
+passed is never played (`SoundTurns`).
 
 `_lock` is held for moments only, never while calling `busy`, `emit`, `settings` or
 `change_settings`: the meeting service may wait for quiet as it answers those.
@@ -45,6 +44,7 @@ from evra.modelstore import (
 from evra.paths import AppPaths
 from evra.speech.player import NoSpeaker, Player
 from evra.speech.pocket import Speech
+from evra.speech.sound_turns import SoundTurns
 from evra.workers.tts import Synthesizer
 
 log = structlog.get_logger(__name__)
@@ -55,7 +55,6 @@ PROGRESS_EVERY_S = 0.2
 # speaker, or closing it, and the recording then waits for the device itself (RECORD_WAIT_S)
 QUIET_S = 2.0
 CLOSE_S = 1.5  # the longest closing the window waits, for all of it together
-STOP_AGAIN_S = 0.01
 MB = 1_000_000
 
 DownloadState = Literal["idle", "running", "stopping", "failed"]
@@ -107,9 +106,9 @@ class VoiceService:
         self._idle_check = idle_check_s
 
         self._lock = threading.Condition()  # guards everything below but _made
+        self._samples = SoundTurns(self._lock)
         self._turn = 0
         self._playing = ""  # the voice pressed last, from the press until its sample ends
-        self._sounding: set[int] = set()  # the turns whose threads are in the player
         self._hushing = 0  # how many hold the voice quiet now
         self._hushes = 0  # how many ever have
         self._closing = False
@@ -219,7 +218,7 @@ class VoiceService:
         with self._lock:
             self._turn += 1
             turn, was_playing, self._playing = self._turn, self._playing, ""
-        silent = self._end_before(turn, within_s)
+        silent = self._samples.end_before(self._player, turn, within_s)
         if was_playing:
             self._announce()
         if not silent:
@@ -260,10 +259,10 @@ class VoiceService:
     def _sample(self, voice: Voice, turn: int) -> None:
         failed = ""
         try:
-            self._end_before(turn, QUIET_S)
+            self._samples.end_before(self._player, turn, QUIET_S)
             speech = self._speech(voice, turn)
             if speech is not None:
-                self._sound(speech, turn)
+                self._samples.play(self._player, speech, turn, lambda: self._turn == turn)
         except NoSpeaker:
             failed = "no_speaker"
         except Exception as exc:
@@ -287,30 +286,6 @@ class VoiceService:
             if voice.id not in self._made:
                 self._made[voice.id] = self._worker.say(SAMPLE, voice.id)
             return self._made[voice.id]
-
-    def _sound(self, speech: Speech, turn: int) -> None:
-        with self._lock:
-            if self._turn != turn:
-                return
-            self._sounding.add(turn)
-        try:
-            self._player.play(speech)
-        finally:
-            with self._lock:
-                self._sounding.discard(turn)
-                self._lock.notify_all()
-
-    def _end_before(self, turn: int, within_s: float) -> bool:
-        """End every sample older than `turn`, leaving a newer one alone. False when one still
-        sounds after `within_s`."""
-        until = time.monotonic() + within_s
-        with self._lock:
-            while any(older < turn for older in self._sounding):
-                if time.monotonic() >= until:
-                    return False
-                self._player.stop()
-                self._lock.wait(STOP_AGAIN_S)
-        return True
 
     # --- the download --------------------------------------------------------------------
 
