@@ -51,21 +51,24 @@ export function TalkSettings({ state, voices }: { state: VoiceState; voices: Voi
 
 // One line and one button, the same button throughout, so the focus stays on it as Download
 // turns to Stop and to Try again.
-function VoicesDownload({
+export function VoicesDownload({
   state,
   voices,
   onFocused,
+  missing = strings.voicesMissing,
 }: {
   state: VoiceState;
   voices: Voices;
-  onFocused: (focused: boolean) => void;
+  onFocused?: (focused: boolean) => void;
+  /** The line before a download. */
+  missing?: string;
 }) {
   const { state: phase, done, total, reason } = state.download;
   const failed = phase === "failed";
   const stopping = phase === "stopping";
   const running = phase === "running" || stopping;
   const share = total > 0 ? Math.min(1, done / total) : 0;
-  let line = strings.voicesMissing;
+  let line = missing;
   let action = strings.downloadVoices(size(state.download_mb));
   if (running) {
     line = strings.bytesOf(sizeOfBytes(done), total > 0 ? sizeOfBytes(total) : size(state.download_mb));
@@ -116,10 +119,10 @@ function VoicesDownload({
           else voices.download();
         }}
         onKeyDown={pressOnce}
-        onFocus={() => onFocused(true)}
+        onFocus={() => onFocused?.(true)}
         onBlur={(event) => {
           // another window taking over leaves the button the page's focused element
-          if (document.activeElement !== event.currentTarget) onFocused(false);
+          if (document.activeElement !== event.currentTarget) onFocused?.(false);
         }}
         className={cn(
           "inline-flex h-8 shrink-0 items-center rounded-lg px-3 text-[13px] leading-5 font-semibold transition-colors",

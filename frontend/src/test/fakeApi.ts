@@ -9,6 +9,7 @@ import type {
   SettingsInfo,
   SetupCheck,
   Starters,
+  TalkState,
   VoiceState,
 } from "@/bridge";
 
@@ -91,6 +92,7 @@ export function chatMessage(fields: Partial<ChatMessage> & { id: string }): Chat
     cpu: false,
     model: null,
     seq: 0,
+    spoken: false,
     ...fields,
   };
 }
@@ -159,6 +161,11 @@ export const VOICES: VoiceState = {
 
 /** A new PC: none of the voices is on it. */
 export const VOICES_MISSING: VoiceState = { ...VOICES, ready: false, download_mb: 103 };
+
+/** A talk in chat c1, listening, unless `fields` say otherwise. */
+export function talkState(fields: Partial<TalkState> = {}): TalkState {
+  return { state: "listening", chat_id: "c1", mic: "Headset (Jabra)", ended: "", problem: "", seconds: 0, ...fields };
+}
 
 export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
   return {
@@ -243,6 +250,12 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     stop_voice: vi.fn(async () => ({ ok: true })),
     set_voice: vi.fn(async () => ({ ok: true })),
     set_talk_starts_in: vi.fn(async () => ({ ok: true })),
+    // It listens at once: how it goes from there comes as events.
+    talk_start: vi.fn(async (chatId: string | null) => ({ ok: true, chat: { ...CHAT, id: chatId ?? CHAT.id } })),
+    talk_say: vi.fn(async () => ({ ok: true })),
+    talk_skip: vi.fn(async () => ({ ok: true })),
+    talk_end: vi.fn(async () => ({ ok: true })),
+    talk_state: vi.fn(async () => null),
     ...overrides,
   };
 }

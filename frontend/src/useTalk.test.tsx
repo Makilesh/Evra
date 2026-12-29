@@ -1,0 +1,236 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { emit, setApiForTests, type EvraApi, type TalkReply, type TalkState } from "@/bridge";
+import { CHAT, makeFakeApi, talkState } from "@/test/fakeApi";
+import { useTalk } from "@/useTalk";
+
+afterEach(() => setApiForTests(null));
+
+const OVER = talkState({ state: "ended", ended: "owner" });
+
+/** The hook, and Python's talk as `talk_state` answers it. */
+function mounted(overrides: Partial<EvraApi> = {}, first: TalkState | null = null) {
+  const python = { state: first };
+  const api = makeFakeApi({ talk_state: vi.fn(async () => python.state), ...overrides });
+  setApiForTests(api);
+  const { result } = renderHook(() => useTalk());
+  /** Python's state changes, and it says so. */
+  const tell = (state: TalkState) =>
+    act(async () => {
+      python.state = state;
+      emit("talk.state", state);
+    });
+  /** An event alone: late, or lost on the way. */
+  const event = (state: TalkState) => act(async () => emit("talk.state", state));
+  return { api, result, python, tell, event };
+}
+
+function held<T>() {
+  let answer: (value: T) => void = () => {};
+  const promise = new Promise<T>((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer };
+}
+
+it("never starts a talk by itself, and shows one that runs", async () => {
+  const { api, result } = mounted({}, talkState({ state: "speaking" }));
+  await waitFor(() => expect(result.current.state?.state).toBe("speaking"));
+  expect(api.talk_start).not.toHaveBeenCalled();
+});
+
+it("a talk that was over before the window opened is not news", async () => {
+  const { api, result, event } = mounted({}, OVER);
+  await waitFor(() => expect(api.talk_state).toHaveBeenCalled());
+  await event(OVER);
+  expect(result.current.state).toBeNull();
+  expect(result.current.over).toBeNull();
+});
+
+it("an answer to talk_state older than an event is dropped", async () => {
+  const reading = held<TalkState | null>();
+  const { result, event } = mounted({ talk_state: vi.fn(() => reading.promise) });
+  await event(talkState({ state: "thinking" }));
+  await act(async () => reading.answer(talkState({ state: "listening" })));
+  expect(result.current.state?.state).toBe("thinking");
+});
+
+it("shows what is told before talk_start answers", async () => {
+  const reply = held<TalkReply>();
+  const { api, result, tell } = mounted({ talk_start: vi.fn(() => reply.promise) });
+  let starting: Promise<unknown> = Promise.resolve();
+  act(() => {
+    starting = result.current.start(null, false);
+    void result.current.start(null, false); // pressed twice
+  });
+  expect(result.current.starting).toBe(true);
+  await tell(talkState({ state: "opening", chat_id: "", mic: "" }));
+  expect(result.current.state?.state).toBe("opening");
+  await tell(talkState());
+  await tell(talkState({ state: "thinking" }));
+  await act(async () => {
+    reply.answer({ ok: true, chat: CHAT });
+    expect(await starting).toBeNull();
+  });
+  expect(result.current.starting).toBe(false);
+  expect(result.current.state?.state).toBe("thinking");
+  expect(api.talk_start).toHaveBeenCalledTimes(1);
+  expect(api.talk_start).toHaveBeenCalledWith(null, false);
+});
+
+it("asks for the state once a talk has started, in case no event came", async () => {
+  const { result, python } = mounted();
+  python.state = talkState();
+  await act(async () => void (await result.current.start("c1", true)));
+  await waitFor(() => expect(result.current.state?.state).toBe("listening"));
+});
+
+it("a refused talk leaves its reason, and no line about its end", async () => {
+  const refusal: TalkReply = { ok: false, reason: "mic", error: "microphone 'X' not found", hint: "Check it." };
+  const { result, tell } = mounted({ talk_start: vi.fn(async () => refusal) });
+  let said: unknown;
+  await act(async () => {
+    const starting = result.current.start("c1", true);
+    emit("talk.state", talkState({ state: "opening", mic: "" }));
+    said = await starting;
+  });
+  expect(said).toEqual(refusal);
+  await tell(talkState({ state: "ended", ended: "mic", mic: "" }));
+  expect(result.current.state).toBeNull();
+  expect(result.current.over).toBeNull();
+});
+
+it("a talk the owner ended before it opened has no line about its end", async () => {
+  const { result } = mounted({ talk_start: vi.fn(async (): Promise<TalkReply> => ({ ok: false, reason: "ended" })) });
+  await act(async () => expect(await result.current.start("c1", true)).toEqual({ ok: false, reason: "ended" }));
+  expect(result.current.over).toBeNull();
+});
+
+it("a talk that can't be asked for says it couldn't start", async () => {
+  const { result } = mounted({ talk_start: vi.fn(async () => Promise.reject(new Error("bridge"))) });
+  await act(async () => expect(await result.current.start("c1", true)).toEqual({ ok: false }));
+  expect(result.current.starting).toBe(false);
+});
+
+it("End shows at once, asks once however often it is pressed, and tells how it ended", async () => {
+  const { api, result, tell } = mounted();
+  await tell(talkState());
+  act(() => {
+    result.current.end();
+    result.current.end();
+  });
+  expect(result.current.ending).toBe(true);
+  expect(result.current.state).not.toBeNull(); // it is still there until Python says so
+  await waitFor(() => expect(api.talk_end).toHaveBeenCalledTimes(1));
+  await tell(OVER);
+  expect(result.current.state).toBeNull();
+  expect(result.current.ending).toBe(false);
+  expect(result.current.over).toEqual(OVER);
+  await tell(OVER); // told twice
+  expect(result.current.endings).toBe(1);
+  act(() => result.current.end()); // none runs
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+});
+
+it("an end that could not be asked for can be pressed again", async () => {
+  const talk_end = vi.fn(async () => Promise.reject(new Error("bridge")));
+  const { result, tell } = mounted({ talk_end });
+  await tell(talkState());
+  await act(async () => result.current.end());
+  await waitFor(() => expect(result.current.ending).toBe(false));
+  expect(result.current.state?.state).toBe("listening");
+  await act(async () => result.current.end());
+  expect(talk_end).toHaveBeenCalledTimes(2);
+});
+
+it("a late end of an earlier talk leaves the newer one alone", async () => {
+  const { result, tell, event } = mounted();
+  await tell(talkState());
+  await event({ ...OVER, chat_id: "c0" }); // another chat's
+  await event(OVER); // the same chat's, from the talk before
+  expect(result.current.state?.state).toBe("listening");
+  expect(result.current.over).toBeNull();
+  expect(result.current.endings).toBe(0);
+});
+
+it("leaving before the talk has begun ends it as it opens", async () => {
+  const reply = held<TalkReply>();
+  const talk_end = vi.fn(async () => ({ ok: true }));
+  talk_end.mockResolvedValueOnce({ ok: false }); // none runs yet
+  const { result, tell } = mounted({ talk_start: vi.fn(() => reply.promise), talk_end });
+  act(() => void result.current.start("c1", true));
+  await act(async () => result.current.leave());
+  expect(talk_end).toHaveBeenCalledTimes(1);
+  await tell(talkState({ state: "opening", mic: "" }));
+  expect(result.current.state).toBeNull(); // left: the page shows something else
+  expect(talk_end).toHaveBeenCalledTimes(2);
+  await act(async () => reply.answer({ ok: false, reason: "ended" }));
+  expect(talk_end).toHaveBeenCalledTimes(2);
+});
+
+it("a talk that started unheard after it was left is ended too", async () => {
+  const reply = held<TalkReply>();
+  const talk_end = vi.fn(async () => ({ ok: true }));
+  talk_end.mockResolvedValueOnce({ ok: false });
+  const { result, python } = mounted({ talk_start: vi.fn(() => reply.promise), talk_end });
+  act(() => void result.current.start("c1", true));
+  await act(async () => result.current.leave());
+  python.state = talkState();
+  await act(async () => reply.answer({ ok: true, chat: CHAT }));
+  await waitFor(() => expect(talk_end).toHaveBeenCalledTimes(2));
+});
+
+it("a talk left for a recording is ended by it, and by the window if it is not", async () => {
+  const { api, result, tell } = mounted();
+  await tell(talkState());
+  const recording = held<void>();
+  act(() => result.current.leave(recording.promise));
+  expect(result.current.state).toBeNull();
+  await tell(talkState({ state: "thinking" }));
+  expect(api.talk_end).not.toHaveBeenCalled();
+  await act(async () => recording.answer());
+  await waitFor(() => expect(api.talk_end).toHaveBeenCalledTimes(1));
+
+  await tell({ ...OVER, ended: "recording" });
+  await tell(talkState());
+  const second = held<void>();
+  act(() => result.current.leave(second.promise));
+  await tell({ ...OVER, ended: "recording" });
+  await act(async () => second.answer());
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+  expect(result.current.over?.ended).toBe("recording");
+});
+
+it("Skip answers at once, only while there is something to skip", async () => {
+  const { api, result, tell } = mounted();
+  await tell(talkState());
+  await act(async () => result.current.skip());
+  expect(api.talk_skip).not.toHaveBeenCalled(); // listening
+  await tell(talkState({ state: "speaking" }));
+  await act(async () => {
+    result.current.skip();
+    result.current.skip();
+  });
+  expect(api.talk_skip).toHaveBeenCalledTimes(1);
+  expect(result.current.skipping).toBe(true);
+  await tell(talkState());
+  expect(result.current.skipping).toBe(false);
+});
+
+it("what was typed is taken or not", async () => {
+  const talk_say = vi.fn(async () => ({ ok: true }));
+  const { result, tell } = mounted({ talk_say });
+  await tell(talkState());
+  await act(async () => expect(await result.current.say("Hello")).toBe(true));
+  talk_say.mockRejectedValueOnce(new Error("bridge"));
+  await act(async () => expect(await result.current.say("Hello")).toBe(false));
+});
+
+it("asks again as the window comes back", async () => {
+  const { result, tell, python } = mounted();
+  await tell(talkState());
+  python.state = { ...OVER, ended: "silence" }; // told to nobody
+  await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+  await waitFor(() => expect(result.current.over?.ended).toBe("silence"));
+  expect(result.current.state).toBeNull();
+});

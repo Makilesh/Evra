@@ -400,6 +400,10 @@ export interface ChatMessage {
   /** The reply's live events this copy reflects (each stage, Stop and delta, counted from 1);
    *  0 once stored. A live copy's text is only what those events sent. */
   seq: number;
+  /** Said in a talk: a question by voice, or an answer given in one. */
+  spoken: boolean;
+  /** Only while an answer is being said: how many characters of its text have begun to sound. */
+  said?: number;
 }
 
 /** A chat with its messages, and its summary's share of its room once that nears full. */
@@ -702,6 +706,48 @@ export interface VoiceReply {
   reason?: "busy" | "closing" | "unknown" | "not_ready" | "recording" | "not_saved" | "invalid";
 }
 
+// --- Talk (evra.services.talk): a hands-free conversation in a chat, one at a time ---
+
+export type TalkPhase = "opening" | "listening" | "thinking" | "speaking" | "ended";
+export type TalkEnding = "owner" | "silence" | "recording" | "mic" | "model" | "closing";
+
+/** How the talk goes, as `talk_state` gives it and `talk.state` sends it on every change. */
+export interface TalkState {
+  state: TalkPhase;
+  /** "" for a new chat until it listens, and with no talk since the app started. */
+  chat_id: string;
+  /** The microphone in use, by name; "" until it is open. */
+  mic: string;
+  /** Why it ended; "" until then. */
+  ended: TalkEnding | "";
+  /** What went wrong in the latest turn: nothing to play the voice on, the voice itself, or words
+   *  that were not made out. */
+  problem: "" | "no_speaker" | "voice" | "not_caught";
+  /** Since the microphone opened. */
+  seconds: number;
+}
+
+/** `talk.turn`: a question stored with its answer still to come; sent again as the question grows. */
+export interface TalkTurn {
+  chat_id: string;
+  question: ChatMessage;
+  answer: ChatMessage;
+}
+
+/** Why a talk did not start. "ended": the owner ended it before it had opened. */
+export type TalkRefusal = AssistantRefusal | "no_model" | "no_voice" | "no_speech_model" | "mic" | "ended";
+
+export interface TalkReply {
+  ok: boolean;
+  /** Only when ok: the chat it is in, new when none was given. */
+  chat?: ChatSummary;
+  reason?: TalkRefusal;
+  busy_chat?: { id: string; title: string };
+  /** Only for "mic", as `start_recording` gives them. */
+  error?: string;
+  hint?: string;
+}
+
 export interface EvraApi {
   ping(message: string): Promise<PingReply>;
   app_info(): Promise<AppInfo>;
@@ -813,6 +859,16 @@ export interface EvraApi {
   stop_voice(): Promise<VoiceReply>;
   set_voice(voiceId: string): Promise<VoiceReply>;
   set_talk_starts_in(where: TalkStart): Promise<VoiceReply>;
+  /** Turns the microphone on, in a chat or a new one (`chatId` null, kept unless `save` is false).
+   *  Answers once it listens, or with why not. Only ever called for the owner's press on Talk. */
+  talk_start(chatId: string | null, save: boolean): Promise<TalkReply>;
+  /** Typed instead of spoken: one more turn, answered aloud. */
+  talk_say(text: string): Promise<AssistantOk>;
+  /** Cuts the answer off, and listens again. */
+  talk_skip(): Promise<AssistantOk>;
+  talk_end(): Promise<AssistantOk>;
+  /** The last `talk.state`; null when Python has no Talk (tests). */
+  talk_state(): Promise<TalkState | null>;
 }
 
 type Handler = (payload: unknown) => void;

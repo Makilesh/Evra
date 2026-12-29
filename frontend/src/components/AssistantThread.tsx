@@ -13,6 +13,8 @@ interface AssistantThreadProps {
   /** At the foot of an empty thread: the starters. */
   empty: ReactNode;
   answers: AnswerActions;
+  /** What a talk has to say (its state, or how it ended), read out before all else; null for none. */
+  talkSays?: string | null;
   /** Jump to latest was pressed: the focus goes on to the box. */
   onJumped: () => void;
 }
@@ -39,24 +41,26 @@ function paired(messages: ChatMessage[]): Pair[] {
 /** The answers being written. */
 const liveIds = (messages: ChatMessage[]) => messages.filter((m) => m.role === "assistant" && !isFinal(m)).map((m) => m.id);
 
-/** How an answer ended, read out as it lands. */
+/** How an answer ended, read out as it lands; nothing for one that was said aloud. */
 function outcome(m: ChatMessage): string {
   if (m.state === "failed") return askFailureText((m.reason ?? undefined) as AskFailureReason | undefined);
   if (m.state === "stopped") return m.reason === "recording" ? strings.stoppedRecording : strings.stopped;
-  return strings.answerReady;
+  if (m.state === "cut") return strings.talkCut;
+  if (m.state === "skipped") return strings.talkSkipped;
+  return m.spoken ? "" : strings.answerReady;
 }
 
 // The chat's questions and answers on the note sheet, between the head and the box. It fades in
 // over its first 12px and out over its last 28px. It follows its foot while the view is there;
 // scrolled up, Jump to latest sits on the rule. A screen reader hears that an answer is being
 // written and when it lands, never its words as they arrive.
-export function AssistantThread({ messages, chatId, empty, answers, onJumped }: AssistantThreadProps) {
+export function AssistantThread({ messages, chatId, empty, answers, talkSays = null, onJumped }: AssistantThreadProps) {
   const box = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [offFoot, setOffFoot] = useState(false);
   const pairs = useMemo(() => paired(messages), [messages]);
   const last = messages.at(-1);
-  const lastGeneral = last?.role === "assistant" && last.mode === "general" ? last.id : null;
+  const lastGeneral = last?.role === "assistant" && last.mode === "general" && !answers.talking ? last.id : null;
 
   const live = liveIds(messages);
   const liveKey = live.join(" ");
@@ -66,10 +70,12 @@ export function AssistantThread({ messages, chatId, empty, answers, onJumped }: 
     setHeard({ key: liveKey, ids: live });
     const ended = heard.ids.map((id) => messages.find((m) => m.id === id)).find((m) => m !== undefined && isFinal(m));
     if (ended) setAnnounced(outcome(ended));
-    else if (live.some((id) => !heard.ids.includes(id))) setAnnounced(strings.writing);
+    else if (live.some((id) => !heard.ids.includes(id))) {
+      setAnnounced(messages.some((m) => m.spoken && live.includes(m.id)) ? "" : strings.writing);
+    }
   }
 
-  // To the foot as the answer grows, and for a new question or another chat. A My meetings answer
+  // To the foot as the answer grows, as a talk's strip takes the box's place, and for a new question or another chat. A My meetings answer
   // arrives whole: one taller than the view lands with its question at the top of the view instead
   // (a General answer was followed as it streamed, so the view stays with its end).
   const seen = useRef({ chat: chatId, newest: last?.id ?? null, live });
@@ -91,7 +97,7 @@ export function AssistantThread({ messages, chatId, empty, answers, onJumped }: 
       el.scrollTop = el.scrollHeight;
       setOffFoot(false);
     }
-  }, [messages, chatId]);
+  }, [messages, chatId, answers.talking, talkSays]);
 
   function onScroll() {
     const el = box.current;
@@ -140,7 +146,7 @@ export function AssistantThread({ messages, chatId, empty, answers, onJumped }: 
       </div>
       {offFoot && talked && <JumpToLatest onJump={jump} />}
       <p role="status" className="sr-only">
-        {announced}
+        {talkSays && announced ? `${announced.replace(/\.$/, "")}. ${talkSays}` : (talkSays ?? announced)}
       </p>
     </div>
   );

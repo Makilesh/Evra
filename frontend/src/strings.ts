@@ -13,6 +13,9 @@ import type {
   SetupRefusal,
   SetupStepKind,
   Stage,
+  TalkEnding,
+  TalkRefusal,
+  TalkState,
   Theme,
   VoiceState,
 } from "@/bridge";
@@ -424,6 +427,49 @@ export const strings = {
   starterCatchUp: (name: string) => `Catch me up on ${name}`,
   starterOpenFromLast: (name: string) => `What's still open from my last 1:1 with ${name}?`,
   generalStarters: ["Draft a short agenda for a 1:1", "Explain something in plain words"],
+  // --- Talk, in the box's place (DESIGN.md, Talk) ---
+  talkOpening: "Starting…",
+  talkWords: {
+    opening: "Starting",
+    listening: "Listening",
+    thinking: "Thinking",
+    speaking: "Speaking",
+  } as Record<Exclude<TalkState["state"], "ended">, string>,
+  talkEndingWord: "Ending",
+  talkMicOpening: "Turning the microphone on",
+  talkMicOn: (mic: string) => (mic ? `Microphone on: ${mic}` : "Microphone on"),
+  talkMicStillOn: "Microphone still on: keep talking if you weren't done",
+  talkMicIgnored: `Microphone ignored while ${APP} speaks`,
+  talkMicClosing: "Turning the microphone off",
+  talkProblems: {
+    no_speaker: `${APP} couldn't speak, so its answer is only shown. Check your speaker in Windows.`,
+    voice: `${APP} couldn't speak, so its answer is only shown.`,
+    not_caught: `${APP} didn't catch that. Say it again, or type it.`,
+  } as Record<Exclude<TalkState["problem"], "">, string>,
+  /** On the strip's My meetings, and as a line when the box was on it. */
+  talkNotMeetings: "A talk can't use your meetings yet.",
+  talkInGeneral: "This talk is in General: it can't use your meetings yet.",
+  typeInstead: "Type instead",
+  typeInsteadPlaceholder: "Type instead…",
+  talkNotSent: "That wasn't sent. Press Enter to try again.",
+  endTalk: "End talk",
+  endingTalk: "Ending…",
+  skip: "Skip",
+  stopSpeaking: "Stop speaking",
+  escKey: "Esc",
+  talkNeedsVoice: `${APP} needs its voice first.`,
+  notNow: "Not now",
+  talkEnded: {
+    owner: "Talk ended.",
+    silence: "Talk ended: nothing was said for two minutes.",
+    recording: "Talk ended: a recording started.",
+    mic: "Talk ended: the microphone went away.",
+    model: "Talk ended: the AI model stopped answering.",
+    closing: "Talk ended.",
+  } as Record<TalkEnding, string>,
+  /** An answer the owner cut off while it was said, or before any of it was. */
+  talkCut: "Cut off",
+  talkSkipped: "Skipped",
   /** The / picker: step one's commands, each with its line. */
   commands: "Commands",
   commandLines: [
@@ -743,5 +789,37 @@ export function assistantRefusalText(reason: AssistantRefusal, busyChat?: { titl
       return strings.assistantInvalid;
     case "unknown":
       return strings.assistantUnknown;
+  }
+}
+
+/** The word for how a talk goes. */
+export function talkWord({ state }: Pick<TalkState, "state">, ending: boolean): string {
+  return ending || state === "ended" ? strings.talkEndingWord : strings.talkWords[state];
+}
+
+/** What a screen reader hears of a talk: the word, and what went wrong; never its levels. */
+export function talkStateText(talk: Pick<TalkState, "state" | "problem">, ending: boolean): string {
+  const word = talkWord(talk, ending);
+  return talk.problem && !ending ? `${word}. ${strings.talkProblems[talk.problem]}` : word;
+}
+
+/** Why a talk didn't start. "no_voice" has the download in the box's place, and "mic" Windows' own
+ *  words; "ended" was the owner's wish, so there is nothing to say. */
+export function talkRefusalText(reason: TalkRefusal | undefined, busyChat?: { title: string }): string {
+  switch (reason) {
+    case "busy":
+      return busyChat ? strings.assistantBusy(busyChat.title) : `${APP} is busy with something else. Try again in a moment.`;
+    case "recording":
+      return "You can talk once the recording ends.";
+    case "note":
+      return "You can talk once the note is written.";
+    case "unknown":
+      return strings.assistantUnknown;
+    case "no_model":
+      return strings.assistantNoModel;
+    case "no_speech_model":
+      return `${APP} can't hear you yet: its speech models aren't downloaded. Get them with Change setup in Settings.`;
+    default:
+      return "The talk couldn't start. Try again.";
   }
 }

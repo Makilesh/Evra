@@ -1,22 +1,26 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { onEvent, type ChatMode, type ChatSummary, type ItemStatus } from "@/bridge";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { onEvent, type ChatMode, type ChatSummary, type ItemStatus, type TalkReply } from "@/bridge";
 import type { AnswerActions } from "@/components/AnswerRows";
 import { AssistantBox, StarterButtons, type Asking } from "@/components/AssistantBox";
 import { NoModel } from "@/components/NoModel";
 import { AssistantThread } from "@/components/AssistantThread";
+import { Banner } from "@/components/Banner";
 import { ChatList } from "@/components/ChatList";
 import { ChatIcon, PencilIcon, PlusIcon } from "@/components/icons";
 import { DISPLAY_TITLE, InlineRefusal, RENAME_PENCIL, TITLE_INPUT } from "@/components/InlineEdit";
+import { TalkNeedsVoice, TalkStrip } from "@/components/TalkStrip";
 import { chatTime } from "@/format";
 import { cn } from "@/lib/utils";
-import { assistantRefusalText, strings } from "@/strings";
+import { assistantRefusalText, strings, talkRefusalText, talkStateText } from "@/strings";
 import { isFinal, type Assistant, type AssistantRefused } from "@/useAssistant";
 import { useInlineEdit } from "@/useInlineEdit";
 import { useOwnerOllama } from "@/useOwnerOllama";
 import type { ShownPromises } from "@/usePeople";
+import type { Talk } from "@/useTalk";
 
 interface AssistantViewProps {
   assistant: Assistant;
+  talk: Talk;
   /** The window's one list of promises, for list answers; null until listed. */
   promises: ShownPromises | null;
   promisesUnread: boolean;
@@ -40,9 +44,11 @@ const QUIET_LINK = "rounded-sm underline decoration-transparent underline-offset
 
 // The Assistant: asking about the meetings, or anything, in chats that are kept. The page comes in
 // as a meeting does: the head, then the thread on the note sheet, then the box at its foot, within
-// the measure, with the Chats list beside them (a column from 68rem of page) or over them.
+// the measure, with the Chats list beside them (a column from 68rem of page) or over them. While
+// the owner talks, a strip stands in the box's place; leaving the chat ends the talk.
 export function AssistantView({
   assistant,
+  talk,
   promises,
   promisesUnread,
   onStatus,
@@ -52,10 +58,10 @@ export function AssistantView({
   webAnswers,
   now = Date.now,
 }: AssistantViewProps) {
-  const { open, prepare } = assistant;
+  const { open, prepare, typed } = assistant;
   const chat = open?.chat ?? null;
   const chatId = chat?.id ?? null;
-  const messages = open?.messages ?? [];
+  const messages = useMemo(() => [...(open?.messages ?? []), ...typed], [open?.messages, typed]);
   const writing = messages.find((m) => m.role === "assistant" && !isFinal(m)) ?? null;
   const held = chatId !== null && assistant.removing.includes(chatId);
 
@@ -64,6 +70,8 @@ export function AssistantView({
   const [picked, setPicked] = useState<ChatMode | null>(null);
   const [dontSave, setDontSave] = useState(false);
   const [refused, setRefused] = useState<AssistantRefused | null>(null);
+  // Talk pressed in a chat, and why it didn't start
+  const [noTalk, setNoTalk] = useState<{ chatId: string | null; reply: TalkReply } | null>(null);
   if (shown !== chatId) {
     setShown(chatId);
     setPicked(null);
@@ -71,10 +79,15 @@ export function AssistantView({
     setRefused(null);
   }
   const mode = picked ?? chat?.mode ?? "meetings";
+  const talking = talk.state !== null;
+  const talkRefused = noTalk && noTalk.chatId === chatId ? noTalk.reply : null;
+  const needsVoice = !talking && talkRefused?.reason === "no_voice";
+  const talkEnded = talk.over && talk.over.chat_id === chatId ? strings.talkEnded[talk.over.ended || "owner"] : null;
 
   const [panel, setPanel] = useState(false);
   const chatsButton = useRef<HTMLButtonElement>(null);
-  const field = useRef<HTMLTextAreaElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null); // the box's, or the strip's in its place
+  const talkButton = useRef<HTMLButtonElement>(null);
   // Each New chat counts once: the render it causes (even on a chat that is already new) moves the
   // focus to the box, which shows by then, and no later render moves it again.
   const [toField, setToField] = useState(0);
@@ -90,17 +103,61 @@ export function AssistantView({
     if (toField > 0) field.current?.focus();
   }, [toField]);
   // One slot serves every question, so a busy refusal is stale once any reply ends.
-  useEffect(() => onEvent("chats.changed", () => setRefused((r) => (r?.reason === "busy" ? null : r))), []);
+  useEffect(
+    () =>
+      onEvent("chats.changed", () => {
+        setRefused((r) => (r?.reason === "busy" ? null : r));
+        setNoTalk((r) => (r?.reply.reason === "busy" ? null : r));
+      }),
+    [],
+  );
+  // What stands at the foot changes: the focus goes to the strip's field as a talk opens. What it
+  // stood on having gone, it goes back to the box; the owner working elsewhere is left there.
+  const foot = talking ? "strip" : needsVoice ? "voice" : "box";
+  const stood = useRef<typeof foot>("box");
+  const voiceCame = useRef(false);
+  useLayoutEffect(() => {
+    const was = stood.current;
+    stood.current = foot;
+    if (was === foot) return;
+    if (foot === "strip") field.current?.focus();
+    else if (foot === "box" && document.activeElement === document.body) {
+      (voiceCame.current ? talkButton : field).current?.focus();
+    }
+    voiceCame.current = false;
+  }, [foot]);
 
   // A question taken: the chat's mode is the one it carried. Refused: why, under the box.
   async function settle(asked: Promise<AssistantRefused | null>): Promise<boolean> {
     setRefused(null);
+    setNoTalk(null);
+    talk.forget();
     const refusal = await asked;
     setRefused(refusal);
     if (refusal === null) setPicked(null);
     return refusal === null;
   }
   const ask = (text: string, asking: Asking) => settle(assistant.ask(text, { ...asking, save: !dontSave }));
+
+  async function startTalk() {
+    setRefused(null);
+    setNoTalk(null);
+    const reply = await talk.start(chatId, !dontSave);
+    if (!reply) return;
+    // words typed while it opened may have made a chat of their own
+    if (reply.reason === "ended" || reply.reason === "recording") void assistant.refreshChats();
+    if (reply.reason !== "ended") setNoTalk({ chatId, reply });
+  }
+
+  /** A turn typed in a talk: in the thread at once, and back in the field if it isn't taken. */
+  async function say(text: string, setDraft: SetDraft): Promise<boolean> {
+    const takeBack = assistant.type(text);
+    setDraft("");
+    if (await talk.say(text)) return true;
+    takeBack();
+    setDraft((since) => (since ? `${text}\n${since}` : text));
+    return false;
+  }
 
   function closePanel() {
     if (!panel) return;
@@ -109,6 +166,7 @@ export function AssistantView({
   }
 
   function newChat() {
+    talk.leave();
     setPanel(false);
     setToField((n) => n + 1);
     void assistant.openChat(null); // sets the chat at once, in the same render as the count
@@ -117,7 +175,8 @@ export function AssistantView({
   const answers: AnswerActions = {
     // an answer's own asks (Ask in General, choices, Regenerate) wait while one is written, and
     // with no AI model set up: they would only fail
-    writing: writing !== null || onSetUp !== undefined,
+    writing: writing !== null || talking || onSetUp !== undefined,
+    talking,
     promises,
     promisesUnread,
     onStatus,
@@ -141,9 +200,17 @@ export function AssistantView({
           meter={open?.meter ?? null}
           now={now}
           onRename={(title) => (chatId ? assistant.rename(chatId, title) : Promise.resolve(false))}
-          onRemove={() => chatId && assistant.remove(chatId)}
+          onRemove={() => {
+            if (!chatId) return;
+            talk.leave();
+            assistant.remove(chatId);
+          }}
           onUndo={() => chatId && assistant.undoRemove(chatId)}
-          onContinue={() => chatId && void assistant.continueChat(chatId)}
+          onContinue={() => {
+            if (!chatId) return;
+            talk.leave();
+            void assistant.continueChat(chatId);
+          }}
         >
           <div className="head-actions flex-none gap-2 pt-[0.15em]">
             <button type="button" onClick={newChat} className={HEAD_BUTTON}>
@@ -166,9 +233,10 @@ export function AssistantView({
           messages={messages}
           chatId={chatId}
           answers={answers}
+          talkSays={talk.state ? talkStateText(talk.state, talk.ending) : needsVoice ? strings.talkNeedsVoice : talkEnded}
           onJumped={() => field.current?.focus()}
           empty={
-            onSetUp ? null : (
+            onSetUp || talking ? null : (
               <>
                 {mode === "general" && webAnswers === false && <p className="measure pb-3 text-[13px] leading-5 text-muted">{strings.webAnswersOffHint}</p>}
                 <StarterButtons mode={mode} starters={assistant.starters} onAsk={(text, asking) => void ask(text, asking)} />
@@ -181,25 +249,65 @@ export function AssistantView({
             {strings.startingOllama}
           </p>
         )}
-        {/* A chat being deleted: the box steps aside. With no AI model set up, the way to set one up
-            stands in its place: a question would only fail. */}
-        {held ? null : onSetUp ? (
-          <NoModel text={strings.assistantNoModel} onSetUp={onSetUp} className="shrink-0 px-[var(--gutter)] pt-3 pb-6" />
-        ) : (
-          <AssistantBox
-            field={field}
-            mode={mode}
-            onMode={setPicked}
-            writing={writing !== null}
-            fresh={open === null}
-            dontSave={dontSave}
-            onDontSave={setDontSave}
-            refusal={refused && assistantRefusalText(refused.reason, refused.busyChat)}
-            slow={writing?.cpu === true}
-            onSend={(text) => ask(text, { mode })}
-            onStop={() => writing && assistant.stop(writing.id)}
-          />
+        {talkRefused?.reason === "mic" && !talking && (
+          <div className="shrink-0 px-[var(--gutter)] pt-3">
+            <Banner message={talkRefused.error ?? ""} hint={talkRefused.hint} onDismiss={() => setNoTalk(null)} />
+          </div>
         )}
+        {/* A talk's strip shows for as long as its microphone may be on, whatever else is so. A chat
+            being deleted: the box steps aside. With no AI model set up, the way to set one up
+            stands in its place: a question would only fail. */}
+        <Drafted>
+          {(draft, setDraft) =>
+            talk.state ? (
+              <TalkStrip
+                talk={talk}
+                state={talk.state}
+                field={field}
+                draft={draft}
+                onDraft={setDraft}
+                onSay={(text) => say(text, setDraft)}
+                fromMeetings={mode === "meetings"}
+              />
+            ) : held ? null : onSetUp ? (
+              <NoModel text={strings.assistantNoModel} onSetUp={onSetUp} className="shrink-0 px-[var(--gutter)] pt-3 pb-6" />
+            ) : needsVoice ? (
+              <TalkNeedsVoice
+                onReady={() => {
+                  voiceCame.current = true;
+                  setNoTalk(null);
+                }}
+                onNotNow={() => setNoTalk(null)}
+              />
+            ) : (
+              <AssistantBox
+                field={field}
+                draft={draft}
+                onDraft={setDraft}
+                mode={mode}
+                onMode={setPicked}
+                writing={writing !== null}
+                fresh={open === null}
+                dontSave={dontSave}
+                onDontSave={setDontSave}
+                refusal={
+                  refused
+                    ? assistantRefusalText(refused.reason, refused.busyChat)
+                    : talkRefused && talkRefused.reason !== "mic"
+                      ? talkRefusalText(talkRefused.reason, talkRefused.busy_chat)
+                      : null
+                }
+                onTalk={() => void startTalk()}
+                talkButton={talkButton}
+                talkStarting={talk.starting}
+                talkEnded={talkEnded}
+                slow={writing?.cpu === true}
+                onSend={(text) => ask(text, { mode })}
+                onStop={() => writing && assistant.stop(writing.id)}
+              />
+            )
+          }
+        </Drafted>
       </div>
       <ChatList
         chats={assistant.chats}
@@ -208,7 +316,9 @@ export function AssistantView({
         panel={panel}
         onOpen={(id) => {
           closePanel();
-          if (id !== chatId) void assistant.openChat(id); // the open chat is kept current already
+          if (id === chatId) return; // it is kept current already
+          talk.leave();
+          void assistant.openChat(id);
         }}
         onNew={newChat}
         onUndo={assistant.undoRemove}
@@ -217,6 +327,15 @@ export function AssistantView({
       />
     </div>
   );
+}
+
+type SetDraft = (draft: string | ((since: string) => string)) => void;
+
+/** What is typed and not sent, kept whichever of the box and the strip stands at the foot. It is
+ *  held here and not by the page, so a letter typed doesn't draw the whole thread again. */
+function Drafted({ children }: { children: (draft: string, setDraft: SetDraft) => ReactNode }) {
+  const [draft, setDraft] = useState("");
+  return children(draft, setDraft);
 }
 
 interface ChatHeadProps {

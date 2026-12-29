@@ -16,6 +16,8 @@ import type { OwnerOllama } from "@/useOwnerOllama";
 export interface AnswerActions {
   /** An answer is being written in the chat: whatever else asks in it waits. */
   writing: boolean;
+  /** A talk runs: an answer can't be written again meanwhile, so nothing offers it. */
+  talking?: boolean;
   /** The window's one list of promises; null until listed. */
   promises: ShownPromises | null;
   promisesUnread: boolean;
@@ -129,6 +131,7 @@ function answerRows({ message, question, last, actions }: AnswerRowsProps): { fi
       if (message.mode === "general" && message.text) break; // it keeps its text
       return ended({ text: stoppedText(message), ...steps });
   }
+  if (message.state === "skipped") return ended({ text: strings.talkSkipped, ...steps }); // before any sound
   if (message.mode === "general") return settled(<General message={message} question={question} last={last} actions={actions} />);
   switch (message.kind) {
     case "decline":
@@ -165,7 +168,9 @@ function Live({ message, source }: { message: ChatMessage; source: Source }) {
         {general && (
           <p className={META}>{message.stages.some((s) => s.stage === "searching") ? strings.generalWebLabel : strings.generalLabel}</p>
         )}
-        {general && message.text ? (
+        {general && message.text && message.said !== undefined ? (
+          <Said text={message.text} said={message.said} />
+        ) : general && message.text ? (
           <div className="pt-1">
             <Markdown text={message.text} />
           </div>
@@ -177,6 +182,17 @@ function Live({ message, source }: { message: ChatMessage; source: Source }) {
         <span />
       </span>
     </div>
+  );
+}
+
+/** An answer being said, whole as written so far: what has not begun to sound is muted. */
+function Said({ text, said }: { text: string; said: number }) {
+  const rest = text.slice(said);
+  return (
+    <p className="pt-1 whitespace-pre-line [overflow-wrap:anywhere]">
+      {text.slice(0, said)}
+      {rest && <span className="text-muted">{rest}</span>}
+    </p>
   );
 }
 
@@ -276,9 +292,9 @@ function General({ message, question, last, actions }: AnswerRowsProps) {
           {strings.skippedLink(link.site, link.why)}
         </Line>
       ))}
-      {message.state === "stopped" && (
+      {(message.state === "stopped" || message.state === "cut") && (
         <div className="sheet-row mt-2 bg-band">
-          <p className="sheet-point pt-[11px] pb-3">{stoppedText(message)}</p>
+          <p className="sheet-point pt-[11px] pb-3">{message.state === "cut" ? strings.talkCut : stoppedText(message)}</p>
           <span className="sheet-mid on-rule" />
         </div>
       )}

@@ -5,7 +5,8 @@
 // reply (`seq`), and a live copy says how many it reflects, so the hook keeps the newest copy of
 // every message it has heard of: a final copy beats a live one, of two live copies the one further
 // on wins, and a piece of text lands only as the next count: one already in the copy is dropped,
-// one ahead of its turn (or for a message not heard of yet) waits.
+// one ahead of its turn (or for a message not heard of yet) waits. A talk's turns come as
+// `talk.turn`, and their answers as whole messages.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getApi,
@@ -23,6 +24,7 @@ import {
   type Preset,
   type Starters,
   type Steer,
+  type TalkTurn,
 } from "@/bridge";
 
 /** A chat deleted shows so, with Undo, this long before it goes (as a tick does). */
@@ -49,8 +51,10 @@ export interface AskOptions {
 }
 
 /** For one message: a final copy beats a live one, and of two finals the incoming wins; of two
- *  live copies, the one that reflects more of the reply's events, a tie to the incoming. */
+ *  live copies, the one that reflects more of the reply's events, a tie to the incoming. A
+ *  question only ever grows, as its owner goes on speaking. */
 function later(known: ChatMessage, incoming: ChatMessage): ChatMessage {
+  if (incoming.role === "user") return incoming.text.length < known.text.length ? known : incoming;
   if (isFinal(incoming)) return incoming;
   if (isFinal(known)) return known;
   return incoming.seq >= known.seq ? incoming : known;
@@ -103,6 +107,38 @@ function anew(answer: ChatMessage): ChatMessage {
     dropped: 0,
     cpu: false,
     model: null,
+    spoken: false,
+  };
+}
+
+/** Words typed in a talk, as the question they become once stored. */
+function typedMessage(id: string, text: string): ChatMessage {
+  return {
+    id,
+    chat_id: "",
+    role: "user",
+    mode: "general",
+    kind: null,
+    state: "sent",
+    text,
+    created_at: Date.now(),
+    reason: null,
+    sources: [],
+    skipped: [],
+    stage: null,
+    stages: [],
+    coverage: null,
+    points: [],
+    lists: [],
+    ask: null,
+    choices: [],
+    chips: [],
+    offer: null,
+    dropped: 0,
+    cpu: false,
+    model: null,
+    seq: 0,
+    spoken: false,
   };
 }
 
@@ -121,6 +157,12 @@ export function useAssistant() {
   const [open, setOpen] = useState<OpenChat | null>(null);
   const [starters, setStarters] = useState<Starters | null>(null);
   const [removing, setRemoving] = useState<string[]>([]);
+  /** Words typed in a talk whose turn hasn't come: they wait for all that was said before them. */
+  const [typed, setTyped] = useState<ChatMessage[]>([]);
+  const typing = useRef(typed); // the same, for events
+  const typedSoFar = useRef(0);
+  /** The turns talks have told of, oldest first: a chat read meanwhile may lack the last ones. */
+  const turns = useRef<{ chatId: string; ids: string[] }[]>([]);
   /** The chat shown; null for a new one. */
   const openId = useRef<string | null>(null);
   /** Chats asked to open so far: only the newest one's snapshot lands. */
@@ -160,6 +202,22 @@ export function useAssistant() {
       return settled(known ? later(known, incoming) : incoming);
     },
     [settled],
+  );
+
+  const setTypedNow = useCallback((next: ChatMessage[]) => {
+    typing.current = next;
+    setTyped(next);
+  }, []);
+
+  /** A question heard of for the first time: the typed words it stores are not shown twice. */
+  const taken = useCallback(
+    (question: ChatMessage): boolean => {
+      if (question.role !== "user" || question.spoken || copies.current.has(question.id)) return false;
+      const words = typing.current.find((m) => m.text === question.text);
+      if (words) setTypedNow(typing.current.filter((m) => m !== words));
+      return words !== undefined;
+    },
+    [setTypedNow],
   );
 
   /** A message as Python sent it in an event. */
@@ -295,21 +353,16 @@ export function useAssistant() {
 
   // A chat as Python reads it now (null: a new chat). Each message lands against the copy heard
   // meanwhile, its waiting pieces after it, and a question asked since Python read the chat stays.
-  const openChat = useCallback(
-    async (id: string | null) => {
-      const asked = ++opens.current;
-      if (id === null) {
-        openId.current = null;
-        setOpen(null);
-        return;
-      }
+  const read = useCallback(
+    async (id: string, asked: number, again = false) => {
+      const told = turns.current.length;
       let snapshot: OpenChat | null;
       try {
         snapshot = await (await getApi()).open_chat(id);
       } catch {
         return; // the chat shown stays
       }
-      if (asked !== opens.current) return; // another chat was opened since
+      if (asked !== opens.current || (again && openId.current !== id)) return; // another chat was opened since
       if (!snapshot) {
         openId.current = null; // gone: a new chat
         setOpen(null);
@@ -317,7 +370,15 @@ export function useAssistant() {
         return;
       }
       const { chat, meter } = snapshot;
+      snapshot.messages.forEach(taken);
       const messages = snapshot.messages.map(land);
+      for (const turn of turns.current.slice(told)) {
+        if (turn.chatId !== chat.id) continue;
+        for (const messageId of turn.ids) {
+          const copy = copies.current.get(messageId);
+          if (copy && !messages.some((m) => m.id === messageId)) messages.push(copy);
+        }
+      }
       openId.current = chat.id;
       setOpen((o) => {
         const read = new Set(messages.map((m) => m.id));
@@ -325,7 +386,53 @@ export function useAssistant() {
         return { chat, messages: [...messages, ...since], meter };
       });
     },
-    [land, refreshChats],
+    [land, taken, refreshChats],
+  );
+
+  const openChat = useCallback(
+    async (id: string | null) => {
+      const asked = ++opens.current;
+      if (id === null || id !== openId.current) setTypedNow([]); // they stay with their talk's chat
+      if (id !== null) return read(id, asked);
+      openId.current = null;
+      setOpen(null);
+    },
+    [read, setTypedNow],
+  );
+
+  /** The chat a talk runs in, opened with what was typed while it started. */
+  const showTalk = useCallback((id: string) => read(id, ++opens.current), [read]);
+
+  /** The open chat as Python has it now: what the window wasn't told is in it. A chat being opened
+   *  meanwhile goes first. */
+  const reread = useCallback(async () => {
+    if (openId.current !== null) await read(openId.current, opens.current, true);
+  }, [read]);
+
+  // A talk's turn: a new one, or one whose question has grown.
+  const hearTurn = useCallback(
+    ({ chat_id, question, answer }: TalkTurn) => {
+      const wasTyped = taken(question);
+      const shownQuestion = land(question);
+      const shownAnswer = land(answer);
+      turns.current.push({ chatId: chat_id, ids: [question.id, answer.id] });
+      if (openId.current === chat_id) {
+        setOpen((o) => o && { ...o, messages: placed(placed(o.messages, shownQuestion), shownAnswer) });
+      } else if (wasTyped && openId.current === null) {
+        void showTalk(chat_id); // the new chat those words made
+      }
+    },
+    [taken, land, showTalk],
+  );
+
+  /** Words typed in a talk show at once; the function given back takes them away again. */
+  const type = useCallback(
+    (text: string) => {
+      const id = `typed-${++typedSoFar.current}`;
+      setTypedNow([...typing.current, typedMessage(id, text)]);
+      return () => setTypedNow(typing.current.filter((m) => m.id !== id));
+    },
+    [setTypedNow],
   );
 
   const rename = useCallback(
@@ -424,7 +531,11 @@ export function useAssistant() {
     const offs = [
       onEvent("assistant.delta", (payload) => append(payload as AssistantDelta)),
       onEvent("assistant.updated", (payload) => hear((payload as AssistantUpdated).message)),
-      onEvent("chats.changed", () => void refreshChats()),
+      onEvent("talk.turn", (payload) => hearTurn(payload as TalkTurn)),
+      onEvent("chats.changed", () => {
+        void refreshChats();
+        if (typing.current.length > 0) void reread(); // their turn may have come untold
+      }),
     ];
     void refreshChats();
     readStarters();
@@ -433,7 +544,7 @@ export function useAssistant() {
       timers.forEach((timer) => window.clearTimeout(timer));
       timers.clear();
     };
-  }, [append, hear, refreshChats, readStarters]);
+  }, [append, hear, hearTurn, reread, refreshChats, readStarters]);
 
   return {
     /** Null until Python has listed them. */
@@ -441,6 +552,12 @@ export function useAssistant() {
     /** Null for a new chat. */
     open,
     openChat,
+    showTalk,
+    reread,
+    refreshChats,
+    /** Words typed in a talk, after the open chat's messages until their turn comes. */
+    typed,
+    type,
     ask,
     stop,
     regenerate,

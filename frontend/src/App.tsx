@@ -16,6 +16,7 @@ import { initialTheme } from "@/theme";
 import { useDocuments } from "@/useDocuments";
 import { useEvra } from "@/useEvra";
 import { useSetup } from "@/useSetup";
+import { useTalk } from "@/useTalk";
 
 /** The meeting a promise opened: on its note, or on its transcript at the line it came from. */
 interface Opened {
@@ -59,6 +60,7 @@ export default function App() {
   } = useEvra();
   const setup = useSetup(reloadSettings);
   const documents = useDocuments(); // kept while other pages are open: a removal's hold runs on
+  const talk = useTalk(); // while other pages are open too: a talk that runs is never out of sight
   const [page, setPage] = useState<Page>("meeting");
   const [setupOpen, setSetupOpen] = useState(false); // the setup page, opened from Settings
   const [opened, setOpened] = useState<Opened | null>(null);
@@ -83,7 +85,8 @@ export default function App() {
     [refreshPromises, readStarters],
   );
 
-  const openPage = useCallback(
+  const { leave: leaveTalk } = talk;
+  const showPage = useCallback(
     (next: Page) => {
       if (next === "settings" && page !== "settings") beforeSettings.current = page;
       if (next !== "settings") setSetupOpen(false); // a run goes on; Settings shows it
@@ -93,6 +96,35 @@ export default function App() {
     },
     [page, readFor],
   );
+  /** Another page opened ends a talk. */
+  const openPage = useCallback(
+    (next: Page) => {
+      if (next !== "assistant") leaveTalk();
+      showPage(next);
+    },
+    [showPage, leaveTalk],
+  );
+
+  // A talk that runs shows in its own chat: a new chat's once Python has made it, and one found
+  // running as the window opens. Leaving either ends the talk, so this never pulls the owner back.
+  const talkChat = talk.state?.chat_id ?? "";
+  const { showTalk, reread } = assistant;
+  const openChatId = assistant.open?.chat.id ?? null;
+  if (talkChat && page !== "assistant") setPage("assistant");
+  useEffect(() => {
+    if (talkChat && openChatId !== talkChat) void showTalk(talkChat);
+  }, [talkChat, openChatId, showTalk]);
+  // Some of a talk may not have been told to a window that was slow or hidden: its chat has it all.
+  useEffect(() => {
+    if (talk.endings > 0) void reread();
+  }, [talk.endings, reread]);
+  useEffect(() => {
+    const comesBack = () => {
+      if (document.visibilityState === "visible") void reread();
+    };
+    document.addEventListener("visibilitychange", comesBack);
+    return () => document.removeEventListener("visibilitychange", comesBack);
+  }, [reread]);
 
   const closeSettings = useCallback(() => {
     setPage(beforeSettings.current);
@@ -177,8 +209,8 @@ export default function App() {
           mics={state.mics}
           startError={state.startError}
           onStart={(mic) => {
-            openPage("meeting");
-            void startRecording(mic);
+            leaveTalk(startRecording(mic)); // a recording ends the talk by itself, and says why
+            showPage("meeting");
           }}
           onStop={() => void stopRecording()}
           onDismissError={dismissStartError}
@@ -204,6 +236,7 @@ export default function App() {
           {page === "assistant" ? (
             <AssistantView
               assistant={assistant}
+              talk={talk}
               promises={promises}
               promisesUnread={promisesUnread}
               onStatus={(itemId, status) => void setItemStatus(itemId, status)}

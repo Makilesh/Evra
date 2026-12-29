@@ -91,7 +91,10 @@ export function useInlineEdit<R>({ initial, save, refusalText, allowEmpty = fals
         event.preventDefault(); // no keypress: it would press the button the focus returns to
         if (!event.repeat) void commit(); // a held Enter saves once
       }
-      if (event.key === "Escape") end(true);
+      if (event.key === "Escape") {
+        event.preventDefault(); // it has done its work: a talk's Esc leaves it be
+        end(true);
+      }
     },
     onBlur: (event: FocusEvent<HTMLInputElement>) => {
       if (open.current && !keepsOpen?.(event.relatedTarget)) end(false);
