@@ -2,10 +2,21 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
-## 2026-12-29 - Why points are dropped (branch `documents-answers`)
+## 2026-12-29 - Answers from a meeting and a document together (branch `documents-answers`, not merged)
 
-- **Built:** the documents answer bake-off prints each point the check dropped, with its reason and what it cites. `--save FILE` keeps the full record of each question: the plan, the evidence, the note scores against their bar, and the model's points before the check. `--only c02 c04` asks just those questions. The tool watches the reply from outside, so nothing in `src/` changed and the app still neither keeps nor logs a dropped point.
-- **Not yet run with a model:** the cause of the drops in c02, c04, c05 and d09 is still open.
+- **Found:** the bake-off now saves each dropped point and why. Points were dropped because the check read only a passage's own words, never its document's name (c02, d09), and because a question's meeting half often found no note, so the model wrote "the documents don't say" and lost that half (c04, c05).
+- **Fixed:** a title can back a name but never a number written in digits; a question in two halves is looked up half by half; the planner is given the Ready documents' names (prompt A26). DECISIONS "Answers from a meeting and a document together".
+- **Measured** on the final code with gemma4:12b (one run each):
+  - The 40 questions: 36 answered, 4 not found, no point dropped (before: 35, 3 and 2 unchecked, 5 dropped). c02, c04 and c05 now give both halves. Median 5.95 s, worst 9.80 s.
+  - 24 new questions nobody tuned for: 16 right against 11 on the old code. Questions needing a meeting and a document: 6 of 10 give both halves, against 2.
+  - d10 is fixed. x02, the confident wrong answer, is now "not found" in all ten runs. x05 still goes to General.
+- **Still open:** BACKLOG "Documents, later".
+
+## 2026-12-29 - The speech engine without GPL code (branch `speech-licence`, merged into main as PR #21 on 2026-12-29)
+
+- **Found:** sherpa-onnx 1.13.8 links espeak-ng (GPL-3.0) into its binaries while its label says Apache-2.0, against D11 (DECISIONS "sherpa-onnx 2.0.4: the speech engine without GPL code").
+- **Fixed:** both sherpa packages move to 2.0.4 (6ed94b2), with no change to how Evra calls them. The licence gate now looks inside native binaries (cd80d63, ab75ad6): on 1.13.8 it fails naming both files; on 2.0.4 it reads 394 native files and finds 0 problems.
+- **Checked:** two hours of English with known transcripts through both versions: the same word errors within the noise, fewer on very quiet speech, and pieces that come back with no words 15 times in 3,042 against 9. `evra transcribe` on four sample files; timings in DECISIONS. None of the 7 hardware tests works from a file (they need audio devices, the Windows credential store or Ollama), so they were not run. `tools/check.py` passes. No microphone was used, so a live recording on 2.0.4 is still to be tried by the owner.
 
 ## 2026-12-25 - Phase 2, documents (branch `knowledge`, merged into main as PR #20 on 2026-12-28)
 

@@ -51,6 +51,8 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 - `.gitattributes`: `*.bat text eol=crlf`, `*.cmd text eol=crlf`.
 - Bridge: isolate JS event handlers (one throwing handler must not block others); document that `EventBus.emit` blocks and must not run on the GUI thread.
 - Test: assert the percent-encoded `file://` URL converts back to the same file.
+- **Speech that comes back with no words:** Parakeet now and then returns nothing for a clear piece of speech (15 of 3,042 pieces on sherpa-onnx 2.0.4, 9 on 1.13.8; DECISIONS 2026-12-29), and the transcript simply lacks it. In the ten whole clips that one version or the other lost, 0.3 s of silence in front brought the words back every time, so one more try with silence added is the first thing to test.
+- **Notices for libraries linked inside a wheel:** sherpa-onnx 2.x carries kissfft (BSD-3-Clause), utf8proc (MIT), kaldifst and others, but its wheel ships only its own LICENSE, so the register names only sherpa-onnx. Their notices have to be in a build we give to others.
 - **Packaging milestone:** lock DEBUG/devtools off in release builds; include the built UI in the bundle; full licence texts in the register; single-instance guard (M6).
 - sounddevice 0.5.6 raises a NumPy 2.5 DeprecationWarning (setting array shape) inside its callback path; watch for a sounddevice release before NumPy removes it.
 
@@ -288,10 +290,14 @@ The full list (100 features, with links) is in `private/research/reports/`.
 - **Documents in General:** only My meetings searches them.
 - **Documents with dates:** a date in a question narrows meetings only; every document is searched.
 - **Drag and drop:** left out because pywebview gives a dropped file's path only after a Python-side handler, matched by file name (DECISIONS 2026-12-13).
-- **The plan should know the Ready documents' names,** so a document question isn't taken as General (d10, x05 in the bake-off). Measure it on questions other than those.
-- **Near-miss answers (x02):** a question the documents don't answer can get a confident answer about something close. The floor can't catch it (DECISIONS "Documents: search and floor measured"); it needs the answer step, for example a check that the point answers what was asked.
-- **Answers from a meeting and a document together:** only 2 of 5 bake-off questions asking for both cited both (c02, c04, c05 lost a half or all). The bake-off now shows each dropped point and why (`--answers MODEL --save FILE`): run it to confirm the cause, then fix, measuring on other questions.
-- **Answers from a meeting and a document together, after the "(d:1)" fix:** re-run 2026-12-28; nothing changed (dropped c02 2, c04 1, c05 1, d09 1), so the label was not the cause. Next: find the cause from the saved dropped points and reasons (item above).
+- **Meals and similar rules go to General (x05):** the planner knows the documents' names, but "What is the daily meal allowance when travelling for work?" still went to General in ten of ten runs. No document answers it, so the harm is a general answer where "not found" is right.
+- **Near-miss answers:** x02 is fixed, but a question answered nowhere can still get a true fact about something close (h21: audit log, answered with the access log; h22: desktop app, answered with the mobile app).
+- **A meeting and a document together, what is left:** 4 of 10 held-out questions still miss a half (h03, h05, h07, h09; DECISIONS "Answers from a meeting and a document together"). h03 needs two facts compared. Write new questions before tuning on these.
+- **Facts from a long call:** with the embedder on, 6 of 13 facts of the 60-minute call reach the model; by words alone it was 10 of 13. Find out why the embedder makes it worse there.
+- **Numbers and names in the check:** "phase two, three teams" reads as the number 5; a wrong "May" is never caught, because it is also a verb. Both are older than documents.
+- **Odd characters in names:** bidi and zero-width characters in a file name or title reach the prompt.
+- **Two real-time tests fail when the CPU is full:** `test_gather` (failures keep tool, url and code) and `test_session` (real-time run).
+- **Say when memory is short:** if Windows can't reserve about 8 GB, gemma4:12b fails to load with a CUDA error. Tell the owner to close programs instead of a plain failure.
 - **Remove just as a read starts:** if the reader takes a document a moment before Remove's cancel registers, the read keeps a Word or PowerPoint file open and its copy stays until the next start's sweep. Delete the copy whenever a read ends and its row is gone, not only after a cancel (final re-review N1).
 - **Reading progress for Word, Markdown and text:** they have no pages, so the row only says Reading.
 - **Passage size and floor on real documents:** the made-up pages are all under 1,000 characters, so 1,600 against 1,000 is still unmeasured.

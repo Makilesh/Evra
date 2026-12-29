@@ -722,7 +722,7 @@ CREATE TRIGGER chunk_fts_insert ...; CREATE TRIGGER chunk_fts_delete ...; CREATE
 | Hardware | Human checkpoints (§10) | Per milestone |
 
 - **One command runs all checks** (`tools/check.py`): ruff (lint + format check), mypy, pytest, eslint, tsc, vitest, and the licence gate.
-- **Licence gate** (`tools/license_gate.py`): Python packages via `pip-licenses`, npm packages via a licence checker, and every model in `models.yaml` against its Hugging Face card or release page. Allowed: MIT, BSD, Apache-2.0, ISC, PSF, Unlicense, zlib, CC-BY-4.0, CC0, SIL OFL (fonts); MPL-2.0 dev-only; LGPL only for explicitly listed, dynamically loaded libraries (e.g. libsndfile). Anything non-commercial, AGPL, GPL without exception, OpenRAIL or custom fails unless listed with a `DECISIONS.md` reference.
+- **Licence gate** (`tools/license_gate.py`): Python packages via `pip-licenses`, npm packages via a licence checker, and every model in `models.yaml` against its Hugging Face card or release page. Allowed: MIT, BSD, Apache-2.0, ISC, PSF, Unlicense, zlib, CC-BY-4.0, CC0, SIL OFL (fonts); MPL-2.0 dev-only; LGPL only for explicitly listed, dynamically loaded libraries (e.g. libsndfile). Anything non-commercial, AGPL, GPL without exception, OpenRAIL or custom fails unless listed with a `DECISIONS.md` reference. The gate also searches the native binaries Python packages install for GPL libraries marked in the policy; it finds only libraries it has markers for.
 
 ### 9.3 Public repository rules (D20)
 
@@ -1382,7 +1382,7 @@ Checked against PyPI, Hugging Face, GitHub and vendor docs. Re-verify before rel
 - PyAudioWPatch 0.2.12.8 — Apache-2.0, bundles PortAudio; Windows cp312 wheels; import as `pyaudiowpatch`.
 - SoundCard 0.4.6 — BSD-3; Windows loopback works but has quirks.
 - livekit `rtc.AudioProcessingModule` (livekit 1.1.20) — Apache-2.0; WebRTC AEC/NS/AGC; needs exact 10 ms frames and `set_stream_delay_ms`. `pywebrtc-audio` 0.2.0 exists but is young and its vendored AEC3 licence is unclear.
-- sherpa-onnx 1.13.8 — Apache-2.0; supports Parakeet TDT v3 int8, Qwen3-ASR 0.6B int8, open-vocabulary KWS, WeSpeaker/3D-Speaker embeddings. Windows CUDA wheel is CUDA 12; Blackwell not documented.
+- sherpa-onnx 2.0.4 (2026-12-29) — Apache-2.0. 1.x links espeak-ng (GPL-3.0) into its binaries whatever the wheel says; 2.0.0 removed it, so never pin below 2. Parakeet TDT v3 int8 and Silero VAD give the same results as on 1.13.8. Checked on 1.13.8 only: Qwen3-ASR 0.6B int8, open-vocabulary KWS, WeSpeaker/3D-Speaker embeddings; the Windows CUDA wheel is CUDA 12, Blackwell not documented.
 - pyannote.audio 4.0.7 — MIT; needs torch ≥ 2.8 and torchcodec (FFmpeg 4–7 shared DLLs — use an LGPL FFmpeg build or pass waveforms in memory). Set `PYANNOTE_METRICS_ENABLED=0`.
 - PyTorch 2.14 — Windows cp312 wheels for cu126/cu130/cu132; use **cu130** for Blackwell (cu126 lacks sm_120).
 - onnxruntime-gpu 1.30 — built with CUDA 13.
