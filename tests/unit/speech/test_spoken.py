@@ -202,3 +202,76 @@ def test_long_text_is_fast(unit: str) -> None:
     spoken(written)
     spoken(written + "x")
     assert time.perf_counter() - started < 1.0
+
+
+CITATION_FORMS = [
+    "3",
+    "m:2",
+    "m1:12",
+    "u:3",
+    "u1:2",
+    "d:1",
+    "n:3",
+    "w:1",
+    "u:a-b",
+    "u12",
+    "user",
+    "user.3",
+    "n.3",
+    "d.1",
+    "g",
+]
+
+
+@pytest.mark.parametrize("opening", ["[", "("])
+@pytest.mark.parametrize("separator", [",", ", ", ";"])
+@pytest.mark.parametrize("form", CITATION_FORMS)
+def test_an_unclosed_citation_list_is_fast(opening: str, separator: str, form: str) -> None:
+    written = opening + (form + separator) * 5000
+    started = time.perf_counter()
+    spoken(written)
+    assert time.perf_counter() - started < 1.0
+
+
+# the worst case of each pattern that repeats or looks ahead
+@pytest.mark.parametrize(
+    ("head", "unit"),
+    [
+        ("", "["),
+        ("", "[u:3,"),
+        ("", "(m:2,"),
+        ("", "[u:3, u:3 "),
+        ("1", ",11"),
+        ("\N{INDIAN RUPEE SIGN}1", ",11"),
+        ("", "1,11,111,"),
+        ("", "1,111,11"),
+        ("", "[](()"),
+        ("[](", "[]()"),
+        ("[](", "()"),
+        ("", "> "),
+        ("a" + "*" * 10_000 + "\n", "---\n"),
+        ("", "\n "),
+        ("in 1999", " to 1999"),
+        ("a", ",;:"),
+    ],
+)
+def test_worst_cases_are_fast(head: str, unit: str) -> None:
+    written = head + unit * ((20_000 - len(head)) // len(unit))
+    started = time.perf_counter()
+    spoken(written)
+    spoken(written + "x")
+    assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize(
+    ("written", "said"),
+    [
+        ("Done [u:3,u:4; u1:2].", "Done."),
+        ("Kept [u:3abc].", "Kept."),
+        ("> > quoted", "quoted"),
+        ("\N{INDIAN RUPEE SIGN}1,50,00,000", "fifteen million rupees"),
+        ("1,50,000 people", "one hundred and fifty thousand people"),
+    ],
+)
+def test_what_the_faster_patterns_still_say(written: str, said: str) -> None:
+    assert spoken(written) == said

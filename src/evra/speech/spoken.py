@@ -208,8 +208,15 @@ def _links(text: str) -> str:
 
 # Step: citations. "[3]", "[m1:12]", "[u:3, user]" and "(m:2)" are marks, not words.
 
-_CITED = r"(?:\d{1,3}|[mu]\d{0,6}:\d{1,9}|[udnw]:[\w-]+|u\d+|user(?:\.\d+)?|[nd]\.\d+|g)"
-_CITATION = re.compile(rf"\[{_CITED}(?: ?[,;] ?{_CITED})*\]|\((?:m|d):\d+(?: ?, ?(?:m|d):\d+)*\)")
+# No two alternatives read the same text, and an item once read is never read another way: with
+# either fault a long unclosed list takes exponential time.
+_CITED = (
+    r"(?>\d{1,3}|m\d{0,6}:\d{1,9}|u\d{1,6}:\d{1,9}|[udnw]:[\w-]+|u\d+"
+    r"|user(?:\.\d+)?|[nd]\.\d+|g)"
+)
+_CITATION = re.compile(
+    rf"\[{_CITED}(?>(?: ?[,;] ?{_CITED}))*+\]|\((?>[md]:\d+)(?>(?: ?, ?[md]:\d+))*+\)"
+)
 
 
 def _citations(text: str) -> str:
@@ -224,30 +231,35 @@ _MARKER = re.compile(r"(?:#{1,6} |[-*+\N{BULLET}] (?:\[[ xX]\] ?)?|\d{1,3}[.)] )
 
 def _lines(text: str) -> str:
     lines: list[str] = []
+    unended = False  # whether the last line may still need its full stop
 
     def end_sentence() -> None:
-        last = lines[-1].rstrip("*_` ") if lines else ""
-        if last and last[-1] not in ".!?:;,":
-            lines[-1] += "."
+        nonlocal unended
+        if unended:
+            last = lines[-1].rstrip("*_` ")
+            if last and last[-1] not in ".!?:;,":
+                lines[-1] += "."
+            unended = False
 
     for raw in text.split("\n"):
-        line = raw.strip()
-        while line.startswith(">"):
-            line = line[1:].lstrip()
+        line = raw.strip().lstrip("> ")  # quote marks
         marker = _MARKER.match(line)
         if not line or _RULE.fullmatch(line):
             end_sentence()
-        elif marker:
-            end_sentence()
-            lines.append(line[marker.end() :].rstrip("# "))
-            end_sentence()
+            continue
+        item = True
+        if marker:
+            line = line[marker.end() :].rstrip("# ")
         elif line.startswith("|"):
-            end_sentence()
-            cells = (cell.strip() for cell in line.split("|"))
-            lines.append(", ".join(cell for cell in cells if cell))
-            end_sentence()
+            line = ", ".join(cell for cell in (c.strip() for c in line.split("|")) if cell)
         else:
-            lines.append(line)
+            item = False
+        if item:
+            end_sentence()
+        lines.append(line)
+        unended = True
+        if item:
+            end_sentence()
     return " ".join(lines)
 
 
@@ -317,8 +329,13 @@ _CURRENCIES = {
 }
 _SMALL_COINS = {"$": ("cent", "cents"), "€": ("cent", "cents"), "£": ("penny", "pence")}
 _MAGNITUDES = {"k": "thousand", "m": "million", "bn": "billion"}
-_AMOUNT = r"\d+(?:(?:,\d\d(?=,))*,\d{3}(?!\d))*(?:\.\d+)?"
-
+# Digits with thousands commas, or lakhs ("1,50,000"). The lakh form is looked for only where a
+# number starts: looked for at every group, "1,11,11,11" would be rescanned from each one.
+_GROUPED = (
+    r"(?:(?<![\d,])\d{1,2}(?:,\d\d(?=,))++,\d{3}(?!\d)(?:,\d{3}(?!\d))*+"
+    r"|\d+(?:,\d{3}(?!\d))*+)"
+)
+_AMOUNT = _GROUPED + r"(?:\.\d+)?"
 _MONEY = re.compile(
     rf"([$£€₹]) ?({_AMOUNT})(?: ?[-\N{{EN DASH}}] ?[$£€₹]? ?({_AMOUNT}))?"
     r"(?: ?(thousand|million|billion|trillion|bn|k|m)(?![A-Za-z]))?"
@@ -508,7 +525,7 @@ def _signs(text: str) -> str:
 
 _GLUED = re.compile(r"(?<=[^\W\d_])-?(?=\d)|(?<=\d)(?=[^\W\d_])")
 _POINT = re.compile(r"(?<![\w.])\.(\d+)")
-_NUMBER = re.compile(r"\d+(?:(?:,\d\d(?=,))*,\d{3}(?!\d))*(?:\.\d+)*")
+_NUMBER = re.compile(_GROUPED + r"(?:\.\d+)*")
 
 
 def _numbers(text: str) -> str:
