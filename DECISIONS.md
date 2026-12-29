@@ -1455,3 +1455,20 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A piece of speech can still come back with no words, now slightly more often, and nothing tells the owner (BACKLOG).
   - Installs already on 1.13.8 change with the next `uv sync`. The speech models are the same files.
   - Speaking (Phase 3) can use sherpa-onnx's voices without bringing espeak-ng back. Some of them read English from word lists on 2.x and skip words the list lacks (upstream issue 4139), which matters when a voice is chosen.
+
+## D18 changed: Solo becomes Talk, inside the Assistant (2026-12-29)
+- **Context:** D18 made Solo a mode of its own, a voice conversation always saved as a note. Three designs were offered: a Solo page, a mic and speaker button on the Assistant, and a page that can be talked over. The owner replaced all three.
+- **Evidence** (this PC, gemma4:12b generating, one run):
+  - From text to first sound: Pocket 0.59 s median, 0.83 s worst; Kokoro 1.35 s and 3.24 s.
+  - Pocket dropped no words but misreads decimals and times written in digits. Kokoro silently skips words its list lacks, among them "makes", "wants", "that's", "decisions" and all digits.
+- **Decision (the owner's):**
+  - A Talk button in the Assistant opens a voice view in the same chat, so typing and talking are one conversation. Talk follows the General / My meetings switch, and a setting says which one it starts in (General by default).
+  - Hands-free, with the microphone ignored while Evra speaks for now, and a key or button to cut it off. The view shows listening, thinking or speaking. The microphone is never on unless the owner started it.
+  - Talk has instructions of its own: a thinking partner with short spoken replies that asks and pushes back.
+  - The note is optional. Evra's suggestions never become the owner's decisions or promises unless they agreed.
+  - The voice is chosen in Settings, each with a play button. Pocket is the engine; Kokoro is an optional download to try.
+- **Consequences:**
+  - `solo` stays the mode of the note a talk leaves; it is not a choice at Record.
+  - Kokoro was not on BUILD.md's Appendix V list. It is Apache-2.0, but its word list still has to pass the licence gate, and the `espeak-ng-data` in its archive must never be unpacked or shipped.
+  - Talking over Evra needs echo cancellation and stays in BACKLOG.
+  - How it is built: `docs/superpowers/specs/2026-12-29-talk-design.md`, waiting for approval. No code before that.

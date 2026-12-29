@@ -90,7 +90,7 @@ Change none of these without a `DECISIONS.md` entry.
 | D15 | Live transcript | Live transcript panel during meetings, on by default, toggleable | 2026-09-24 |
 | D16 | Note delivery | Transcript shown immediately; note appears once, complete with speaker names, after visible stage progress (no draft-then-replace) | 2026-09-24 |
 | D17 | Embeddings | Qwen3-Embedding-0.6B through **Ollama** (`qwen3-embedding:0.6b`, `/api/embed`), used for the meaning check (§7.5), note alignment (§7.2) and long-call asking (§7.9) in Phase 1, and search (Phase 2) (changed 2026-11-26 from the torch worker, DECISIONS) | 2026-09-24 |
-| D18 | Modes | **1:1** (default, main use case, fastest path), **Meeting** (full pipeline) in Phase 1; **Solo** (voice conversation with Evra as a thinking partner) as the first Phase 3 deliverable | 2026-09-24 |
+| D18 | Modes | **1:1** (default, main use case, fastest path), **Meeting** (full pipeline) in Phase 1; **Solo** as the first Phase 3 deliverable: since 2026-12-29 it is **Talk**, a voice conversation inside the Assistant, whose note is optional and has mode `solo` (DECISIONS, "Solo becomes Talk, inside the Assistant") | 2026-09-24 |
 | D19 | Visual style | "Steno pad" (replaced "Quiet paper", see DECISIONS), all one green since 2026-11-26 (DECISIONS "D19 refined"): pale green pad, deeper green rail, deep green rule, green-black ink; Sofia Sans Extra Condensed + Libre Franklin; the note as point · timed rule · quoted line; light/dark; Ctrl+K palette | 2026-11-10 |
 | D20 | Repository | Public GitHub repo; no private data, secrets or weights committed; gitleaks; Windows CI from the start (§9.3–9.4) | 2026-09-24 |
 | D21 | Code licence | Evra's own code under **FSL-1.1-ALv2** (`LICENSE.md`): source-available, no competing commercial use, each release becomes Apache-2.0 after two years | 2026-09-24 |
@@ -108,7 +108,7 @@ Change none of these without a `DECISIONS.md` entry.
 | --- | --- | --- |
 | **1. Core notes (Windows)** | 1:1 and Meeting modes; two-channel capture, echo cancellation, voice activity detection, transcription, speaker separation + owner voice recognition, timestamped notepad, cited note from local LLM, edit and regenerate; **asking one finished meeting** questions, answered as cited, checked points (§7.9); **who each 1:1 was with** (§6.5), every **open promise** across the 1:1s on one page (§7.10); the **Assistant** (§7.12): a local chat over every meeting, with **questions across meetings** (Q5) and, in its step 2, the transcript search they need (S3), Catch me up (the prep brief, §7.11) among its answers, and a General mode for everything else (DECISIONS 2026-12-01) | Spec agreed |
 | 2. Knowledge | Document/PDF import: PDF, Word, PowerPoint, Markdown and text files on a Documents page, searched by words and meaning, with My meetings answers citing their passages (`docs/superpowers/specs/2026-12-12-knowledge-documents-design.md`; questions across meetings and transcript search moved into Phase 1 with the Assistant, DECISIONS 2026-12-01, "Questions across meetings join Phase 1") | Built on branch `knowledge`, not merged |
-| 3. Evra Live | **First: Solo mode** (voice conversation with Evra as a thinking partner — proves the speech → LLM → TTS loop). Then: wake phrase in meetings, answers from meetings + documents + web + LLM (including questions about the meeting still being recorded), high-quality TTS, on-screen overlay | Later |
+| 3. Evra Live | **First: Talk** (Solo mode, inside the Assistant: a voice conversation with Evra as a thinking partner; proves the speech → LLM → TTS loop). Then: wake phrase in meetings, answers from meetings + documents + web + LLM (including questions about the meeting still being recorded), high-quality TTS, on-screen overlay | Later |
 | 4. Meet bot | Joins when admitted, speaks answers into the call as an SME agent | Later |
 | 5+ | Languages, paid LLMs, macOS/Linux, packaging and updates | Backlog |
 
@@ -443,7 +443,7 @@ Chosen when recording starts, next to the situation picker. The mode tells the p
 | --- | --- | --- | --- | --- |
 | **1:1** (default, main use case) | Owner + one other person | Call situations: **no diarization** (mic = owner, system = other person), identity only for naming the other person. In person: diarization with `num_speakers = 2` | `one_on_one` | 1 |
 | **Meeting** | Group | Full pipeline (§6) | `general` | 1 |
-| **Solo** | Owner talking with Evra as a thinking partner | Speech → LLM → **voice reply** conversation loop; saved as a note. No diarization, no wake phrase, no disclosure policy | `solo` | **3 (first Live deliverable)** |
+| **Solo** | Owner talking with Evra as a thinking partner | **Talk**, in an Assistant chat, not chosen at Record: speech → LLM → **voice reply**; its note is optional. No diarization, no wake phrase, no disclosure policy | `solo` | **3 (first Live deliverable)** |
 
 - 1:1 is the most-tuned and most-tested path; its targets are in §9.
 - Later (backlog): suggest a mode switch when more voices are detected than the mode expects.
