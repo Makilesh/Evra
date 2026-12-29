@@ -4,140 +4,25 @@
 later one removes, and whatever reads a number must run before the plain numbers become words.
 
 Text can be long, so no pattern may backtrack badly: a pattern that starts with digits is
-anchored to the start of its run, and none starts with an optional run of spaces.
+anchored to the start of its run, and none starts with an optional run of spaces. The steps for
+numbers with a meaning are in `money` and `dates`, their words in `number_words`.
+
+Known and left alone:
+- thousands grouped by spaces ("10 000") are read as two numbers;
+- some phone shapes, such as "(02) 9999 1234", are read as numbers;
+- a bracketed index ("list[0]") is taken for a citation.
 """
 
 from __future__ import annotations
 
+import html
 import re
 import unicodedata
 from collections.abc import Callable
 
-_ONES = [
-    "zero",
-    "one",
-    "two",
-    "three",
-    "four",
-    "five",
-    "six",
-    "seven",
-    "eight",
-    "nine",
-    "ten",
-    "eleven",
-    "twelve",
-    "thirteen",
-    "fourteen",
-    "fifteen",
-    "sixteen",
-    "seventeen",
-    "eighteen",
-    "nineteen",
-]
-_TENS = ["-", "-", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
-_SCALES = ((1_000_000_000, "billion"), (1_000_000, "million"), (1_000, "thousand"))
-_LONGEST = 12  # digits: a longer whole number is read digit by digit
-_IRREGULAR_ORDINALS = {
-    "one": "first",
-    "two": "second",
-    "three": "third",
-    "five": "fifth",
-    "eight": "eighth",
-    "nine": "ninth",
-    "twelve": "twelfth",
-}
-_MONTHS = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-]
-_MONTH = "|".join(
-    [
-        *_MONTHS,
-        *["Jan", "Feb", "Mar", "Apr", "Jun", "Jul", "Aug", "Sept", "Sep", "Oct", "Nov", "Dec"],
-    ]
-)
-
-
-def _under_thousand(value: int) -> str:
-    hundreds, rest = divmod(value, 100)
-    words = [f"{_ONES[hundreds]} hundred"] if hundreds else []
-    if rest or not words:
-        if rest < 20:
-            last = _ONES[rest]
-        else:
-            tens, ones = divmod(rest, 10)
-            last = f"{_TENS[tens]}-{_ONES[ones]}" if ones else _TENS[tens]
-        words += ["and", last] if words else [last]
-    return " ".join(words)
-
-
-def _cardinal(value: int) -> str:
-    words: list[str] = []
-    for size, name in _SCALES:
-        count, value = divmod(value, size)
-        if count:
-            words.append(f"{_under_thousand(count)} {name}")
-    if value or not words:
-        if words and value < 100:
-            words.append("and")
-        words.append(_under_thousand(value))
-    return " ".join(words)
-
-
-def _digit_by_digit(digits: str) -> str:
-    return " ".join(_ONES[int(d)] for d in digits if d.isdigit())
-
-
-def _whole(text: str) -> str:
-    """A run of digits, with or without thousands commas."""
-    digits = text.replace(",", "")
-    if len(digits) > _LONGEST or (len(digits) > 1 and digits.startswith("0")):
-        return _digit_by_digit(digits)
-    return _cardinal(int(digits))
-
-
-def _number(text: str) -> str:
-    """A whole number, a decimal ("2.4") or a version ("1.2.3")."""
-    first, *rest = text.split(".")
-    if len(rest) == 1:
-        return f"{_whole(first)} point {_digit_by_digit(rest[0])}"
-    return " point ".join(_whole(part) for part in (first, *rest))
-
-
-def _ordinal(text: str) -> str:
-    words = _whole(text)
-    cut = max(words.rfind(" "), words.rfind("-")) + 1
-    last = words[cut:]
-    if last in _IRREGULAR_ORDINALS:
-        last = _IRREGULAR_ORDINALS[last]
-    elif last.endswith("y"):
-        last = f"{last[:-1]}ieth"
-    else:
-        last = f"{last}th"
-    return words[:cut] + last
-
-
-def _year(value: int) -> str:
-    century, rest = divmod(value, 100)
-    if value % 1000 < 10:
-        thousands = f"{_ONES[value // 1000]} thousand"
-        return f"{thousands} and {_ONES[rest]}" if rest else thousands
-    if not rest:
-        return f"{_cardinal(century)} hundred"
-    tail = f"oh {_ONES[rest]}" if rest < 10 else _cardinal(rest)
-    return f"{_cardinal(century)} {tail}"
-
+from evra.speech.dates import dates, decades, times, years
+from evra.speech.money import measures, money
+from evra.speech.number_words import GROUPED, apart, digit_by_digit, number, ordinal
 
 # Step: characters. Every digit of any script becomes 0-9, so later steps see only those.
 
@@ -153,7 +38,14 @@ _FRACTIONS = {
 _POWERS = {"\N{SUPERSCRIPT TWO}": " squared", "\N{SUPERSCRIPT THREE}": " cubed"}
 
 
+# the length is bounded: a number of thousands of digits would make `html.unescape` raise
+_ENTITY = re.compile(r"&(?:#\d{1,7}|#[xX][\da-fA-F]{1,6}|[A-Za-z][A-Za-z\d]{1,31});")
+# hyphen, non-breaking hyphen, figure dash, minus sign
+_HYPHENS = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2212", "-"))
+
+
 def _characters(text: str) -> str:
+    text = _ENTITY.sub(lambda m: html.unescape(m[0]), text).translate(_HYPHENS)
     out: list[str] = []
     previous = ""
     for char in text.replace("\r\n", "\n").replace("\r", "\n"):
@@ -184,7 +76,8 @@ def _code(text: str) -> str:
         if fence:
             if start == fence:
                 fence = ""
-        elif start in ("```", "~~~"):
+        # backticks further along the line make it inline code, not a fence
+        elif start == "~~~" or (start == "```" and "`" not in line.lstrip().lstrip("`")):
             fence = start
             kept.append("")
         else:
@@ -229,6 +122,10 @@ _RULE = re.compile(r"[-*_=|: ]+")
 _MARKER = re.compile(r"(?:#{1,6} |[-*+\N{BULLET}] (?:\[[ xX]\] ?)?|\d{1,3}[.)] )")
 
 
+# ">" opens a quote unless a number follows it straight away, when it means "more than"
+_QUOTE = re.compile(r"(?:>(?!=?[$£€₹¥~+-]?\.?\d) *+)++")
+
+
 def _lines(text: str) -> str:
     lines: list[str] = []
     unended = False  # whether the last line may still need its full stop
@@ -242,7 +139,10 @@ def _lines(text: str) -> str:
             unended = False
 
     for raw in text.split("\n"):
-        line = raw.strip().lstrip("> ")  # quote marks
+        line = raw.strip()
+        quote = _QUOTE.match(line)
+        if quote:
+            line = line[quote.end() :]
         marker = _MARKER.match(line)
         if not line or _RULE.fullmatch(line):
             end_sentence()
@@ -273,23 +173,48 @@ def _emphasis(text: str) -> str:
     return text.replace("*", "").replace("`", "").replace("~~", "").replace("_", " ")
 
 
-# Step: dates written as 2026-12-29.
+# Step: marks. Comparisons, arrows and the other signs that change what the numbers mean, before
+# anything turns those numbers into words.
 
-_ISO_DATE = re.compile(r"(?<![\d-])((?:19|20)\d\d)-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![\d-])")
+_COMPARISONS = {"<": "less than", ">": "more than", "<=": "at most", ">=": "at least"}
+_MARKS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(pattern), words)
+    for pattern, words in (
+        (r"->|=>|[\u2192\u21d2]", " to "),
+        ("\u2264", " at most "),
+        ("\u2265", " at least "),
+        (r"\bC\+\+", "C plus plus"),
+        (r"\b([CF])#(?!\w)", r"\1 sharp"),
+        # between two single letters: "x<y". Anything longer may be a tag
+        (r"(?<![^\s(])([A-Za-z]) ?< ?(?=[A-Za-z](?![A-Za-z>]))", r"\1 less than "),
+        (r"(?<![^\s(])([A-Za-z]) ?> ?(?=[A-Za-z](?![A-Za-z>]))", r"\1 more than "),
+        (r"[~\u2248] ?(?=[$£€₹¥]?\.?\d)", "about "),
+        ("\u00f7", " divided by "),
+        (r"(?<=\w)\^(?=-?\d)", " to the power of "),
+        (r"(?<=\d)x(?![A-Za-z\d])", " times"),
+        # spaces on both sides of a plain hyphen: a subtraction, not a range
+        (
+            r"(?:(?<=[\d%])|(?<=\d[kKMm])|(?<=\d[bmt]n)) - (?=(?:US|CA|A)?[$£€₹¥]?\.?\d)",
+            " minus ",
+        ),
+    )
+)
+_COMPARISON = re.compile(r"(?<![<>=-])([<>]=?) ?(?=(?:US|CA|A)?[-$£€₹¥]?\.?\d)")
+_OR_MORE = re.compile(rf"(?<![\d.$£€₹¥])(?<!\d,)({GROUPED}(?:\.\d+)?)(%|[kKM])?\+(?![+\d]| ?\d)")
 
 
-def _dates(text: str) -> str:
-    def date(match: re.Match[str]) -> str:
-        month = _MONTHS[int(match[2]) - 1]
-        return f"{month} {_ordinal(str(int(match[3])))}, {_year(int(match[1]))}"
-
-    return _ISO_DATE.sub(date, text)
+def _marks(text: str) -> str:
+    text = _COMPARISON.sub(lambda m: f" {_COMPARISONS[m[1]]} ", text)
+    for pattern, words in _MARKS:
+        text = pattern.sub(words, text)
+    return _OR_MORE.sub(lambda m: apart(m, f"more than {m[1]}{m[2] or ''}"), text)
 
 
 # Step: phone numbers, read digit by digit with a pause between the groups.
 
 _DIGIT_GROUPS = re.compile(r"(?<![\d.,])\+?\d+(?:[ -]\d+)*")
 _LOCAL_PHONE = re.compile(r"\d{3}-\d{4}")
+_A_YEAR = re.compile(r"(?:19|20)\d\d")
 
 
 def _phones(text: str) -> str:
@@ -298,13 +223,15 @@ def _phones(text: str) -> str:
         plus = found.startswith("+")
         groups = re.split("[ -]", found.lstrip("+"))
         total = sum(map(len, groups))
+        if all(_A_YEAR.fullmatch(group) for group in groups):
+            return found
         if not (
             ((plus or groups[0].startswith("0")) and total >= 8)
             or (len(groups) >= 3 and total >= 9)
             or _LOCAL_PHONE.fullmatch(found)
         ):
             return found
-        said = ", ".join(_digit_by_digit(group) for group in groups)
+        said = ", ".join(digit_by_digit(group) for group in groups)
         return f"plus {said}" if plus else said
 
     return _DIGIT_GROUPS.sub(phone, text)
@@ -312,188 +239,66 @@ def _phones(text: str) -> str:
 
 # Step: minus.
 
-_MINUS = re.compile(r"(?<![\w.%)])[-\N{MINUS SIGN}](?=[$£€₹]?\.?\d)")
+_MINUS = re.compile(r"(?<![\w.%)$£€₹¥])-(?=(?:US|CA|A)?[$£€₹¥]?\.?\d)")
 
 
 def _minus(text: str) -> str:
     return _MINUS.sub("minus ", text)
 
 
-# Step: money. The unit follows the amount, and a range names it once.
-
-_CURRENCIES = {
-    "$": ("dollar", "dollars"),
-    "£": ("pound", "pounds"),
-    "€": ("euro", "euros"),
-    "₹": ("rupee", "rupees"),
-}
-_SMALL_COINS = {"$": ("cent", "cents"), "€": ("cent", "cents"), "£": ("penny", "pence")}
-_MAGNITUDES = {"k": "thousand", "m": "million", "bn": "billion"}
-# Digits with thousands commas, or lakhs ("1,50,000"). The lakh form is looked for only where a
-# number starts: looked for at every group, "1,11,11,11" would be rescanned from each one.
-_GROUPED = (
-    r"(?:(?<![\d,])\d{1,2}(?:,\d\d(?=,))++,\d{3}(?!\d)(?:,\d{3}(?!\d))*+"
-    r"|\d+(?:,\d{3}(?!\d))*+)"
-)
-_AMOUNT = _GROUPED + r"(?:\.\d+)?"
-_MONEY = re.compile(
-    rf"([$£€₹]) ?({_AMOUNT})(?: ?[-\N{{EN DASH}}] ?[$£€₹]? ?({_AMOUNT}))?"
-    r"(?: ?(thousand|million|billion|trillion|bn|k|m)(?![A-Za-z]))?"
-)
-_MONEY_AFTER = re.compile(rf"(?<![\d,.])({_AMOUNT}) ?([$£€₹])(?! ?\d)")
-
-
-def _money(text: str) -> str:
-    def money(match: re.Match[str]) -> str:
-        symbol, amount, upper, scale = match.groups()
-        one, many = _CURRENCIES[symbol]
-        scale = _MAGNITUDES.get(scale, scale)
-        if upper:
-            middle = f" {scale}" if scale else ""
-            return f"{_number(amount)} to {_number(upper)}{middle} {many}"
-        if scale:
-            return f"{_number(amount)} {scale} {many}"
-        whole, _, cents = amount.partition(".")
-        if len(cents) not in (0, 2):
-            return f"{_number(amount)} {many}"
-        unit = one if whole == "1" else many
-        if cents in ("", "00"):
-            return f"{_whole(whole)} {unit}"
-        small = str(int(cents))
-        if whole == "0" and symbol in _SMALL_COINS:
-            return f"{_whole(small)} {_SMALL_COINS[symbol][small != '1']}"
-        tail = f"oh {_whole(small)}" if int(cents) < 10 else _whole(small)
-        return f"{_whole(whole)} {unit} {tail}"
-
-    def after(match: re.Match[str]) -> str:
-        one, many = _CURRENCIES[match[2]]
-        return f"{_number(match[1])} {one if match[1] == '1' else many}"
-
-    return _MONEY_AFTER.sub(after, _MONEY.sub(money, text))
-
-
-# Step: years and decades, which are said in pairs.
-
-_DECADE = re.compile(r"(?<![\d,.])['\N{RIGHT SINGLE QUOTATION MARK}]?(\d{4}|\d{2})'?s(?![A-Za-z])")
-_YEAR = r"(?:1[1-9]\d\d|20\d\d)"
-_DATED = re.compile(
-    rf"\b((?:(?i:in|since|by|from|until|of|during) )"
-    rf"|(?:{_MONTH}|Q[1-4])\.?,? (?:\d{{1,2}}(?:st|nd|rd|th)?,? )?)"
-    rf"({_YEAR}(?![\d]|[.,]\d)(?:(?: to | and | or | ?[-\N{{EN DASH}}] ?){_YEAR}(?![\d]|[.,]\d))*)"
-)
-_YEAR_SPAN = re.compile(
-    r"(?<![\d,.$£€₹])((?:19|20)\d\d)[-\N{EN DASH}]((?:19|20)\d\d)(?![\d]|[.,]\d)"
-)
-_COUNTED = re.compile(
-    r" (?:people|persons?|users|customers|employees|members|votes|words|items|meetings|calls"
-    r"|emails|messages|files|documents|records|pages|rows|lines|units|orders|tickets|copies"
-    r"|points|times|seconds|minutes|hours|days|weeks|months|years|dollars|pounds|euros|rupees"
-    r"|miles|metres|meters|kilometres|kilometers|km|kg|percent|%)(?![A-Za-z])"
-)
-
-
-def _decade(match: re.Match[str]) -> str:
-    value = int(match[1])
-    century, rest = divmod(value, 100)
-    if len(match[1]) == 4 and not rest:
-        if value % 1000 == 0:
-            return f"{_cardinal(value // 1000)} thousands"
-        return f"{_cardinal(century)} hundreds"
-    if rest % 10 or not rest:
-        return match[0]
-    tens = "tens" if rest == 10 else f"{_TENS[rest // 10][:-1]}ies"
-    return f"{_cardinal(century)} {tens}" if len(match[1]) == 4 else tens
-
-
-def _years(text: str) -> str:
-    def dated(match: re.Match[str]) -> str:
-        if _COUNTED.match(match.string, match.end()):
-            return match[0]
-        years = re.sub(r" ?[-\N{EN DASH}] ?", " to ", match[2])
-        return match[1] + re.sub(r"\d{4}", lambda y: _year(int(y[0])), years)
-
-    def span(match: re.Match[str]) -> str:
-        first, last = int(match[1]), int(match[2])
-        if first >= last:
-            return match[0]
-        return f"{_year(first)} to {_year(last)}"
-
-    return _YEAR_SPAN.sub(span, _DATED.sub(dated, _DECADE.sub(_decade, text)))
-
-
 # Step: ranges. "2-3" and "5pm-6pm" are "to".
 
-_RANGE = re.compile(r"(?:(?<=\d)|(?<=[ap]m)|(?<=%)) ?[-\N{EN DASH}] ?(?=[$£€₹]?\d)")
+_RANGE = re.compile(
+    r"(?:(?<=\d)|(?<=[ap]m)|(?<=%)|(?<=\d[kKMmhs])|(?<=\dmin)"
+    r"|(?<=\d(?:kg|km|cm|mm|ms|mn|bn|tn|KB|MB|GB|TB)))"
+    r" ?[-\N{EN DASH}] ?(?=[$£€₹¥]?\d)"
+)
+_QUARTERS = re.compile(r"\b(Q[1-4]) ?[-\N{EN DASH}] ?(?=Q[1-4])")
 
 
 def _ranges(text: str) -> str:
-    return _RANGE.sub(" to ", text)
-
-
-# Step: times of day.
-
-_HALF = r"[AaPp]\.?[Mm](?![A-Za-z])\.?"
-_CLOCK = re.compile(rf"(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?!\d)( ?{_HALF})?")
-_HOUR = re.compile(rf"(?<![\d.:,])(1[0-2]|0?[1-9])( ?{_HALF})")
-
-
-def _half(match: re.Match[str], written: str) -> str:
-    """ "p m", keeping the full stop when "p.m." also ended the sentence."""
-    rest = match.string[match.end() : match.end() + 2]
-    ends = written.endswith(".") and (not rest or (rest[0] == " " and rest[1:].isupper()))
-    return f" {written.strip()[0].lower()} m{'.' if ends else ''}"
-
-
-def _times(text: str) -> str:
-    def clock(match: re.Match[str]) -> str:
-        hour, minute = int(match[1]), int(match[2])
-        half = match[3]
-        said = _cardinal(hour)
-        if minute:
-            said += f" oh {_ONES[minute]}" if minute < 10 else f" {_cardinal(minute)}"
-        elif not half:
-            if hour == 0:
-                return "midnight"
-            said += " o'clock" if hour <= 12 else " hundred"
-        return said + (_half(match, half) if half else "")
-
-    def bare_hour(match: re.Match[str]) -> str:
-        return _cardinal(int(match[1])) + _half(match, match[2])
-
-    return _HOUR.sub(bare_hour, _CLOCK.sub(clock, text))
+    return _RANGE.sub(" to ", _QUARTERS.sub(r"\1 to ", text))
 
 
 # Step: units written as signs.
 
-_UNITS = (
-    ("%", " percent"),
-    ("\N{DEGREE SIGN}C", " degrees Celsius"),
-    ("\N{DEGREE SIGN}F", " degrees Fahrenheit"),
-    ("\N{DEGREE SIGN}", " degrees"),
-)
+_UNITS = {
+    "%": "percent",
+    "\N{DEGREE SIGN}C": "degrees Celsius",
+    "\N{DEGREE SIGN}F": "degrees Fahrenheit",
+    "\N{DEGREE SIGN}": "degrees",
+}
+_UNIT_SIGN = re.compile("%|\N{DEGREE SIGN}[CF]?")
 
 
 def _units(text: str) -> str:
-    for sign, words in _UNITS:
-        text = text.replace(sign, words)
-    return text
+    return _UNIT_SIGN.sub(lambda m: apart(m, _UNITS[m[0]]), text)
 
 
 # Step: ordinals and fractions.
 
 _ORDINAL = re.compile(r"(?<![\d,.])(\d+(?:,\d{3}(?!\d))*)(?:st|nd|rd|th)\b")
-_SAID_FRACTIONS = {"1/2": "a half", "1/4": "a quarter", "3/4": "three quarters"}
-_FRACTION = re.compile(r"(?<![\d/.])(?:1/2|1/4|3/4)(?![\d/]|\.\d)")
+_FRACTION_WORDS = {
+    "1/2": ("a half", "a half"),  # alone, and after a whole number
+    "1/3": ("one third", "a third"),
+    "2/3": ("two thirds", "two thirds"),
+    "1/4": ("a quarter", "a quarter"),
+    "3/4": ("three quarters", "three quarters"),
+}
+_NAMED = "|".join(_FRACTION_WORDS)
+_MIXED = re.compile(rf"(?<![\d/.,])(\d+) ({_NAMED})(?![\d/]|\.\d)")
+_FRACTION = re.compile(rf"(?<![\d/.])(?:{_NAMED})(?![\d/]|\.\d)")
 
 
 def _ordinals(text: str) -> str:
-    return _ORDINAL.sub(lambda m: _ordinal(m[1]), text)
+    return _ORDINAL.sub(lambda m: ordinal(m[1]), text)
 
 
 def _fractions(text: str) -> str:
     text = text.replace("24/7", "24 7").replace("50/50", "50 50")
-    text = _FRACTION.sub(lambda m: _SAID_FRACTIONS[m[0]], text)
-    text = re.sub(r"(?<=\d)/(?=\d)", " slash ", text)
+    text = _MIXED.sub(lambda m: f"{m[1]} and {_FRACTION_WORDS[m[2]][1]}", text)
+    text = _FRACTION.sub(lambda m: apart(m, _FRACTION_WORDS[m[0]][0]), text)
+    text = re.sub(r"(?<=\d)/(?=\d)", " over ", text)
     return text.replace("/", " ")
 
 
@@ -507,9 +312,6 @@ _SIGNS = tuple(
         (r"=", " equals "),
         (r"\+(?= ?\d)", " plus "),
         (r"#(?=\d)", "number "),
-        (r"~(?=\d)", "about "),
-        (r"(?:(?<=\d)|(?<=\d )) ?<(?= ?\d)", " less than "),
-        (r"(?:(?<=\d)|(?<=\d )) ?>(?= ?\d)", " more than "),
         (r"(?<=\d):(?=\d)", " to "),
     )
 )
@@ -525,13 +327,13 @@ def _signs(text: str) -> str:
 
 _GLUED = re.compile(r"(?<=[^\W\d_])-?(?=\d)|(?<=\d)(?=[^\W\d_])")
 _POINT = re.compile(r"(?<![\w.])\.(\d+)")
-_NUMBER = re.compile(_GROUPED + r"(?:\.\d+)*")
+_NUMBER = re.compile(GROUPED + r"(?:\.\d+)*")
 
 
 def _numbers(text: str) -> str:
     text = _GLUED.sub(" ", text)
-    text = _POINT.sub(lambda m: f"point {_digit_by_digit(m[1])}", text)
-    return _NUMBER.sub(lambda m: _number(m[0]), text)
+    text = _POINT.sub(lambda m: f"point {digit_by_digit(m[1])}", text)
+    return _NUMBER.sub(lambda m: number(m[0]), text)
 
 
 # Step: tidy. Only letters, spaces and the punctuation of speech reach the voice.
@@ -548,7 +350,7 @@ def _tidy(text: str) -> str:
     kept = "".join(
         c if c in _SPOKEN_MARKS or unicodedata.category(c)[0] in "LM" else " " for c in text
     )
-    kept = " ".join(kept.split()).replace("()", "")
+    kept = " ".join(kept.split()).replace("( ", "(").replace(" )", ")").replace("()", "")
     kept = re.sub(r" (?=[.,!?;:](?: |$|[.,!?;:]))", "", " ".join(kept.split()))
     kept = re.sub(r"([.,!?;:])[,;:]+", r"\1", kept)
     kept = re.sub(r"(?<![,;:])[,;:]+(?=[.!?])", "", kept)
@@ -563,15 +365,18 @@ _STEPS: tuple[Callable[[str], str], ...] = (
     _citations,
     _lines,
     _emphasis,
-    _dates,
+    _marks,
+    dates,
     _phones,
     _minus,
-    _money,
-    _years,
+    money,
     _ranges,
-    _times,
+    times,
     _units,
     _ordinals,
+    decades,
+    measures,
+    years,
     _fractions,
     _signs,
     _numbers,

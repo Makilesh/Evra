@@ -1,6 +1,7 @@
 """Written text as words a voice can say."""
 
 import random
+import re
 import time
 import unicodedata
 
@@ -90,9 +91,9 @@ OPEN_CASES = [
     ("1/2 and 3/4", "a half and three quarters"),
     ("2\N{VULGAR FRACTION ONE HALF} hours", "two and a half hours"),
     ("and/or", "and or"),
-    ("5 m\N{SUPERSCRIPT TWO}", "five m squared"),
+    ("5 m\N{SUPERSCRIPT TWO}", "five metres squared"),
     ("#3 on the list", "number three on the list"),
-    ("~5 min", "about five min"),
+    ("~5 min", "about five minutes"),
     ("2 + 2 = 4", "two plus two equals four"),
     ("3 \N{MULTIPLICATION SIGN} 4", "three times four"),
     ("GPT-4", "GPT four"),
@@ -275,3 +276,230 @@ def test_worst_cases_are_fast(head: str, unit: str) -> None:
 )
 def test_what_the_faster_patterns_still_say(written: str, said: str) -> None:
     assert spoken(written) == said
+
+
+# fix round 1: every finding, with the wording asked for
+FINDINGS = [
+    # scales, with and without a currency, on either end of a range
+    ("$1.2M", "one point two million dollars"),
+    ("$2B valuation", "two billion dollars valuation"),
+    ("$400K", "four hundred thousand dollars"),
+    ("$5 Million", "five million dollars"),
+    ("$3tn", "three trillion dollars"),
+    ("$5b", "five billion dollars"),
+    ("Costs \u20ac1.5M", "Costs one point five million euros"),
+    ("\u20b92 crore", "two crore rupees"),
+    ("\u20b91.5 lakh", "one point five lakh rupees"),
+    ("$5k-$10k", "five thousand to ten thousand dollars"),
+    ("$1.5M-2M", "one point five million to two million dollars"),
+    ("1.2M users", "one point two million users"),
+    ("10k users", "ten thousand users"),
+    ("5 bn", "five billion"),
+    ("5 m", "five metres"),
+    ("5m", "five metres"),
+    ("5M", "five million"),
+    ("5mn", "five million"),
+    ("$5m", "five million dollars"),
+    # comparisons with one side
+    ("<200 ms", "less than two hundred milliseconds"),
+    ("uptime >99.9%", "uptime more than ninety-nine point nine percent"),
+    ("\u22655%", "at least five percent"),
+    ("\u226410%", "at most ten percent"),
+    (">=5", "at least five"),
+    ("x<y", "x less than y"),
+    (">5 people", "more than five people"),
+    ("> 5 people", "five people"),
+    (">quoted", "quoted"),
+    # signs
+    ("from 5% \u2192 7%", "from five percent to seven percent"),
+    ("20+ customers", "more than twenty customers"),
+    ("10^6", "ten to the power of six"),
+    ("5 \u00f7 2", "five divided by two"),
+    ("~$200 a month", "about two hundred dollars a month"),
+    ("3x last year", "three times last year"),
+    # other hyphens
+    ("6\u20118 weeks", "six to eight weeks"),
+    ("6\u20108 weeks", "six to eight weeks"),
+    ("6\u20128 weeks", "six to eight weeks"),
+    ("\u22125 degrees", "minus five degrees"),
+    # fractions
+    ("1 1/2 hours", "one and a half hours"),
+    ("1 1/4", "one and a quarter"),
+    ("2/3 of", "two thirds of"),
+    ("1/3", "one third"),
+    ("3/4", "three quarters"),
+    ("7/9", "seven over nine"),
+    # minus and ranges
+    ("10 - 3 = 7", "ten minus three equals seven"),
+    ("15 - 5 is 10", "fifteen minus five is ten"),
+    ("10 \u2013 12", "ten to twelve"),
+    # seconds
+    ("at 1:23:45", "at one twenty-three and forty-five seconds"),
+    ("at 0:05:30", "at five minutes thirty seconds"),
+    # money
+    ("US$1,200", "one thousand two hundred US dollars"),
+    ("CA$20", "twenty Canadian dollars"),
+    ("A$20", "twenty Australian dollars"),
+    ("\u00a5500", "five hundred yen"),
+    ("$-5", "minus five dollars"),
+    ("-$5", "minus five dollars"),
+    ("$.50", "fifty cents"),
+    ("1,50 \u20ac", "one euro fifty"),
+    ("$20/month", "twenty dollars a month"),
+    # dates
+    ("29/12/2026", "December twenty-ninth, twenty twenty-six"),
+    ("29-12-2026", "December twenty-ninth, twenty twenty-six"),
+    ("2026/12/29", "December twenty-ninth, twenty twenty-six"),
+    ("12/29/2026", "December twenty-ninth, twenty twenty-six"),
+    ("03/04/2026", "three, four, twenty twenty-six"),
+    ("due 2026-12", "due December twenty twenty-six"),
+    ("2026-12-29T15:05", "December twenty-ninth, twenty twenty-six at fifteen oh five"),
+    # a fence that is not one
+    (f"{FENCE}git pull{FENCE}\nThen build.", "git pull Then build."),
+    # years
+    ("In 2026 orders rose 5%.", "In twenty twenty-six orders rose five percent."),
+    ("The 2026 plan", "The twenty twenty-six plan"),
+    ("2026 people", "two thousand and twenty-six people"),
+    ("Dec 12-15, 2026", "Dec twelve to fifteen, twenty twenty-six"),
+    ("in 2019 2020 2021", "in twenty nineteen twenty twenty twenty twenty-one"),
+    ("in 2000 sales rose", "in two thousand sales rose"),
+    ("2000 chairs", "two thousand chairs"),
+    ("in 1850", "in eighteen fifty"),
+    ("1500 chairs", "one thousand five hundred chairs"),
+    # units
+    ("5kg", "five kilograms"),
+    ("5km", "five kilometres"),
+    ("200 ms", "two hundred milliseconds"),
+    ("60 km/h", "sixty kilometres an hour"),
+    ("16GB", "sixteen gigabytes"),
+    ("50MB", "fifty megabytes"),
+    ("30s", "thirty seconds"),
+    ("5 min", "five minutes"),
+    ("2h", "two hours"),
+    ("1kg", "one kilogram"),
+    ("100s of", "hundreds of"),
+    ("1000s of", "thousands of"),
+    ("Q1-Q3", "Q one to Q three"),
+    ("at 24:00", "at midnight"),
+    ("this &amp; that", "this and that"),
+    ("C++", "C plus plus"),
+    ("C#", "C sharp"),
+    ("$5/kg", "five dollars a kilogram"),
+    ("(<5)", "(less than five)"),
+]
+
+
+@pytest.mark.parametrize(("written", "said"), FINDINGS)
+def test_findings(written: str, said: str) -> None:
+    assert spoken(written) == said
+
+
+_UNIT_WORDS = [
+    *["dollar", "pound", "euro", "rupee", "cent", "second", "minute", "hour"],
+    *["kilogram", "kilometre", "centimetre", "millimetre", "metre", "millisecond"],
+    *["kilobyte", "megabyte", "gigabyte", "terabyte"],
+]
+_VOCABULARY = frozenset(
+    [
+        *_UNIT_WORDS,
+        *(f"{word}s" for word in _UNIT_WORDS),
+        *["yen", "penny", "pence", "percent"],
+        *["thousand", "million", "billion", "trillion", "lakh", "crore"],
+    ]
+)
+
+
+def test_money_scale_and_unit_words_stand_alone() -> None:
+    currencies = ["", "$", "US$", "A$", "CA$", "\u00a3", "\u20ac", "\u20b9", "\u00a5"]
+    scales = [
+        "",
+        "k",
+        "K",
+        "m",
+        "M",
+        "mn",
+        "bn",
+        "BN",
+        "b",
+        "B",
+        "tn",
+        " Million",
+        " lakh",
+        " crore",
+    ]
+    units = ["", "kg", " km", "ms", "km/h", "GB", "s", "h", " min", "m", "%", "/month", "+", "x"]
+    for currency in currencies:
+        for amount in ["1", "1.5", ".50", "1,200"]:
+            for scale in scales:
+                for unit in units:
+                    quantity = f"{currency}{amount}{scale}{unit}"
+                    for written in (
+                        quantity,
+                        f"q{quantity}q",
+                        f"{quantity}-{quantity}",
+                        f"{amount}{scale} {currency}{unit}",
+                    ):
+                        said = spoken(written)
+                        for token in re.findall("[A-Za-z]+", said):
+                            # a word glued to a letter as written ("lakhq") is not the voice
+                            glued = any(word in token for word in _VOCABULARY)
+                            if glued and token not in written:
+                                assert token in _VOCABULARY, (written, said)
+
+
+def test_all_of_unicode_gives_one_line() -> None:
+    for start in range(0, 0x110000, 4096):
+        characters = "".join(map(chr, range(start, start + 4096)))
+        for written in (characters, "5".join(characters[::7])):
+            said = spoken(written)
+            assert "\n" not in said and not _has_digit(said), hex(start)
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["&#" + "1" * 6000 + ";", "&#x" + "f" * 6000 + ";", "$" + "1" * 6000 + "M", "1" * 6000 + "kg"],
+)
+def test_huge_marks_never_raise(written: str) -> None:
+    assert not _has_digit(spoken(written))
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "$1k-",
+        "$1 ",
+        "A$",
+        "1,11 \u20ac",
+        "1k",
+        "1kg-",
+        "1 kg ",
+        "5+",
+        "1 - ",
+        "1/2/",
+        "1 1/2 ",
+        "29/12/2026 ",
+        "2026-12-29T15:05",
+        "1:11:11 ",
+        "in 1999 ",
+        "May 1, 1999 ",
+        "1999 ",
+        "<1",
+        "x<",
+        "> ",
+        ">5",
+        "~",
+        "&amp;",
+        "&#1",
+        "&",
+        "1s ",
+        "100s of ",
+        "```a`\n",
+        "Q1-",
+    ],
+)
+def test_the_new_patterns_are_fast(unit: str) -> None:
+    written = (unit * (20_000 // len(unit) + 1))[:20_000]
+    started = time.perf_counter()
+    spoken(written)
+    spoken(written + "x")
+    assert time.perf_counter() - started < 1.0
