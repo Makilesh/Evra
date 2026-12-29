@@ -41,7 +41,7 @@ def make_tts_handler(
 
 
 class Synthesizer(Protocol):
-    def say(self, text: str, voice_id: str) -> Speech: ...
+    def say(self, text: str, voice_id: str, *, timeout_s: float = 30.0) -> Speech: ...
 
 
 class TtsClient:

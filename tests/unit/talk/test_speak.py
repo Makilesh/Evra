@@ -1,9 +1,11 @@
 """The speaking queue. The voice is made up, and the player is made up or the real one on a made-up
 speaker, so nothing sounds. What must not happen is looked for once something later has."""
 
+import gc
 import sys
 import threading
 import time
+import weakref
 from collections.abc import Callable, Iterator
 
 import numpy as np
@@ -53,8 +55,11 @@ class Voice:
         self.voices: list[str] = []
         self.gates: dict[str, threading.Event] = {}  # texts that take until their gate opens
         self.errors: dict[str, Exception] = {}
+        self.limits: list[float] = []  # how long each piece may take
+        self.made: list[weakref.ref[Speech]] = []
 
-    def say(self, text: str, voice_id: str) -> Speech:
+    def say(self, text: str, voice_id: str, *, timeout_s: float = 30.0) -> Speech:
+        self.limits.append(timeout_s)
         number = len(self.said)
         with self.log.changed:
             self.said.append(text)
@@ -65,7 +70,9 @@ class Voice:
         if text in self.errors:
             raise self.errors[text]
         blocks = 3 if spoken(text) else 0
-        return Speech(np.full(BLOCK * blocks, number, dtype=np.int16), RATE)
+        speech = Speech(np.full(BLOCK * blocks, number, dtype=np.int16), RATE)
+        self.made.append(weakref.ref(speech))
+        return speech
 
     def wait_said(self, *texts: str) -> None:
         self.log.wait_until(lambda: set(texts) <= set(self.said))
@@ -160,8 +167,10 @@ class Rig:
 
 
 @pytest.fixture
-def rig() -> Rig:
-    return Rig()
+def rig() -> Iterator[Rig]:
+    rig = Rig()
+    yield rig
+    rig.queue.shutdown()
 
 
 def pieces_of(*texts: str) -> list[Piece]:
@@ -314,6 +323,51 @@ def test_cut_then_begin_plays_only_the_new_reply(rig: Rig) -> None:
     assert rig.log.items == [PieceStarted(1, one), PieceStarted(2, new), Spoken(2)]
 
 
+def test_begin_numbers_the_replies_and_cut_says_that_it_is_quiet(rig: Rig) -> None:
+    assert rig.queue.cut() is True  # nothing sounds
+    assert rig.queue.begin("voice-1") == 1
+    rig.queue.add(Piece("One.", 0, 4))
+    rig.player.wait_playing("One.")
+    assert rig.queue.cut() is True
+    assert rig.queue.begin("voice-1") == 2
+
+
+def test_a_cut_reply_leaves_no_sound_in_memory(rig: Rig) -> None:
+    gate = rig.voice.gates[" Three."] = threading.Event()
+    rig.reply("One.", " Two.", " Three.", " Four.")
+    rig.player.wait_playing("One.")
+    rig.voice.wait_said(" Three.")  # one plays, one waits, one is being made
+    assert [speech() is not None for speech in rig.voice.made] == [True, True]
+    rig.queue.cut()
+    _wait_until_freed(rig.voice.made)  # while the voice is still busy with the third
+    gate.set()
+    _poll(lambda: len(rig.voice.made) == 3)
+    _wait_until_freed(rig.voice.made)
+
+
+def _wait_until_freed(made: list[weakref.ref[Speech]]) -> None:
+    def freed() -> bool:
+        gc.collect()
+        return not any(speech() for speech in made)
+
+    _poll(freed)
+
+
+def _poll(look: Callable[[], bool]) -> None:
+    until = time.monotonic() + WAIT
+    while not look():
+        assert time.monotonic() < until
+        threading.Event().wait(0.005)
+
+
+def test_a_piece_gets_ten_seconds_to_be_made(rig: Rig) -> None:
+    """Not the voice's own thirty: a hung one would leave a long silence."""
+    rig.player.endless = False
+    rig.reply("One.", " Two.")
+    rig.log.wait_for(Spoken(1))
+    assert rig.voice.limits == [10.0, 10.0]
+
+
 def test_begin_alone_ends_the_reply_before(rig: Rig) -> None:
     rig.reply("One.", " Two.")
     rig.player.wait_playing("One.")
@@ -367,6 +421,7 @@ def test_cut_is_heard_by_a_player_that_has_not_begun() -> None:
     queue.begin("voice-1")
     queue.add(Piece("One.", 0, 4))
     assert player.asked.wait(WAIT)
+    assert queue.cut() is False  # it gave up: this may still sound
     done = on_thread(queue.cut)
     for _ in range(3):  # forgotten, all of them
         assert player.stops.acquire(timeout=WAIT)
@@ -376,6 +431,8 @@ def test_cut_is_heard_by_a_player_that_has_not_begun() -> None:
     assert done.wait(WAIT)
     assert not player.playing
     assert not any(stream.written().any() for stream in speaker.streams)
+    assert queue.cut() is True
+    queue.shutdown()
 
 
 # --- hold --------------------------------------------------------------------------------
@@ -542,5 +599,8 @@ def test_shutdown_ends_the_sound_and_both_threads(rig: Rig) -> None:
     for thread in ours:
         thread.join(WAIT)
         assert not thread.is_alive()
-    rig.queue.begin("voice-1")
+    assert rig.queue.begin("voice-1") == 0  # it does nothing, and says so
+    rig.queue.add(Piece("Late.", 0, 5))
+    assert not rig.queue.hold()
+    assert rig.queue.cut() is True
     assert rig.player.played == ["One."]

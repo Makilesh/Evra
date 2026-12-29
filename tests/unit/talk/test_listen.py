@@ -717,6 +717,41 @@ def test_starting_again_waits_for_the_one_before_to_close() -> None:
     assert rig.listener.stop() is True
 
 
+def test_stop_while_a_start_waits_for_the_one_before_asks_both() -> None:
+    """The new one has nothing open yet, but the one before it does."""
+    rig = Rig(FakeMic(), FakeMic())
+    closing, closed = threading.Event(), threading.Event()
+
+    def slowly() -> None:
+        closing.set()
+        assert closed.wait(WAIT)
+
+    rig.mics[0].stop = slowly  # type: ignore[method-assign]
+    rig.listener.start("")
+    refused = threading.Event()
+
+    def again() -> None:
+        with contextlib.suppress(CaptureError):
+            rig.listener.start("")
+        refused.set()
+
+    threading.Thread(target=again, daemon=True).start()
+    assert closing.wait(WAIT)
+    assert _stop_says(rig.listener) is False
+    assert refused.wait(WAIT)
+    assert _stop_says(rig.listener) is False  # still, after the start has given up
+    closed.set()
+    assert _stop_says(rig.listener) is True
+    assert rig.mics[1].starts == 0
+
+
+def _stop_says(listener: Listener) -> bool:
+    began = time.monotonic()
+    said = listener.stop()
+    assert time.monotonic() - began < 1
+    return said
+
+
 def test_the_name_told_is_the_whole_one() -> None:
     """MME cuts a name at 31 characters; the list of microphones shows it whole."""
 

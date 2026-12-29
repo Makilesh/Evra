@@ -4,6 +4,8 @@ One thread makes the pieces' sound and one plays it, since both block. The voice
 piece half made, so a cut doesn't wait for it: its sound is dropped when it comes, and the next
 reply's first piece is made after it.
 
+A cut reply is let go of at once, its sound and its pieces too, but for the piece being made.
+
 Every event is told from the playing thread, one at a time and with no lock held, only while its
 reply is the current one. `cut` first makes it not current, then waits for an event that is being
 told, so none of that reply comes after `cut` has returned. An event may itself call the queue;
@@ -30,6 +32,7 @@ from evra.workers.tts import Synthesizer
 log = structlog.get_logger(__name__)
 
 AHEAD: Final = 2  # pieces made and waiting while one plays
+PIECE_S: Final = 10.0  # a voice that takes longer over a piece has failed: no long silence
 # The longest `cut` waits. A sound that takes longer was told to stop and is silent: its speaker
 # is still being opened or closed
 CUT_S: Final = 1.0
@@ -86,7 +89,10 @@ class _Reply:
 
 
 class SpeakingQueue:
-    """`on_event` should return at once: the sound waits for it."""
+    """`on_event` must only put the event in a queue: the sound waits for it, and so does a `cut`
+    or a `begin`. So it takes no lock that a caller of those may hold.
+
+    `player` is this queue's own: another's sound on it would end a piece and count as heard."""
 
     def __init__(
         self, synthesizer: Synthesizer, player: Player, on_event: Callable[[SpeechEvent], None]
@@ -103,13 +109,18 @@ class SpeakingQueue:
         for run, name in ((self._make, "talk-voice"), (self._play, "talk-player")):
             threading.Thread(target=run, name=name, daemon=True).start()
 
-    def begin(self, voice_id: str, *, held: bool = False) -> None:
-        """A new reply, ending the one before. A held one makes no sound until `release`."""
+    def begin(self, voice_id: str, *, held: bool = False) -> int:
+        """A new reply, ending the one before: its number, or 0 after `shutdown`, when nothing
+        begins. A held one makes no sound until `release`."""
         with self._lock:
+            if self._closing:
+                return 0
+            self._drop()
             self._count += 1
             number = self._count
             self._reply = _Reply(number, voice_id, held)
         self._quiet_before(number)
+        return number
 
     def add(self, piece: Piece) -> None:
         """The reply's next piece; dropped when the reply was cut or has failed."""
@@ -140,12 +151,14 @@ class SpeakingQueue:
                 self._reply.held = False
                 self._lock.notify_all()
 
-    def cut(self) -> None:
-        """End the reply: once this returns nothing sounds and none of its events will come."""
+    def cut(self) -> bool:
+        """End the reply. True once nothing sounds and none of its events will come. False when
+        it gave up after 1 s: the sound was told to stop, but its speaker may still be open, so
+        the devices must not be listed again until a later `cut` says True."""
         with self._lock:
-            self._reply = None
+            self._drop()
             after = self._count + 1
-        self._quiet_before(after)
+        return self._quiet_before(after)
 
     def shutdown(self) -> None:
         """For good. A piece still being made is left to its daemon thread."""
@@ -154,7 +167,14 @@ class SpeakingQueue:
             self._lock.notify_all()
         self.cut()
 
-    def _quiet_before(self, number: int) -> None:
+    def _drop(self) -> None:  # the caller holds the lock
+        reply, self._reply = self._reply, None
+        if reply is not None:  # the voice may be busy with it for seconds yet
+            reply.pieces.clear()
+            reply.made.clear()
+            self._lock.notify_all()  # so that a waiting thread lets go of it
+
+    def _quiet_before(self, number: int) -> bool:
         """Wait until no reply before `number`, none of them current now, sounds or is told of."""
         until = time.monotonic() + CUT_S
         silent = self._sounds.end_before(self._player, number, CUT_S)
@@ -164,6 +184,7 @@ class SpeakingQueue:
             )
         if not (silent and told):
             log.warning("talk_not_quiet", seconds=CUT_S, silent=silent, told=told)
+        return silent and told
 
     def _told_elsewhere(self, number: int) -> bool:
         if self._telling is None:
@@ -174,18 +195,25 @@ class SpeakingQueue:
     # --- the thread that makes the sound -------------------------------------------------
 
     def _make(self) -> None:
-        while (work := self._next_to_make()) is not None:
-            reply, piece = work
-            speech = None
-            try:
-                speech = self._synthesizer.say(piece.text, reply.voice_id)
-            except Exception as exc:
-                log.warning("piece_not_made", error=type(exc).__name__)
-            with self._lock:
-                reply.making = False
-                reply.failed = speech is None
-                reply.made.append((piece, speech))
-                self._lock.notify_all()
+        while self._make_next():
+            pass
+
+    def _make_next(self) -> bool:
+        work = self._next_to_make()
+        if work is None:
+            return False
+        reply, piece = work
+        speech = None
+        try:
+            speech = self._synthesizer.say(piece.text, reply.voice_id, timeout_s=PIECE_S)
+        except Exception as exc:
+            log.warning("piece_not_made", error=type(exc).__name__)
+        with self._lock:
+            reply.making = False
+            reply.failed = speech is None
+            reply.made.append((piece, speech))
+            self._lock.notify_all()
+        return True
 
     def _next_to_make(self) -> tuple[_Reply, Piece] | None:
         with self._lock:
@@ -200,8 +228,15 @@ class SpeakingQueue:
     # --- the thread that plays it, and tells of it ---------------------------------------
 
     def _play(self) -> None:
-        while (work := self._next_to_play()) is not None:
-            self._go_on(*work)
+        while self._play_next():
+            pass
+
+    def _play_next(self) -> bool:
+        work = self._next_to_play()
+        if work is None:
+            return False
+        self._go_on(*work)
+        return True
 
     def _next_to_play(self) -> tuple[_Reply, tuple[Piece, Speech | None] | None] | None:
         """The current reply's next piece with its sound, or no piece when it has ended."""

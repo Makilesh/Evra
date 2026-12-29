@@ -56,7 +56,7 @@ class Voice:
         self.idle_asked = threading.Event()
         self.stopped = threading.Event()
 
-    def say(self, text: str, voice_id: str) -> Speech:
+    def say(self, text: str, voice_id: str, *, timeout_s: float = 30.0) -> Speech:
         self.said.append((text, voice_id))
         self.making.set()
         if voice_id in self.slow:

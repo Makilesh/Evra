@@ -173,15 +173,18 @@ class _Listening:
         if self._ear is None:
             self._ear = _Ear(time.monotonic_ns())
 
-    def stop(self) -> bool:
-        """The stream is closed on a thread of its own: Windows may still be opening it, or the
-        listener's thread be busy in `on_event`, and neither may hold this up. Says whether it is
-        closed; asked again later, it says so then."""
-        until = time.monotonic() + STOP_S
+    def halt(self) -> threading.Thread:
+        """Begin to stop. The stream is closed on a thread of its own, given back: Windows may
+        still be opening it, or the listener's thread be busy in `on_event`, and neither may
+        hold the caller up."""
         self._halt.set()
         closing = threading.Thread(target=self._close, name="talk-mic-closer", daemon=True)
         closing.start()
-        closing.join(STOP_S)
+        return closing
+
+    def halted(self, closing: threading.Thread, until: float) -> bool:
+        """Wait, `until` then at most, and say whether the stream is closed."""
+        closing.join(max(0.0, until - time.monotonic()))
         if closing.is_alive():
             log.warning("talk_mic_slow_to_close")
         thread = self._thread
@@ -293,8 +296,9 @@ class Listener:
         self._on_event = on_event
         self._source_for = source_for
         self._resolve = resolver
-        self._lock = threading.Lock()  # guards _listening, for moments only
+        self._lock = threading.Lock()  # guards the two below, for moments only
         self._listening: _Listening | None = None
+        self._closing: list[_Listening] = []  # earlier ones, until their streams are closed
 
     def start(self, mic_name: str) -> str:
         """Open `mic_name` ("" is Windows' default), ending any listening before it, and return
@@ -302,11 +306,14 @@ class Listener:
         opened, or was stopped before it had, or the one before it does not close."""
         listening = _Listening(mic_name, self._vad, self._on_event, self._source_for, self._resolve)
         with self._lock:
-            before, self._listening = self._listening, listening
-        if before is not None and not before.stop():
+            if self._listening is not None:
+                self._closing.append(self._listening)
+            self._listening = listening
+            before = list(self._closing)
+        if not self._stop(before):
             with self._lock:
-                if self._listening is listening:  # so that `stop` goes on telling the truth
-                    self._listening = before
+                if self._listening is listening:
+                    self._listening = None
             raise CaptureError(
                 "the microphone used before is still closing",
                 "Wait a moment, or unplug or switch off a headset that isn't responding.",
@@ -327,10 +334,20 @@ class Listener:
                 self._listening.unmute()
 
     def stop(self) -> bool:
-        """Close the microphone, and return within 1 s: True once its stream is closed (or there
-        was none), False when Windows is still busy opening or closing it. It is then closed as
-        soon as that ends, and until `stop` says True the devices must not be listed again.
-        Speech that still runs gives no SpeechEnded."""
+        """Close the microphone, and return within 1 s: True once every stream is closed (or
+        there was none), the one a `start` is still waiting for too. False when Windows is still
+        busy opening or closing one. It is then closed as soon as that ends, and until `stop`
+        says True the devices must not be listed again. Speech that still runs gives no
+        SpeechEnded."""
         with self._lock:
-            listening = self._listening
-        return listening is None or listening.stop()
+            open_ones = [*self._closing, *([self._listening] if self._listening else [])]
+        return self._stop(open_ones)
+
+    def _stop(self, listenings: list[_Listening]) -> bool:
+        """All of them at once, in STOP_S together."""
+        until = time.monotonic() + STOP_S
+        halting = [(listening, listening.halt()) for listening in listenings]
+        closed = [each for each, closing in halting if each.halted(closing, until)]
+        with self._lock:
+            self._closing = [each for each in self._closing if each not in closed]
+        return len(closed) == len(listenings)
