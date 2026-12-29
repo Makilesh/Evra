@@ -12,15 +12,8 @@ from typing import Final
 
 import structlog
 
-from evra.assistant.compose import (
-    NOT_HEARD,
-    Turn,
-    answer_text,
-    answered_questions,
-    compose,
-    long_date,
-)
-from evra.assistant.general import GENERAL_SAMPLING
+from evra.assistant.compose import Turn, compose, whole_turns
+from evra.assistant.general import GENERAL_SAMPLING, general_user
 from evra.constants import APP_NAME
 from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_part
@@ -31,8 +24,6 @@ from evra.store.chats import Message
 log = structlog.get_logger(__name__)
 
 TALK_TOKENS: Final = 160
-_UNFINISHED: Final = ("asking", "streaming")
-_NOT_HEARD_STATES: Final = ("skipped", "failed", "stopped")
 
 
 @dataclass(frozen=True)
@@ -45,17 +36,18 @@ class PartnerResult:
 
 
 def partner_turns(messages: Sequence[Message], after: int) -> list[Turn]:
-    """The whole conversation after position `after`, both modes: each question with what was
-    answered, a `cut` answer as the part heard. One skipped, failed or stopped, or with no words
-    (removed, nothing found), keeps the owner's words with NOT_HEARD. An answer still being made
-    is left out with its question: the caller gives that as `reply`'s `said`."""
-    turns: list[Turn] = []
-    for question, final in answered_questions(messages, after):
-        if final.state in _UNFINISHED:
-            continue
-        heard = "" if final.state in _NOT_HEARD_STATES else answer_text(final).strip()
-        turns.append(Turn(question.text, heard or NOT_HEARD))
-    return turns
+    """What the partner reads of the chat after its `whole` summary's `upto` (`whole_turns`). An
+    answer still being made is left out with its question: the caller gives that as `reply`'s
+    `said`."""
+    return [turn for turn, _ in whole_turns(messages, after)]
+
+
+def partner_system(summary: str) -> str:
+    """A27, filled: the system message every spoken reply shares, and the fold's (`fold`). It has
+    no clock, so Ollama reuses it and the turns after it from one minute to the next."""
+    return load_part("a27_talk").render(
+        name=APP_NAME, summary=as_data(summary) if summary.strip() else "(none)"
+    )
 
 
 def reply(
@@ -69,21 +61,17 @@ def reply(
     on_delta: Callable[[str], None],
     cancel: Cancel,
 ) -> PartnerResult:
-    """Stream the reply to `said`, calling `on_delta(text)` for each piece of text. The turns go
-    in as given: the caller folds old ones (`compose.needs_fold`), as a typed answer's does.
-    LlmCancelled and other LlmErrors pass through."""
-    system = load_part("a27_talk").render(
-        name=APP_NAME,
-        now=f"{long_date(now.date())}, {now:%H:%M}",
-        summary=as_data(summary) if summary.strip() else "(none)",
-    )
+    """Stream the reply to `said`, calling `on_delta(text)` for each piece of text. `summary` is
+    the chat's `whole` one and `turns` those after it; they go in as given, so the caller folds
+    old ones (`compose.due_fold`). LlmCancelled and other LlmErrors pass through."""
+    messages = compose(partner_system(summary), turns, general_user(as_data(said), now)).messages
     started = time.perf_counter()
     written: list[str] = []
     tokens_in = tokens_out = 0
     cut = False
     stream = provider.chat_stream(
         model,
-        compose(system, turns, as_data(said)).messages,
+        messages,
         sampling=GENERAL_SAMPLING,
         think=False,
         max_output_tokens=TALK_TOKENS,

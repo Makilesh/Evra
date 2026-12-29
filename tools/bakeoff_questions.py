@@ -393,7 +393,7 @@ class Asker:
             Request(mode=mode, text=text),
             on_stage=stage,
             on_delta=delta,
-            on_fold=lambda summary, upto: self.chats.fold(chat.id, summary, upto),
+            on_fold=lambda kind, text, upto: self.chats.fold(chat.id, kind, text, upto),
             cancel=cancel,
         )
         seconds = time.perf_counter() - trace.started

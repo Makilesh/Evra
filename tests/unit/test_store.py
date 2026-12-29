@@ -26,6 +26,7 @@ EXPECTED_TABLES = {
     "question",
     "brief",
     "conversation",
+    "conversation_summary",
     "message",
     "message_meeting",
     "instruction",
@@ -108,7 +109,7 @@ def test_a_note_saved_before_0006_reads_as_complete(tmp_path: Path) -> None:
 
 def test_0008_keeps_every_chat_as_typed(tmp_path: Path) -> None:
     """0008 adds how long a message was spoken; one from before it was typed (NULL)."""
-    from evra.store.chats import ChatStore
+    from evra.store.chats import ChatStore, Summary
 
     conn = connect(tmp_path / "evra.db")
     migrate(conn, bundled_migrations()[:7])
@@ -117,8 +118,8 @@ def test_0008_keeps_every_chat_as_typed(tmp_path: Path) -> None:
         " created_at, updated_at) VALUES ('m1', 't', 1, 'one_on_one', 'x', 'x', 'ready', 1, 1)"
     )
     conn.execute(
-        "INSERT INTO conversation (id, created_at, updated_at, title, mode)"
-        " VALUES ('c1', 1, 1, 'q', 'general')"
+        "INSERT INTO conversation (id, created_at, updated_at, title, mode, summary, summary_upto)"
+        " VALUES ('c1', 1, 1, 'q', 'general', 'So far.', 1), ('c2', 1, 1, 'q', 'general', '', -1)"
     )
     conn.executemany(
         "INSERT INTO message (id, conversation_id, position, created_at, role, mode, state, text,"
@@ -132,7 +133,10 @@ def test_0008_keeps_every_chat_as_typed(tmp_path: Path) -> None:
     )
     conn.execute("INSERT INTO message_meeting (message_id, meeting_id) VALUES ('a1', 'm1')")
     before = [dict(r) for r in conn.execute("SELECT * FROM message ORDER BY position")]
-    others = "SELECT name, sql FROM sqlite_master WHERE name != 'message' ORDER BY name"
+    others = (
+        "SELECT name, sql FROM sqlite_master WHERE name NOT IN ('message', 'conversation')"
+        " AND tbl_name != 'conversation_summary' ORDER BY name"
+    )
     schema = [tuple(r) for r in conn.execute(others)]
 
     assert migrate(conn) == 8
@@ -140,6 +144,11 @@ def test_0008_keeps_every_chat_as_typed(tmp_path: Path) -> None:
     after = [dict(r) for r in conn.execute("SELECT * FROM message ORDER BY position")]
     assert after == [{**row, "spoken_ms": None} for row in before]
     assert [tuple(r) for r in conn.execute(others)] == schema  # indexes and triggers too
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(conversation)")}
+    assert columns == {"id", "created_at", "updated_at", "title", "title_set", "mode", "think"}
+    kept = Summary("So far.", 1)
+    assert ChatStore(conn).get("c1").summaries == {"meetings": kept, "whole": kept}
+    assert ChatStore(conn).get("c2").summaries == {"meetings": Summary(), "whole": Summary()}
     messages = ChatStore(conn).messages("c1")
     assert [m.spoken_ms for m in messages] == [None] * 4
     assert messages[1].meeting_ids == ("m1",) and messages[3].answer == {"sources": [{"n": 1}]}
@@ -147,6 +156,26 @@ def test_0008_keeps_every_chat_as_typed(tmp_path: Path) -> None:
     assert ChatStore(conn).message("a1").state == "removed"
     conn.execute("DELETE FROM conversation WHERE id = 'c1'")
     assert conn.execute("SELECT COUNT(*) FROM message").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("after", ["INSERT INTO conversation_summary", "DROP COLUMN summary;"])
+def test_0008_failing_half_way_keeps_the_summaries(tmp_path: Path, after: str) -> None:
+    conn = connect(tmp_path / "evra.db")
+    done = bundled_migrations()
+    migrate(conn, done[:7])
+    conn.execute(
+        "INSERT INTO conversation (id, created_at, updated_at, title, mode, summary, summary_upto)"
+        " VALUES ('c1', 1, 1, 'q', 'general', 'So far.', 1)"
+    )
+    sql = done[7].sql
+    at = sql.index(";", sql.index(after)) + 1
+    broken = Migration(8, "talk", sql[:at] + "INSERT INTO no_such_table VALUES (1);" + sql[at:])
+    with pytest.raises(sqlite3.OperationalError, match="no_such_table"):
+        migrate(conn, [broken])
+    assert current_version(conn) == 7 and "conversation_summary" not in _tables(conn)
+    row = conn.execute("SELECT summary, summary_upto FROM conversation").fetchone()
+    assert tuple(row) == ("So far.", 1)
+    assert migrate(conn) == 8  # and the next start can still do it
 
 
 def test_migrate_is_idempotent(tmp_path: Path) -> None:

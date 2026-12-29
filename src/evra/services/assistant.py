@@ -21,7 +21,7 @@ import structlog
 from evra.assistant.answer_json import apply_chip, apply_choice
 from evra.assistant.commands import Preset, parse_command
 from evra.assistant.commands import starters as starter_questions
-from evra.assistant.compose import NOT_HEARD, general_system, history_turns, meter
+from evra.assistant.compose import general_system, meter, summary_kind, summary_turns, told
 from evra.assistant.general import Steer
 from evra.assistant.plan import CheckedPlan, meetings_system, plan_from_json
 from evra.assistant.reply import Request
@@ -156,7 +156,8 @@ class AssistantService:
                 for m in chats.messages(chat.id)
             ]
         shown = chat_summary(chat, replying=running is not None)
-        return {"chat": shown, "messages": messages, "meter": meter(chat.summary)}
+        kept = chat.summaries[summary_kind(chat.mode)]
+        return {"chat": shown, "messages": messages, "meter": meter(kept.text)}
 
     def starters(self) -> dict[str, Any]:
         with closing(self._connect()) as conn:
@@ -251,7 +252,8 @@ class AssistantService:
 
     def continue_chat(self, chat_id: object) -> dict[str, Any]:
         """A new chat in the same mode, kept or not as this one, titled "{title} (continued)",
-        whose summary is this one's and its turns not folded yet: its first reply folds it."""
+        whose summaries are each this one's and the turns not folded into it yet (so My meetings
+        is given its own answers only): the first reply that reads one folds it."""
         if not isinstance(chat_id, str):
             return _refused("invalid")
         with closing(self._connect()) as conn:
@@ -259,15 +261,12 @@ class AssistantService:
             if found is None:
                 return _refused("unknown")
             chats, chat = found
-            turns = history_turns(chats.messages(chat.id), mode=chat.mode, after=chat.summary_upto)
-            told = [
-                f"Question: {t.question}"
-                + ("" if t.answer == NOT_HEARD else f"\nAnswer: {t.answer}")
-                for t in turns
-            ]
-            summary = "\n\n".join(part for part in (chat.summary.strip(), *told) if part)
+            messages = chats.messages(chat.id)
             new = chats.create(mode=chat.mode, title=f"{chat.title} (continued)")
-            chats.fold(new.id, summary, -1)
+            for kind, kept in chat.summaries.items():
+                turns = [turn for turn, _ in summary_turns(messages, kind, kept.upto)]
+                parts = [part for part in (kept.text.strip(), *told(turns)) if part]
+                chats.fold(new.id, kind, "\n\n".join(parts), -1)
             return {"ok": True, "chat": chat_summary(chats.get(new.id), replying=False)}
 
     def prepare(self, mode: object) -> dict[str, Any]:

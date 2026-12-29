@@ -1529,3 +1529,10 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A short reply that has to be made again takes up to about 1.6 s. Talk must send the voice a sentence at a time: a list of one-word sentences ran on for 7 s.
   - A sentence being made can't be abandoned; what it makes is dropped.
   - If a later sherpa-onnx fixes the end at step 0, the cap can stay: it costs nothing.
+
+## Two summaries of a chat (2026-12-30)
+- **Context:** a chat kept one summary of its folded turns, with one position it ran to, for every way of answering. My meetings, typed General and the talk each read different turns of the same chat.
+- **What went wrong:** a fold for a My meetings answer moved the position past the General and spoken turns between, which were then in no summary and in no turns: the partner forgot them (seen with one spoken turn, one skipped and eight long My meetings turns). The other way round, a General fold put General and spoken answers into the summary My meetings plans its search from, though they are not evidence.
+- **Decision:** two summaries, each with its own position. `meetings` takes only My meetings' own answers and only My meetings reads it. `whole` takes the whole conversation and is read by typed General, `/general` and the talk. A fold of `whole` takes the owner's words of a skipped, failed or stopped answer too, whichever of its readers folds. "Continue in a new chat" carries each on its own. Migration 0008 copies the old summary to both and drops the old columns.
+- **Why not one each for General and the talk:** they read the same chat, and a long typed chat would be folded again from the start when a talk begins.
+- **Consequences:** a mixed chat can be folded twice, once for each. A summary made before 0008 may hold both kinds of answers, and My meetings reads it until its next fold rewrites it.

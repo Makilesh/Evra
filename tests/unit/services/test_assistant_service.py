@@ -16,7 +16,7 @@ from evra.assistant.plan import meetings_system
 from evra.llm.provider import ChatMessage
 from evra.services.ask import PREFILL_SCHEMA, PREFILL_USER, AskService
 from evra.services.assistant import MAX_TEXT, PREPARE_EVERY_S
-from evra.store.chats import ChatStore
+from evra.store.chats import ChatStore, Summary
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore
 from tests.unit.assistant.reply_harness import plan_reply, rows
@@ -268,9 +268,28 @@ def test_continue_chat_stores_no_answer_for_a_skipped_one(h: Harness) -> None:
     conn.close()
     new = h.service(Fake()).continue_chat(chat_id)["chat"]
     conn = connect(h.paths.db_path)
-    summary = ChatStore(conn).get(new["id"]).summary
+    summaries = ChatStore(conn).get(new["id"]).summaries
     conn.close()
-    assert summary == "Question: Rent.\nAnswer: How much?\n\nQuestion: A lot."
+    whole = "Question: Rent.\nAnswer: How much?\n\nThe owner said: A lot."
+    assert summaries == {"meetings": Summary(), "whole": Summary(whole)}
+
+
+def test_continue_chat_carries_each_answer_to_who_may_read_it(h: Harness) -> None:
+    chat_id, _ = h.chat("general", "Mixed", [("Move?", "Why?")])
+    conn = connect(h.paths.db_path)
+    store = ChatStore(conn)
+    store.add(chat_id, role="user", mode="meetings", state="sent", text="Promised?")
+    store.add(chat_id, role="assistant", mode="meetings", state="answered", text="The deck.")
+    store.fold(chat_id, "meetings", "Old meetings.", -1)
+    store.fold(chat_id, "whole", "Old talk.", 1)
+    new = h.service(Fake()).continue_chat(chat_id)["chat"]
+    kept = store.get(new["id"]).summaries
+    conn.close()
+    promised = "Question: Promised?\nAnswer: The deck."
+    assert kept == {
+        "meetings": Summary(f"Old meetings.\n\n{promised}"),
+        "whole": Summary(f"Old talk.\n\n{promised}"),
+    }
 
 
 def test_general_once_in_my_meetings_is_kept_as_general(h: Harness) -> None:
@@ -357,7 +376,9 @@ def test_continue_chat_carries_a_summary(h: Harness) -> None:
     turns = [(f"Q{n} {side}", f"A{n} {side}") for n in range(4)]
     chat_id, _ = h.chat("meetings", "Budget talk", turns)
     conn = connect(h.paths.db_path)
-    ChatStore(conn).fold(chat_id, "Earlier: hiring.", 1)  # the first turn is folded already
+    ChatStore(conn).fold(
+        chat_id, "meetings", "Earlier: hiring.", 1
+    )  # the first turn is folded already
     conn.close()
     provider = Fake(streams=["Folded again."])
     service = h.service(provider)
@@ -376,7 +397,7 @@ def test_continue_chat_carries_a_summary(h: Harness) -> None:
     conn = connect(h.paths.db_path)
     stored = ChatStore(conn).get(new["id"])
     conn.close()
-    assert (stored.summary, stored.summary_upto) == (carried, -1)
+    assert stored.summaries["meetings"] == Summary(carried)
     opened = service.open_chat(new["id"])
     assert opened is not None and (opened["messages"], opened["meter"]) == ([], 1.0)
     # its first reply folds what it carries
@@ -388,7 +409,7 @@ def test_continue_chat_carries_a_summary(h: Harness) -> None:
     conn = connect(h.paths.db_path)
     folded = ChatStore(conn).get(new["id"])
     conn.close()
-    assert (folded.summary, folded.summary_upto) == ("Folded again.", -1)
+    assert folded.summaries["meetings"] == Summary("Folded again.")
     for bad, reason in [(5, "invalid"), ("nope", "unknown")]:
         assert service.continue_chat(bad) == {"ok": False, "reason": reason}
 

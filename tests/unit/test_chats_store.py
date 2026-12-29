@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from evra.store.chats import Chats, ChatStore, MemoryChats
+from evra.store.chats import Chats, ChatStore, MemoryChats, Summary
 from evra.store.db import connect
 from evra.store.migrate import migrate
 from tools.assistant_fixture import FIXTURE, load_fixture
@@ -120,16 +120,21 @@ def test_rename_by_owner_wins(chats: Chats) -> None:
 
 def test_set_mode_and_fold(chats: Chats) -> None:
     chat = chats.create(mode="meetings", title="t")
-    assert chat.summary == "" and chat.summary_upto == -1
+    assert chat.summaries == {"meetings": Summary(), "whole": Summary()}
     chats.set_mode(chat.id, "general")
     assert chats.get(chat.id).mode == "general"
 
 
 def test_fold_is_kept(chats: Chats) -> None:
     chat = chats.create(mode="meetings", title="t")
-    chats.fold(chat.id, "They talked about the budget.", 5)
-    got = chats.get(chat.id)
-    assert (got.summary, got.summary_upto) == ("They talked about the budget.", 5)
+    chats.fold(chat.id, "whole", "They talked about the budget.", 5)
+    budget = Summary("They talked about the budget.", 5)
+    assert chats.get(chat.id).summaries == {"meetings": Summary(), "whole": budget}
+    chats.fold(chat.id, "meetings", "One promise.", 3)
+    chats.fold(chat.id, "meetings", "Two promises.", 7)  # its own again, the other left alone
+    want = {"meetings": Summary("Two promises.", 7), "whole": budget}
+    assert chats.get(chat.id).summaries == want
+    assert [c.summaries for c in chats.list()] == [want]
 
 
 def test_list_newest_first(chats: Chats) -> None:
@@ -162,9 +167,11 @@ def test_delete_chat_removes_sources_in_sqlite(conn: sqlite3.Connection) -> None
     chat = store.create(mode="meetings", title="t")
     msg = store.add(chat.id, role="assistant", mode="meetings", state="answered")
     store.update(msg.id, meeting_ids=("m1",))
+    store.fold(chat.id, "whole", "S", 0)
     store.delete(chat.id)
     assert conn.execute("SELECT COUNT(*) FROM message_meeting").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM message").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM conversation_summary").fetchone()[0] == 0
 
 
 def test_interrupted_marks_asking_and_streaming(conn: sqlite3.Connection) -> None:

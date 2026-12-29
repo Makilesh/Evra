@@ -22,7 +22,7 @@ from typing import Any, Literal
 
 import structlog
 
-from evra.assistant.compose import general_system, history_turns
+from evra.assistant.compose import NOT_HEARD, general_system, history_turns, summary_kind
 from evra.assistant.plan import meetings_system
 from evra.assistant.reply import AnswerKind, Deps, Outcome, Request, Stage, run_reply
 from evra.assistant.title import propose_title
@@ -242,7 +242,7 @@ class Reply:
                 self.job.request,
                 on_stage=lambda stage, n, kind: self._on_stage(conn, chats, stage, n, kind),
                 on_delta=self._on_delta,
-                on_fold=lambda summary, upto: chats.fold(self.chat_id, summary, upto),
+                on_fold=lambda kind, text, upto: chats.fold(self.chat_id, kind, text, upto),
                 cancel=self._cancel,
             )
             return outcome, provider
@@ -336,11 +336,13 @@ class Reply:
         return self.job.first and stored.state in KEPT
 
     def _title(self, chats: Chats, provider: LlmProvider, settings: LlmSettings) -> bool:
-        """After the chat's first answer: A19 on the chat as stored, under its mode's own system
-        block (RULING 21). A title the owner gave, a question or a recording keeps the chat's
-        title. True when the chat was renamed."""
+        """After the chat's first answer: A19 on the chat's answered turns as stored, under
+        its mode's own system block (RULING 21). A title the owner gave, a question or a
+        recording keeps the chat's title. True when the chat was renamed."""
         chat = chats.get(self.chat_id)
-        turns = history_turns(chats.messages(chat.id), mode=chat.mode, after=chat.summary_upto)
+        kept = chat.summaries[summary_kind(chat.mode)]
+        read = history_turns(chats.messages(chat.id), mode=chat.mode, after=kept.upto)
+        turns = [turn for turn in read if turn.answer != NOT_HEARD]
         if chat.title_set or not turns:
             return False
         with self._lock:
@@ -349,7 +351,7 @@ class Reply:
             self._phase = "title"
             self._cancel = cancel = Cancel()
         build = general_system if chat.mode == "general" else meetings_system
-        system = build(today=self._env.now().date(), summary=chat.summary)
+        system = build(today=self._env.now().date(), summary=kept.text)
         try:
             title = propose_title(
                 provider, model=settings.model, system=system, turns=turns, cancel=cancel

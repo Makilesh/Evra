@@ -15,7 +15,7 @@ from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_part
 from evra.llm.provider import JSON_SAMPLING, ChatMessage, LlmProvider
 from evra.notes.context import as_data, estimate_tokens
-from evra.store.chats import ChatMode, Message
+from evra.store.chats import ChatMode, Message, Summary, SummaryKind
 
 SYSTEM_TOKENS = 1000
 INSTRUCTIONS_TOKENS = 500
@@ -33,7 +33,12 @@ _MONTHS = (
 )  # fmt: skip
 _DASH = "\u2013"
 _KEPT_STATES = ("answered", "unchecked")
+# what `whole_turns` gives for an answer with no words to read
 NOT_HEARD = "(no answer was heard)"  # only ever put in a prompt, never stored or shown
+NOT_FOUND = "(nothing was found in the meetings)"
+REMOVED = "(that answer was removed)"
+_UNFINISHED = ("asking", "streaming")
+_UNHEARD_STATES = ("skipped", "failed", "stopped")
 _LIST_NOUNS = {
     "promises": ("promise", "promises"),
     "decisions": ("decision", "decisions"),
@@ -54,7 +59,15 @@ _DECLINE_WORDS = {
 @dataclass(frozen=True)
 class Turn:
     question: str
-    answer: str  # a final answer only (spec §5.1), or NOT_HEARD
+    answer: str  # a final answer only (spec §5.1), or NOT_HEARD, NOT_FOUND, REMOVED
+
+
+@dataclass(frozen=True)
+class Due:
+    """The turns to fold now, and the position the new summary runs to (`Summary.upto`)."""
+
+    turns: list[Turn]
+    upto: int
 
 
 @dataclass(frozen=True)
@@ -170,8 +183,8 @@ def _list_text(entry: dict[str, Any]) -> str:
 
 def answer_text(message: Message) -> str:
     """What an earlier answer says in the history: prompt text, not window text. Lists are read
-    from the lines stored with them, never from the database."""
-    if message.mode == "general":
+    from the lines stored with them, never from the database. A `cut` answer is what was heard."""
+    if message.mode == "general" or message.state == "cut":
         return message.text
     answer = message.answer or {}
     if message.kind == "decline":
@@ -199,7 +212,7 @@ def positioned_turns(
     messages: Sequence[Message], *, mode: ChatMode, after: int
 ) -> list[tuple[Turn, int]]:
     """`history_turns`' turns, each with the position of its final answer: where a fold that
-    takes it in ends (`Chat.summary_upto`)."""
+    takes it in ends (`Summary.upto`)."""
     turns: list[tuple[Turn, int]] = []
     for question, final in answered_questions(messages, after):
         if mode == "meetings" and final.mode == "general":
@@ -209,6 +222,64 @@ def positioned_turns(
         elif mode == "general" and final.state == "skipped":
             turns.append((Turn(question.text, NOT_HEARD), final.position))
     return turns
+
+
+def whole_turns(messages: Sequence[Message], after: int) -> list[tuple[Turn, int]]:
+    """The whole conversation after position `after`, both modes, as the talk's partner reads it
+    and the `whole` summary folds it, each turn with its final answer's position. An answer with
+    no words to read keeps the owner's words, with NOT_HEARD (skipped, failed or stopped),
+    NOT_FOUND or REMOVED. One still being made is left out."""
+    turns: list[tuple[Turn, int]] = []
+    for question, final in answered_questions(messages, after):
+        if final.state in _UNFINISHED:
+            continue
+        if final.state in _UNHEARD_STATES:
+            answer = NOT_HEARD
+        elif final.state == "not_found":
+            answer = NOT_FOUND
+        elif final.state == "removed":
+            answer = REMOVED
+        else:
+            answer = answer_text(final).strip() or NOT_HEARD
+        turns.append((Turn(question.text, answer), final.position))
+    return turns
+
+
+def summary_kind(mode: ChatMode) -> SummaryKind:
+    """The summary a question asked in `mode` reads and folds."""
+    return "meetings" if mode == "meetings" else "whole"
+
+
+def summary_turns(
+    messages: Sequence[Message], kind: SummaryKind, after: int
+) -> list[tuple[Turn, int]]:
+    """The turns after position `after` that belong in the `kind` summary, with positions."""
+    if kind == "meetings":
+        return positioned_turns(messages, mode="meetings", after=after)
+    return whole_turns(messages, after)
+
+
+def due_fold(messages: Sequence[Message], kind: SummaryKind, kept: Summary) -> Due | None:
+    """What to fold (`fold`) into the chat's `kind` summary, now `kept`: the fewest oldest turns
+    that bring it within its budget (S20), none when only the summary is over. None while all of
+    it fits. Everything any reader of that summary reads up to `Due.upto` is in the turns."""
+    pairs = summary_turns(messages, kind, kept.upto)
+    turns = [turn for turn, _ in pairs]
+    if not needs_fold(kept.text, turns):
+        return None
+    count = to_fold(turns)
+    return Due(turns[:count], pairs[count - 1][1] if count else kept.upto)
+
+
+def told(turns: Sequence[Turn]) -> list[str]:
+    """Each turn as a summary takes it in. One nobody heard an answer to keeps the owner's words
+    alone, so NOT_HEARD is never stored."""
+    return [
+        f"The owner said: {t.question}"
+        if t.answer == NOT_HEARD
+        else f"Question: {t.question}\nAnswer: {t.answer}"
+        for t in turns
+    ]
 
 
 def answered_questions(messages: Sequence[Message], after: int) -> list[tuple[Message, Message]]:
@@ -278,11 +349,10 @@ def fold(
 ) -> str:
     """A21: the summary and the turns, folded into a new summary within SUMMARY_TOKENS. LlmCancelled
     and LlmError pass through."""
-    told = "\n".join(f"Question: {t.question}\nAnswer: {t.answer}" for t in turns)
     user = load_part("a21_fold").render(
         name=APP_NAME,
         earlier=as_data(summary) if summary.strip() else "(none)",
-        turns=as_data(told) if told else "(none)",
+        turns=as_data("\n".join(told(turns))) if turns else "(none)",
     )
     composed = compose(system, (), user)
     stream = provider.chat_stream(

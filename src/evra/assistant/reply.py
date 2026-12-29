@@ -25,14 +25,13 @@ from evra.assistant.commands import Preset, code_plan, parse_command, preset_pla
 from evra.assistant.compose import (
     EVIDENCE_TOKENS,
     Turn,
+    due_fold,
     fold,
     general_no_lookup_system,
     general_system,
     general_web_system,
     history_turns,
-    needs_fold,
-    positioned_turns,
-    to_fold,
+    summary_kind,
 )
 from evra.assistant.dates import DateRange
 from evra.assistant.general import GeneralResult, Steer, answer_general, sounds_like_meetings
@@ -59,7 +58,7 @@ from evra.llm.schemas import PlanKind
 from evra.notes.errors import NoteError
 from evra.notes.job import failure_reason
 from evra.notes.semantic import Embedder
-from evra.store.chats import Chat, ChatMode, Message, MessageState
+from evra.store.chats import Chat, ChatMode, Message, MessageState, Summary, SummaryKind
 from evra.store.people import Person, PersonStore
 from evra.store.speakers import SpeakerStore
 from evra.web.gather import Source, WebSources
@@ -142,15 +141,15 @@ def run_reply(
     *,
     on_stage: Callable[[Stage, int | None, AnswerKind | None], None],
     on_delta: Callable[[str, str], None],
-    on_fold: Callable[[str, int], None],
+    on_fold: Callable[[SummaryKind, str, int], None],
     cancel: Cancel,
 ) -> Outcome:
     """Answer `request` in `chat`, whose earlier messages are `history`. Reports each stage as it
     starts with its count and, once the plan has picked it, the answer's kind (`on_stage`;
     the window words "reading" by it), a General answer's pieces as they come (`on_delta`), and
-    a new summary with the position it runs to (`on_fold`). An LlmError or NoteError ends it
-    "failed" with its reason's code; a stop ends it "stopped" with the stop's reason, a General
-    answer keeping what it had written."""
+    a new summary: which, its text and the position it runs to (`on_fold`). An LlmError or
+    NoteError ends it "failed" with its reason's code; a stop ends it "stopped" with the stop's
+    reason, a General answer keeping what it had written."""
     reply = _Reply(deps, request, on_stage=on_stage, cancel=cancel)
     outcome = reply.run(chat, history, on_delta=on_delta, on_fold=on_fold)
     log.info(
@@ -196,42 +195,45 @@ class _Reply:
         history: Sequence[Message],
         *,
         on_delta: Callable[[str, str], None],
-        on_fold: Callable[[str, int], None],
+        on_fold: Callable[[SummaryKind, str, int], None],
     ) -> Outcome:
         try:
-            summary, upto = self._fold(chat, history, on_fold)
             if self.request.mode == "general":
-                turns = history_turns(history, mode="general", after=upto)
+                kept = self._fold(chat, history, "general", on_fold)
+                turns = history_turns(history, mode="general", after=kept.upto)
                 names = self._names()
-                return self._general(self.request.text, summary, turns, names, on_delta)
+                return self._general(self.request.text, kept.text, turns, names, on_delta)
             with closing(self.deps.connect()) as conn:
-                return self._meetings(conn, history, summary, upto, on_delta)
+                return self._meetings(conn, chat, history, on_delta, on_fold)
         except (LlmError, NoteError) as exc:
             return self._ended(exc)
 
     def _fold(
-        self, chat: Chat, history: Sequence[Message], on_fold: Callable[[str, int], None]
-    ) -> tuple[str, int]:
-        """The fewest oldest turns folded into the summary once the turns or the summary are past
-        their budget (S20): the summary to use and the position it runs to."""
-        pairs = positioned_turns(history, mode=self.request.mode, after=chat.summary_upto)
-        turns = [turn for turn, _ in pairs]
-        if not needs_fold(chat.summary, turns):
-            return chat.summary, chat.summary_upto
+        self,
+        chat: Chat,
+        history: Sequence[Message],
+        mode: ChatMode,
+        on_fold: Callable[[SummaryKind, str, int], None],
+    ) -> Summary:
+        """The summary an answer in `mode` reads, its oldest turns folded in first once it is
+        past its budget (S20)."""
+        kind = summary_kind(mode)
+        kept = chat.summaries[kind]
+        due = due_fold(history, kind, kept)
+        if due is None:
+            return kept
         self.on_stage("folding", None)
-        count = to_fold(turns)
-        build = general_system if self.request.mode == "general" else meetings_system
-        summary = fold(
+        build = general_system if mode == "general" else meetings_system
+        text = fold(
             self.deps.provider,
             model=self.deps.llm.model,
-            system=build(today=self.now.date(), summary=chat.summary),  # the block it replaces
-            summary=chat.summary,
-            turns=turns[:count],
+            system=build(today=self.now.date(), summary=kept.text),  # the block it replaces
+            summary=kept.text,
+            turns=due.turns,
             cancel=self.cancel,
         )
-        upto = pairs[count - 1][1] if count else chat.summary_upto
-        on_fold(summary, upto)
-        return summary, upto
+        on_fold(kind, text, due.upto)
+        return Summary(text, due.upto)
 
     def _names(self) -> list[str]:
         with closing(self.deps.connect()) as conn:
@@ -315,30 +317,34 @@ class _Reply:
     def _meetings(
         self,
         conn: sqlite3.Connection,
+        chat: Chat,
         history: Sequence[Message],
-        summary: str,
-        upto: int,
         on_delta: Callable[[str, str], None],
+        on_fold: Callable[[SummaryKind, str, int], None],
     ) -> Outcome:
         """The plan, from the request, a starter, a command or the plan call; then its answer."""
         people = PersonStore(conn).list_people()
-        system = meetings_system(today=self.now.date(), summary=summary)
-        turns = history_turns(history, mode="meetings", after=upto)
         request = self.request
         plan = request.plan
+        command = None
+        if plan is None and request.preset is None:
+            command = parse_command(conn, request.text, self.now)
+        if command is not None and command.general is not None:  # General, this once
+            whole = self._fold(chat, history, "general", on_fold)
+            general_turns = history_turns(history, mode="general", after=whole.upto)
+            names = [p.name for p in people]
+            return self._general(command.general, whole.text, general_turns, names, on_delta)
+        kept = self._fold(chat, history, "meetings", on_fold)
+        system = meetings_system(today=self.now.date(), summary=kept.text)
+        turns = history_turns(history, mode="meetings", after=kept.upto)
         if plan is None and request.preset is not None:
             if request.person_id is None and request.preset in ("catch_up", "open_from_last"):
                 return self._ask_back(conn, _waiting_plan(request.preset), "who", people)
             plan = preset_plan(conn, request.preset, request.person_id, self.now)
-        if plan is None:
-            command = parse_command(conn, request.text, self.now)
-            if command is not None and command.general is not None:  # General, this once
-                general_turns = history_turns(history, mode="general", after=upto)
-                names = [p.name for p in people]
-                return self._general(command.general, summary, general_turns, names, on_delta)
-            if command is not None and command.ask_who:
+        if command is not None:
+            if command.ask_who:
                 return self._ask_back(conn, _waiting_plan("catch_up"), "who", people)
-            plan = None if command is None else command.plan
+            plan = command.plan
         if plan is None:
             self.on_stage("planning", None)
             rows = answer_json.last_rows(history)

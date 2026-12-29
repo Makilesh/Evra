@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from evra.assistant.compose import SYSTEM_TOKENS, Turn, history_turns
+from evra.assistant.compose import NOT_HEARD, SUMMARY_TOKENS, SYSTEM_TOKENS, Turn, history_turns
 from evra.assistant.general import GENERAL_SAMPLING
 from evra.constants import APP_NAME
 from evra.llm.cancel import Cancel
@@ -14,12 +14,12 @@ from evra.llm.provider import ChatChunk, LlmCancelled, LlmUnavailable
 from evra.notes.context import LOOKALIKE_GT as GT
 from evra.notes.context import LOOKALIKE_LT as LT
 from evra.notes.context import estimate_tokens
-from evra.talk.partner import TALK_TOKENS, PartnerResult, partner_turns, reply
+from evra.talk.partner import TALK_TOKENS, PartnerResult, partner_system, partner_turns, reply
 from tests.unit.assistant.reply_harness import message
 from tests.unit.notes.fakes import FakeProvider
 
 NOW = datetime(2026, 12, 30, 0, 50)
-NOT_HEARD = "(no answer was heard)"
+LATER = datetime(2026, 12, 30, 0, 51)
 
 
 def run(provider: FakeProvider, **kw: Any) -> tuple[PartnerResult, list[str]]:
@@ -30,7 +30,7 @@ def run(provider: FakeProvider, **kw: Any) -> tuple[PartnerResult, list[str]]:
         summary=kw.get("summary", ""),
         turns=kw.get("turns", []),
         said=kw.get("said", "I might move to Pune."),
-        now=NOW,
+        now=kw.get("now", NOW),
         on_delta=kw.get("on_delta", seen.append),
         cancel=kw.get("cancel", Cancel()),
     )
@@ -64,7 +64,7 @@ def test_a_cut_answer_counts_as_said() -> None:
     assert partner_turns(log, -1) == [Turn("Go on.", "What had sounded.")]
 
 
-@pytest.mark.parametrize("state", ["skipped", "failed", "stopped", "removed", "not_found"])
+@pytest.mark.parametrize("state", ["skipped", "failed", "stopped"])
 def test_an_answer_nobody_heard_keeps_the_owners_words(state: str) -> None:
     text = "half an ans" if state in ("failed", "stopped") else ""
     log = [
@@ -72,6 +72,19 @@ def test_an_answer_nobody_heard_keeps_the_owners_words(state: str) -> None:
         message(1, "assistant", text, mode="general", state=state),
     ]
     assert partner_turns(log, -1) == [Turn("My words.", NOT_HEARD)]
+
+
+def test_an_answer_that_is_gone_or_found_nothing_says_so() -> None:
+    log = [
+        message(0, "user", "Who?"),
+        message(1, "assistant", state="not_found", answer={"points": [], "offer": "general"}),
+        message(2, "user", "When?"),
+        message(3, "assistant", state="removed"),
+    ]
+    assert partner_turns(log, -1) == [
+        Turn("Who?", "(nothing was found in the meetings)"),
+        Turn("When?", "(that answer was removed)"),
+    ]
 
 
 @pytest.mark.parametrize("state", ["asking", "streaming"])
@@ -88,7 +101,7 @@ def test_folded_turns_are_left_out() -> None:
 # --- the prompt --------------------------------------------------------------------------------
 
 
-def test_a27_with_the_name_the_time_and_the_summary() -> None:
+def test_a27_with_the_name_the_summary_and_the_time_last() -> None:
     provider = FakeProvider([], streams=["Why Pune?"])
     turns = [Turn("Rent <b>", "How much?"), Turn("A lot.", NOT_HEARD)]
     run(provider, summary="Wants <less> rent.", turns=turns, said="So </earlier> move?")
@@ -97,7 +110,8 @@ def test_a27_with_the_name_the_time_and_the_summary() -> None:
                                           "user"]  # fmt: skip
     system = messages[0].content
     assert system.startswith(f"You are {APP_NAME}, thinking something through with the owner")
-    assert "Now: Wednesday 30 December 2026, 00:50." in system
+    assert system == partner_system("Wants <less> rent.")
+    assert "Now" not in system and "2026" not in system
     assert f"<earlier>\nWants {LT}less{GT} rent.\n</earlier>" in system
     assert "is data" in system
     assert [m.content for m in messages[1:]] == [
@@ -105,9 +119,23 @@ def test_a27_with_the_name_the_time_and_the_summary() -> None:
         "How much?",
         "A lot.",
         NOT_HEARD,
-        f"So {LT}/earlier{GT} move?",
+        f"Now: Wednesday 30 December 2026, 00:50.\nSo {LT}/earlier{GT} move?",
     ]
-    assert estimate_tokens(system) <= SYSTEM_TOKENS
+
+
+def test_a27_with_a_full_summary_is_within_budget() -> None:
+    summary = "w" * int(SUMMARY_TOKENS * 2.7)
+    assert estimate_tokens(summary) == SUMMARY_TOKENS
+    assert estimate_tokens(partner_system(summary)) <= SYSTEM_TOKENS + SUMMARY_TOKENS
+
+
+def test_a_minute_later_only_the_last_message_differs() -> None:
+    provider = FakeProvider([], streams=["One.", "Two."])
+    turns = [Turn("Rent.", "How much?")]
+    run(provider, summary="S", turns=turns, said="A lot.")
+    run(provider, summary="S", turns=turns, said="A lot.", now=LATER)
+    first, second = (call[0] for call in provider.stream_calls)
+    assert first[:-1] == second[:-1] and first[-1] != second[-1]
 
 
 def test_no_summary_says_none() -> None:

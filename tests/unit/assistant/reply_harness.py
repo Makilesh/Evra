@@ -13,7 +13,7 @@ from evra.config import LlmSettings
 from evra.documents.search import DocumentSearch
 from evra.llm.cancel import Cancel
 from evra.notes.semantic import Embedder
-from evra.store.chats import Chat, ChatMode, Message
+from evra.store.chats import Chat, ChatMode, Message, Summary, SummaryKind
 from evra.store.db import connect
 from evra.store.migrate import migrate
 from evra.web.gather import WebSources
@@ -39,11 +39,13 @@ def fixture_db(tmp_path: Path) -> Db:
 class Seen:
     stages: list[tuple[str, int | None]] = field(default_factory=list)
     deltas: list[str] = field(default_factory=list)
-    folds: list[tuple[str, int]] = field(default_factory=list)
+    folds: list[tuple[SummaryKind, str, int]] = field(default_factory=list)
 
 
 def a_chat(mode: ChatMode = "meetings", summary: str = "", upto: int = -1) -> Chat:
-    return Chat("c", 0, 0, "A chat", False, mode, True, summary, upto)
+    """A chat with the same summary for both ways of reading it, as migration 0008 leaves one."""
+    kept = Summary(summary, upto)
+    return Chat("c", 0, 0, "A chat", False, mode, True, {"meetings": kept, "whole": kept})
 
 
 def run(
@@ -75,7 +77,7 @@ def run(
         request,
         on_stage=lambda stage, n, kind: seen.stages.append((stage, n)),
         on_delta=lambda text, thinking: seen.deltas.append(text),
-        on_fold=lambda summary, upto: seen.folds.append((summary, upto)),
+        on_fold=lambda kind, text, upto: seen.folds.append((kind, text, upto)),
         cancel=cancel or Cancel(),
     )
     return outcome, seen
