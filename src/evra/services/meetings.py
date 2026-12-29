@@ -119,6 +119,9 @@ class MeetingService:
         # Evra's own voice is quiet while this is held: always taken before the lock below,
         # since it waits for a sample to end. It says whether the voice did go quiet
         self._hush = hush
+        # Held while the mic check opens its microphone and while devices are listed again, which
+        # frees every open stream: always taken after the hush and before the lock below
+        self._mic_opening = threading.Lock()
         self._lock = threading.Lock()
         self._settings_lock = threading.Lock()
         self._state: State = "idle"
@@ -188,10 +191,11 @@ class MeetingService:
 
     def list_mics(self) -> MicList:
         """The mics as they are now. Devices are enumerated again only while nothing records
-        and no mic is being checked: re-enumerating closes open streams, so the lock keeps a
-        Record from starting meanwhile, and the hush keeps Evra's voice from sounding. Should
-        the voice sound on, the list may be a little old: better than freeing its stream."""
-        with self._hush() as quiet, self._lock:
+        and no mic is being checked: re-enumerating closes open streams, so the locks keep a
+        check's mic from opening and a Record from starting meanwhile, and the hush keeps Evra's
+        voice from sounding. Should the voice sound on, the list may be a little old: better
+        than freeing its stream."""
+        with self._hush() as quiet, self._mic_opening, self._lock:
             if self._state == "idle" and not self._closing and not self._mic_check.running:
                 if quiet:
                     try:
@@ -213,11 +217,12 @@ class MeetingService:
         until stop_mic_check, a Record or the window closing. Nothing is recorded. Refused
         while a recording or a note runs ("busy"); a mic that can't be opened says why, with
         the fix ("mic")."""
-        refused = self._check_refused()
-        if refused:
-            return {"ok": False, "reason": refused}
         try:
-            with self._hush():  # until `checking_mic` says so, or it would hear Evra's voice
+            # hushed until `checking_mic` says so, or it would hear Evra's voice
+            with self._hush(), self._mic_opening:
+                refused = self._check_refused()
+                if refused:
+                    return {"ok": False, "reason": refused}
                 self._mic_check.start(mic_name)
         except CaptureError as exc:
             log.info("mic_check_failed", error=type(exc).__name__)
@@ -234,6 +239,11 @@ class MeetingService:
     def stop_mic_check(self) -> dict[str, Any]:
         self._mic_check.stop()
         return {"ok": True}
+
+    def _end_mic_check(self) -> None:
+        """Once the state refuses a new check: end the one that runs, or is just opening."""
+        with self._mic_opening:
+            self._mic_check.stop()
 
     def _check_refused(self) -> str:
         with self._lock:
@@ -254,7 +264,7 @@ class MeetingService:
             return {"ok": False, "reason": refused}
         if not quiet:  # as in list_mics: better a list a little old than a freed stream
             log.warning("devices_not_refreshed", error="voice_not_quiet")
-        self._mic_check.stop()  # the welcome card's check lets go of the microphone
+        self._end_mic_check()  # the welcome card's check lets go of the microphone
         try:
             self._kit.prepare()
             if self._is_closing():  # the window closed while speech recognition loaded
@@ -488,7 +498,7 @@ class MeetingService:
             self._closing = True
             recording = self._recording if self._state == "recording" else None
             self._recording = None
-        self._mic_check.stop()
+        self._end_mic_check()
         self._stop_ticker()
         if recording is not None:
             try:

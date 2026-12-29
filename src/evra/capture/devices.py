@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from evra.audio.devices_lock import SOUND_DEVICES
 from evra.capture.sources import MicUnavailableError
 from evra.constants import APP_NAME
 
@@ -37,10 +38,12 @@ def _sounddevice() -> Any:
 def refresh_devices(backend: Any = None) -> None:
     """Enumerate devices again. PortAudio lists them once, at start-up, so mics connected
     since then (or a changed Windows default) are otherwise invisible to a long-running window.
-    Pa_Terminate closes every open sounddevice stream: call this only when nothing records."""
+    Pa_Terminate closes every open sounddevice stream, and SOUND_DEVICES can't prevent that:
+    call this only when nothing records or sounds, and nothing is about to."""
     sd = backend or _sounddevice()
-    sd._terminate()
-    sd._initialize()
+    with SOUND_DEVICES:
+        sd._terminate()
+        sd._initialize()
 
 
 def _full_name(name: str, names: list[str]) -> str:
@@ -53,11 +56,12 @@ def _full_name(name: str, names: list[str]) -> str:
 def _entries(sd: Any) -> tuple[list[tuple[int, str]], str]:
     """(device index, display name) of each mic on the default input's host API, and the
     default mic's display name."""
-    try:
-        default = sd.query_devices(kind="input")
-    except Exception:  # no input device at all (sounddevice raises ValueError/PortAudioError)
-        return [], ""
-    devices = list(sd.query_devices())
+    with SOUND_DEVICES:
+        try:
+            default = sd.query_devices(kind="input")
+        except Exception:  # no input device at all (sounddevice raises ValueError/PortAudioError)
+            return [], ""
+        devices = list(sd.query_devices())
     names = [str(d["name"]) for d in devices if d["max_input_channels"] > 0]
     entries = [
         (index, _full_name(str(d["name"]), names))

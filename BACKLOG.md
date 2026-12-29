@@ -305,8 +305,6 @@ The full list (100 features, with links) is in `private/research/reports/`.
 
 ## Evra's voice, later (2026-12-29)
 
-- The mic check opens its stream without the meeting lock, so a mic list read at the same moment can re-list the devices under it and end the check. Older than the voice.
-- The microphone and the speaker opening at the same instant take no common lock. To settle before a hands-free talk (part 2).
 - Saying a sentence can't be abandoned halfway; its sound is dropped instead.
 - A voice file damaged after its download can't be repaired from the window: Play fails each time and Download doesn't come back. Check the files again after a failure, and offer the download when one is wrong.
 - Stop on a stalled download waits for the connection's own timeout, up to 60 s (first-run setup too).

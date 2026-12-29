@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from evra.audio.devices_lock import SOUND_DEVICES
 from evra.audio.ringbuffer import ChunkRing
 from evra.capture.sources import MIC_PRIVACY_HINT, MicUnavailableError
 
@@ -18,9 +19,11 @@ def _sounddevice() -> Any:
 
 def list_input_devices(backend: Any = None) -> list[dict[str, object]]:
     sd = backend or _sounddevice()
+    with SOUND_DEVICES:
+        devices = sd.query_devices()
     return [
         {"index": i, "name": d["name"], "rate": d["default_samplerate"]}
-        for i, d in enumerate(sd.query_devices())
+        for i, d in enumerate(devices)
         if d["max_input_channels"] > 0
     ]
 
@@ -37,7 +40,8 @@ class MicSource:
     ) -> None:
         self._sd = backend or _sounddevice()
         try:
-            info = self._sd.query_devices(device, kind="input")
+            with SOUND_DEVICES:
+                info = self._sd.query_devices(device, kind="input")
         except (ValueError, self._sd.PortAudioError) as exc:
             raise MicUnavailableError(f"microphone {device!r} not found", MIC_PRIVACY_HINT) from exc
         self._device = device
@@ -57,15 +61,20 @@ class MicSource:
 
     def start(self) -> None:
         try:
-            stream = self._sd.InputStream(
-                device=self._device,
-                samplerate=self.native_rate,
-                channels=1,
-                dtype="float32",
-                blocksize=self.native_rate // 100,
-                callback=self._callback,
-            )
-            stream.start()
+            with SOUND_DEVICES:
+                stream = self._sd.InputStream(
+                    device=self._device,
+                    samplerate=self.native_rate,
+                    channels=1,
+                    dtype="float32",
+                    blocksize=self.native_rate // 100,
+                    callback=self._callback,
+                )
+                try:
+                    stream.start()
+                except BaseException:
+                    stream.close()
+                    raise
         except self._sd.PortAudioError as exc:
             raise MicUnavailableError(
                 f"could not open microphone {self.name!r}", MIC_PRIVACY_HINT
@@ -75,8 +84,9 @@ class MicSource:
 
     def stop(self) -> None:
         if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
+            with SOUND_DEVICES:
+                self._stream.stop()
+                self._stream.close()
             self._stream = None
 
     def is_active(self) -> bool:

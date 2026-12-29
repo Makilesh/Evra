@@ -1,8 +1,9 @@
 """Plays speech on Windows' default speaker, one sound at a time, and stops it at once.
 
-PortAudio takes no lock: ending a stream while `write()` waits inside it (as `refresh_devices`
-does to every open stream) frees memory that call still uses. So the stream asks for its sound
-from a thread of its own, which PortAudio always ends first, and `play` only waits.
+Opening and closing a stream hold SOUND_DEVICES, but waiting for the sound can't. Ending a stream
+while `write()` waits inside it (as `refresh_devices` does to every open stream) would free memory
+that call still uses. So the stream asks for its sound from a thread of its own, which PortAudio
+always ends first, and `play` only waits.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import threading
 from collections.abc import Callable
 from typing import Any, Final
 
+from evra.audio.devices_lock import SOUND_DEVICES
 from evra.speech.pocket import Speech
 
 BLOCK_MS: Final = 20
@@ -124,20 +126,29 @@ class Player:
                 self._sound.stop()
 
     def _run(self, sound: _Sound, sample_rate: int) -> None:
-        stream = self._open_stream(
-            samplerate=sample_rate,
-            blocksize=sample_rate * BLOCK_MS // 1000,
-            channels=1,
-            dtype="int16",
-            callback=sound.fill,
-            finished_callback=sound.ended,
-        )
+        with SOUND_DEVICES:
+            stream = self._open_stream(
+                samplerate=sample_rate,
+                blocksize=sample_rate * BLOCK_MS // 1000,
+                channels=1,
+                dtype="int16",
+                callback=sound.fill,
+                finished_callback=sound.ended,
+            )
+            try:
+                sound.latency = float(stream.latency)
+                stream.start()
+            except BaseException:
+                self._close(sound, stream)
+                raise
         try:
-            sound.latency = float(stream.latency)
-            stream.start()
             sound.wait()
         finally:
-            if sound.lost:
+            self._close(sound, stream)
+
+    def _close(self, sound: _Sound, stream: Any) -> None:
+        with SOUND_DEVICES:
+            if sound.lost:  # asked under the lock: listing the devices again may just have done it
                 # PortAudio ended it by itself and may be freeing it, so it is not touched again,
                 # only kept: PortAudio's thread may still be leaving `ended`. So a stream whose
                 # speaker went away stays open until the devices are next listed again

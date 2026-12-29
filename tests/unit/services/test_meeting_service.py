@@ -784,6 +784,68 @@ def test_the_devices_are_not_listed_again_while_a_mic_is_checked(tmp_path: Path)
     assert refreshed == [True]
 
 
+def test_the_devices_are_not_listed_again_while_a_checked_mic_opens(tmp_path: Path) -> None:
+    """The check counts from before its microphone opens, not from when it is open."""
+    service, _, check, _ = make_checked(tmp_path)
+    opening, refreshed, listed = (threading.Event() for _ in range(3))
+    under_it: list[bool] = []
+
+    def open_slowly(mic_name: str) -> None:
+        opening.set()
+        under_it.append(refreshed.wait(0.2))
+        check.running = True
+
+    def list_them() -> None:
+        service.list_mics()
+        listed.set()
+
+    check.start = open_slowly  # type: ignore[method-assign]
+    service._refresh_devices = refreshed.set  # type: ignore[method-assign]
+    service._list_mics = lambda: MicList("Array", ("Array",))  # type: ignore[method-assign]
+    checking = threading.Thread(target=service.check_mic, args=("",), daemon=True)
+    checking.start()
+    assert opening.wait(10)
+    threading.Thread(target=list_them, daemon=True).start()
+    checking.join(10)
+    assert listed.wait(10), "locked up"
+    assert under_it == [False]
+    assert not refreshed.is_set()
+
+
+def test_a_check_that_waited_while_a_record_started_opens_no_mic(tmp_path: Path) -> None:
+    """The recording lists the devices again, which would free the check's stream."""
+    waiting, go_on = threading.Event(), threading.Event()
+
+    @contextmanager
+    def hush() -> Iterator[bool]:
+        if threading.current_thread().name == "checking":
+            waiting.set()
+            assert go_on.wait(10)
+        yield True
+
+    checks: list[FakeMicCheck] = []
+
+    def check_for(on_level: Callable[[float], None]) -> FakeMicCheck:
+        checks.append(FakeMicCheck(on_level))
+        return checks[-1]
+
+    service, events, _, _ = make(tmp_path, mic_check_for=check_for, hush=hush)
+    replies: list[dict[str, Any]] = []
+    checking = threading.Thread(
+        target=lambda: replies.append(service.check_mic("")), name="checking", daemon=True
+    )
+    checking.start()
+    assert waiting.wait(10)
+    assert service.start("")["ok"] is True
+    go_on.set()
+    checking.join(10)
+    assert replies == [{"ok": False, "reason": "busy"}]
+    assert checks[0].started == []
+    events.wait_for("transcript.utterance")
+    service.stop()
+    events.wait_for("note.ready")
+
+
 def test_closing_ends_the_mic_check(tmp_path: Path) -> None:
     service, _, check, _ = make_checked(tmp_path)
     service.check_mic("")

@@ -102,3 +102,21 @@ def test_is_active_follows_the_stream() -> None:
     assert mic.is_active()
     sd.stream.active = False  # type: ignore[union-attr]
     assert not mic.is_active()
+
+
+def test_a_stream_that_does_not_start_is_closed() -> None:
+    class Dead(FakeStream):
+        def start(self) -> None:
+            raise FakePortAudioError("Error starting stream")
+
+    sd = FakeSd()
+    streams: list[Dead] = []
+
+    def open_dead(**kwargs: Any) -> Dead:
+        streams.append(Dead(False, **kwargs))
+        return streams[-1]
+
+    sd.InputStream = open_dead  # type: ignore[method-assign]
+    with pytest.raises(MicUnavailableError):
+        MicSource(backend=sd).start()
+    assert streams[0].closed
