@@ -517,7 +517,7 @@ ROUND_TWO = [
     ("in his 20s or 30s", "in his twenties or thirties"),
     ("in their teens and 20s", "in their teens and twenties"),
     ("Ages 20s-30s", "Ages twenties to thirties"),
-    ("20s through 40s", "twenties through forties"),
+    ("Ages 20s through 40s", "Ages twenties through forties"),
     # still seconds
     ("30s", "thirty seconds"),
     ("wait 30s", "wait thirty seconds"),
@@ -558,7 +558,7 @@ ROUND_TWO = [
     ("9 - 10 works", "nine to ten works"),
     ("10 - 3 = 7", "ten minus three equals seven"),
     ("3 - 5 = -2", "three minus five equals minus two"),
-    ("7 - 7", "seven minus seven"),
+    ("7 - 7", "seven to seven"),
     ("$5 - $10", "five to ten dollars"),
     ("$5 m - $10 m", "five million to ten million dollars"),
     ("5kg - 10kg", "five kilograms to ten kilograms"),
@@ -618,4 +618,51 @@ def test_the_round_two_patterns_are_fast(unit: str) -> None:
     started = time.perf_counter()
     spoken(written)
     spoken("iPhone " + written + "x")
+    assert time.perf_counter() - started < 1.0
+
+
+# fix round 3: simpler rules
+ROUND_THREE = [
+    ("The call is 10:30 - 11:00", "The call is ten thirty to eleven o'clock"),
+    ("Meet 2:45 - 3:15 pm", "Meet two forty-five to three fifteen p m"),
+    ("Lunch 12 - 1", "Lunch twelve to one"),
+    ("from 11 - 1", "from eleven to one"),
+    ("10 - 3 = 7", "ten minus three equals seven"),
+    ("15 - 5 is 10", "fifteen minus five is ten"),
+    ("$10 - $3 = $7", "ten dollars minus three dollars equals seven dollars"),
+    ("Jan 5 - 7", "Jan five to seven"),
+    ("9 - 10 works", "nine to ten works"),
+    (
+        "$1,599 M3 MacBook",
+        "one thousand five hundred and ninety-nine dollars M three MacBook",
+    ),
+    ("$5 M", "five million dollars"),
+    ("$5 k2", "five dollars k two"),
+    ("30s to 60s", "thirty seconds to sixty seconds"),
+    ("Retry after 30s or 60s", "Retry after thirty seconds or sixty seconds"),
+    ("the 80s and 90s", "the eighties and nineties"),
+    ("her 20s and 30s", "her twenties and thirties"),
+    ("Ages 20s-30s", "Ages twenties to thirties"),
+    ("aged 20s to 30s", "aged twenties to thirties"),
+    ("The 30 min it took", "The thirty minutes it took"),
+    ("the 2h I spent", "the two hours I spent"),
+    ("a 2h meeting", "a two hour meeting"),
+    ("a 10 km race", "a ten kilometre race"),
+]
+
+
+@pytest.mark.parametrize(("written", "said"), ROUND_THREE)
+def test_round_three(written: str, said: str) -> None:
+    assert spoken(written) == said
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["1 - 1 is ", "1:11 - ", "$1 - $", "1 min - ", "the 20s and ", "teens to 20s or ", "a 1h "],
+)
+def test_the_round_three_patterns_are_fast(unit: str) -> None:
+    written = (unit * (20_000 // len(unit) + 1))[:20_000]
+    started = time.perf_counter()
+    spoken(written)
+    spoken(written + "x")
     assert time.perf_counter() - started < 1.0

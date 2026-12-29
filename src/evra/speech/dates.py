@@ -119,13 +119,13 @@ _HUNDREDS_OF = re.compile(r"(?<![\d,.])(10|100|1000)s(?= of\b)")
 _MANY = {"10": "tens", "100": "hundreds", "1000": "thousands"}
 # Without the apostrophe, "30s" is thirty seconds, unless a word leads it or it is joined to
 # another decade. "the 30s timeout" is seconds all the same.
-_LEADS_DECADE = re.compile(
-    r"\b(?i:the|his|her|their|my|your|our|its|low|mid|high|upper|early|late)[ -]\Z"
-)
-_DECADE_OR_TEENS = r"(?:teens|(?:19|20)?[2-9]0'?s)"
+_LEAD = r"(?i:the|his|her|their|my|your|our|its|low|mid|high|upper|early|late|ages|aged)[ -]"
+_LEADS_DECADE = re.compile(rf"\b{_LEAD}\Z")
+# the other of two joined decades says they are decades: it is led, or it is "teens"
+_OTHER = rf"(?:teens|{_LEAD}(?:19|20)?[2-9]0'?s)"
 _JOIN = r"(?: ?[-\N{EN DASH}] ?| (?:and|or|to|through) )"
-_JOINED_BEFORE = re.compile(rf"\b{_DECADE_OR_TEENS}{_JOIN}\Z")
-_JOINED_AFTER = re.compile(rf"{_JOIN}{_DECADE_OR_TEENS}(?![A-Za-z])")
+_JOINED_BEFORE = re.compile(rf"\b{_OTHER}{_JOIN}\Z")
+_JOINED_AFTER = re.compile(rf"{_JOIN}{_OTHER}(?![A-Za-z])")
 _TIMED = re.compile(rf" (?:{SECONDS_NOUNS})s?(?![A-Za-z])")
 _LOOK_BACK = 60  # characters: enough for any word that may lead a year
 

@@ -207,34 +207,21 @@ _COMPARISON = re.compile(r"(?<![<>=-])([<>]=?) ?(?=(?:US|CA|A)?[-$£€₹¥]?\.
 _OR_MORE = re.compile(rf"(?<![\d.$£€₹¥])(?<!\d,)({GROUPED}(?:\.\d+)?)(%|[kKM])?\+(?![+\d]| ?\d)")
 
 
-# A plain hyphen with a space each side: a range when the second number is larger, unless a sum
-# is being worked ("= 7", "is 10").
-# what may stand between a number and the hyphen after it
-_AFTER_NUMBER = r"(%| ?(?:kg|km|cm|mm|ms|min|mn|bn|tn|KB|MB|GB|TB|[kKMmhs])(?![A-Za-z]))"
-_SPACED_HYPHEN = re.compile(
-    rf"(?<![\d.,])({GROUPED}(?:\.\d+)?){_AFTER_NUMBER}? - "
-    rf"(?=(?:US|CA|A)?[$£€₹¥]?({AMOUNT}){_AFTER_NUMBER}?"
-    r"( ?(?:=|is\b|equals\b) ?-?[$£€₹¥]?\.?\d)?)"
+# what makes the text before a hyphen the end of a number
+_NUMBER_BEFORE = (
+    r"(?:(?<=\d)|(?<=[ap]m)|(?<=%)|(?<=\d[kKMmhs])|(?<=\dmin)"
+    r"|(?<=\d(?:kg|km|cm|mm|ms|mn|bn|tn|KB|MB|GB|TB))"
+    r"|(?<=\d [kKMmhs])|(?<=\d min)|(?<=\d (?:kg|km|cm|mm|ms|mn|bn|tn|KB|MB|GB|TB)))"
 )
-_SIZES = {"k": 1e3, "K": 1e3, "m": 1e6, "M": 1e6, "mn": 1e6, "bn": 1e9, "tn": 1e12}
+# A spaced hyphen is a range, like any other. Only in a sum being worked ("= 7", "is 10") is it
+# minus.
+_WORKED = re.compile(
+    rf"{_NUMBER_BEFORE} - (?=(?:US|CA|A)?[$£€₹¥]?{AMOUNT}(?: ?(?:%|[A-Za-z]{{1,3}}\b))?"
+    r" ?(?:=|is\b|equals\b) ?-?[$£€₹¥]?\.?\d)"
+)
 # "4s" after "iPhone" is a model, not four seconds
 _IPHONES = re.compile(r"\b(?i:iphone) [4-6]s(?:(?:, | and | or |/)[4-6]s)*(?![A-Za-z])")
 _MODEL = re.compile(r"([4-6])s")
-
-
-def _size(number: str, scale: str) -> float:
-    return float(number.replace(",", "")) * _SIZES.get(scale, 1)
-
-
-def _spaced_hyphen(match: re.Match[str]) -> str:
-    first, scale, second, second_scale, worked = match.groups()
-    short, second_short = (scale or "").strip(), (second_scale or "").strip()
-    # two different units ("30 min - 1 h") cannot be compared, and are a range
-    units = {short, second_short} - {"", "%", *_SIZES}
-    larger = len(units) > 1 or _size(second, second_short) > _size(first, short)
-    # an en dash is read as a range by the steps that follow
-    joined = "\N{EN DASH}" if larger and not worked else "minus"
-    return f"{first}{scale or ''} {joined} "
 
 
 def _iphones(match: re.Match[str]) -> str:
@@ -245,7 +232,7 @@ def _marks(text: str) -> str:
     for pattern, words in _MARKS:
         text = pattern.sub(words, text)
     text = _COMPARISON.sub(lambda m: f" {_COMPARISONS[m[1]]} ", text)
-    text = _IPHONES.sub(_iphones, _SPACED_HYPHEN.sub(_spaced_hyphen, text))
+    text = _IPHONES.sub(_iphones, _WORKED.sub(" minus ", text))
     return _OR_MORE.sub(lambda m: apart(m, f"more than {m[1]}{m[2] or ''}"), text)
 
 
@@ -287,12 +274,7 @@ def _minus(text: str) -> str:
 
 # Step: ranges. "2-3" and "5pm-6pm" are "to".
 
-_RANGE = re.compile(
-    r"(?:(?<=\d)|(?<=[ap]m)|(?<=%)|(?<=\d[kKMmhs])|(?<=\dmin)"
-    r"|(?<=\d(?:kg|km|cm|mm|ms|mn|bn|tn|KB|MB|GB|TB))"
-    r"|(?<=\d [kKMmhs])|(?<=\d min)|(?<=\d (?:kg|km|cm|mm|ms|mn|bn|tn|KB|MB|GB|TB)))"
-    r" ?[-\N{EN DASH}] ?(?=[$£€₹¥]?\d)"
-)
+_RANGE = re.compile(rf"{_NUMBER_BEFORE} ?[-\N{{EN DASH}}] ?(?=[$£€₹¥]?\d)")
 _QUARTERS = re.compile(r"\b(Q[1-4]) ?[-\N{EN DASH}] ?(?=Q[1-4])")
 
 

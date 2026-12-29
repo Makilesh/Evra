@@ -42,12 +42,12 @@ _PER |= {"kg": "a kilogram", "km": "a kilometre", "KB": "a kilobyte", "MB": "a m
 _PER |= {"GB": "a gigabyte", "TB": "a terabyte"}
 
 _SCALE = (
-    rf"(?: ?(?:{_SCALE_WORDS}s?|{'|'.join(_SPACED)})| ?[{''.join(_SHORT)}m]|[bB])"
-    r"(?![A-Za-z])"
+    rf"(?: ?(?:{_SCALE_WORDS}s?|{'|'.join(_SPACED)})(?![A-Za-z])"
+    rf"| ?[{''.join(_SHORT)}m](?![A-Za-z\d])|[bB](?![A-Za-z]))"
 )
 _MONEY = re.compile(
     rf"({CURRENCY}) ?(-)? ?({AMOUNT})({_SCALE})?"
-    rf"(?:(?:-| ?\N{{EN DASH}} ?)(?:{CURRENCY})? ?({AMOUNT})({_SCALE})?)?"
+    rf"(?: ?[-\N{{EN DASH}}] ?(?:{CURRENCY})? ?({AMOUNT})({_SCALE})?)?"
     rf"(?: ?/ ?({'|'.join(_PER)})(?![A-Za-z]))?(\+(?![+\d]))?"
 )
 _WORD = re.compile(r" ([A-Za-z]+)")
@@ -130,21 +130,13 @@ _NUMBER_START = r"(?<![A-Za-z\d.])(?<!\d,)"
 _MEASURE = re.compile(
     rf"{_NUMBER_START}({AMOUNT})"
     r"(?: ?(km/h|km|kg|cm|mm|ms|min|m|KB|MB|GB|TB|h|s)(?![A-Za-z])(/s(?:ec)?(?![A-Za-z]))?"
-    rf"|(?:([{''.join(_SHORT)}])| ?({'|'.join(_SPACED)}))(?![A-Za-z]))"
+    rf"|(?:([{''.join(_SHORT)}])(?![A-Za-z\d])| ?({'|'.join(_SPACED)})(?![A-Za-z])))"
     r"(\+(?![+\d]| ?\d))?"
 )
 # "1h 30m" and "3m 20s": beside hours or seconds, "m" is minutes
 _TWO_PARTS = re.compile(rf"{_NUMBER_START}({AMOUNT}) ?(h|min|m) ?(\d+) ?(min|m|s)(?![A-Za-z])")
 _PAIRS = {("h", "m"), ("h", "min"), ("m", "s"), ("min", "s")}
 _ARTICLE = re.compile(r"\b(?i:a|an|the) \Z")
-# a unit after "a" or "the" is singular when a noun follows; none of these is one
-_NOT_A_NOUN = frozenset(
-    [
-        *["of", "between", "to", "from", "and", "or", "that", "which", "we", "is", "are", "was"],
-        *["were", "in", "on", "at", "for", "so", "left", "ago", "long", "away", "later"],
-        *["before", "after", "more", "less"],
-    ]
-)
 _MINUTES_NOUNS = frozenset(
     [
         *SECONDS_NOUNS.split("|"),
@@ -152,6 +144,8 @@ _MINUTES_NOUNS = frozenset(
         *["interview", "standup", "nap", "commute", "ride"],
     ]
 )
+# after "a" or "the", the unit before one of these is singular: "a two hour meeting"
+_MODIFIED = _MINUTES_NOUNS | {"race"}
 _MILLIONS_OF = frozenset(["users", "people", "customers", "downloads", "budget"])
 # "4K monitor" and "a 5K run" keep their letter
 _K_NOUNS = frozenset(
@@ -172,8 +166,8 @@ def _modifies(match: re.Match[str]) -> bool:
     start = match.start()
     if not _ARTICLE.search(match.string[max(0, start - 5) : start]):
         return False
-    word = _next_word(match)
-    return bool(word) and word.lower() not in _NOT_A_NOUN
+    word = _next_word(match).lower()
+    return word in _MODIFIED or word.removesuffix("s") in _MODIFIED
 
 
 def _unit(amount: str, unit: str, singular: bool) -> str:
