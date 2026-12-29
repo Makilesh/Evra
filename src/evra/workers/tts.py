@@ -7,12 +7,15 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
+import structlog
 
 from evra.modelstore import VoiceCatalog
 from evra.speech.pocket import VOICE_RATE, PocketEngine, Speech
 from evra.speech.spoken import spoken
 from evra.workers.protocol import Handler
 from evra.workers.supervisor import Worker
+
+log = structlog.get_logger(__name__)
 
 
 def make_tts_handler(
@@ -30,6 +33,7 @@ def make_tts_handler(
             return {
                 "pcm": speech.samples.astype("<i2").tobytes(),
                 "sample_rate": speech.sample_rate,
+                "retries": speech.retries,
             }
         raise ValueError(f"unknown op {op!r}")
 
@@ -80,7 +84,11 @@ class TtsClient:
             return Speech(np.zeros(0, dtype=np.int16), VOICE_RATE)
         answer = self._worker.call("say", {"text": words, "voice_id": voice_id}, timeout_s)
         pcm = np.frombuffer(answer["pcm"], dtype="<i2").astype(np.int16)
-        return Speech(pcm, answer["sample_rate"])
+        speech = Speech(pcm, answer["sample_rate"], answer["retries"])
+        if speech.retries:  # logged here: the worker process has no log file
+            seconds = round(len(pcm) / speech.sample_rate, 2)
+            log.info("speech_retried", tries=speech.retries + 1, seconds=seconds)
+        return speech
 
     def stop_if_idle(self) -> bool:
         return self._worker.stop_if_idle()

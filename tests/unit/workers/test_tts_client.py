@@ -1,4 +1,5 @@
 import pytest
+from structlog.testing import capture_logs
 
 from evra.modelstore import load_voices
 from evra.paths import resolve_paths
@@ -6,6 +7,7 @@ from evra.speech.spoken import spoken
 from evra.workers.supervisor import Worker
 from evra.workers.tts import TtsClient
 from tests.conftest import requires_models
+from tests.unit.workers.fake_handlers import checksum
 
 CATALOG = load_voices()
 
@@ -17,13 +19,18 @@ def fake_worker() -> Worker:
 def test_client_sends_spoken_words_and_rebuilds_samples() -> None:
     client = TtsClient(fake_worker())
     text = "**Revenue** was $5 [1]."
-    assert len(spoken(text)) != len(text)
+    assert spoken(text) != text
     try:
         client.warm_up()
-        speech = client.say(text, "voice-2")
+        with capture_logs() as logs:
+            speech = client.say(text, "voice-2")
         assert speech.sample_rate == 24_000
         assert speech.samples.dtype == "int16"
-        assert speech.samples.tolist() == [len(spoken(text)), len("voice-2"), -1]
+        assert speech.samples.tolist() == [checksum(spoken(text)), checksum("voice-2"), -1]
+        assert speech.retries == 2
+        assert logs == [
+            {"event": "speech_retried", "log_level": "info", "tries": 3, "seconds": 0.0}
+        ]
     finally:
         client.stop()
 

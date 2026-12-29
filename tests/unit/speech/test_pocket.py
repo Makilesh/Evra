@@ -1,4 +1,5 @@
 import wave
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,32 +22,52 @@ CONVERSATION = (
 
 
 class FakeTts:
-    def __init__(self, samples: list[float]) -> None:
-        self.samples = samples
-        self.calls: list[tuple[str, Any]] = []
+    """Each take makes the next number of raw frames in `takes` (one frame when none are left),
+    or as many as its cap allows, and gives back `samples`."""
 
-    def generate(self, text: str, config: Any) -> Any:
+    def __init__(self, samples: list[float], takes: Sequence[int] = ()) -> None:
+        self.samples = samples
+        self.takes = list(takes)
+        self.calls: list[tuple[str, Any]] = []
+        self.caps: list[str] = []
+
+    def generate(self, text: str, config: Any, callback: Any) -> Any:
         self.calls.append((text, config))
+        self.caps.append(config.extra["max_frames"])
+        frames = min(self.takes.pop(0) if self.takes else 1, int(self.caps[-1]))
+        for _ in range(frames):
+            assert callback(np.zeros(1920, dtype=np.float32), 0.5) == 1
         return SimpleNamespace(samples=self.samples, sample_rate=24_000)
 
 
 class SameTakeEachTime:
     """The real engine reads a sentence differently every time; a fixed seed makes it repeat."""
 
-    def __init__(self, tts: Any) -> None:
+    def __init__(self, tts: Any, seed: int) -> None:
         self._tts = tts
+        self._seed = str(seed)
 
-    def generate(self, text: str, config: Any) -> Any:
-        config.extra = {"seed": "0"}
-        return self._tts.generate(text, config)
+    def generate(self, text: str, config: Any, callback: Any) -> Any:
+        config.extra = {**config.extra, "seed": self._seed}
+        return self._tts.generate(text, config, callback)
 
 
-def write_clip(path: Path, *, channels: int = 1, width: int = 2) -> Path:
+def real_engine(seed: int) -> PocketEngine:
+    models_dir = resolve_paths().models_dir
+    model_dir = CATALOG.engine.directory(models_dir)
+    clips = {
+        v.id: (v.clip.directory(models_dir) / v.clip.files[0].name, v.gain_db)
+        for v in CATALOG.voices
+    }
+    return PocketEngine(model_dir, clips, tts=SameTakeEachTime(load_pocket(model_dir, 4), seed))
+
+
+def write_clip(path: Path, *, channels: int = 1, width: int = 2, frames: int = 50) -> Path:
     with wave.open(str(path), "wb") as w:
         w.setnchannels(channels)
         w.setsampwidth(width)
         w.setframerate(44_100)
-        w.writeframes(np.full(100, 16_384, dtype="<i2").tobytes()[: 50 * channels * width])
+        w.writeframes(np.full(100, 16_384, dtype="<i2").tobytes()[: frames * channels * width])
     return path
 
 
@@ -86,23 +107,74 @@ def test_a_clip_that_is_not_mono_16_bit_is_refused(
     tmp_path: Path, channels: int, width: int
 ) -> None:
     clip = write_clip(tmp_path / "a.wav", channels=channels, width=width)
+    engine = PocketEngine(Path("unused"), {"v": (clip, 0.0)}, tts=FakeTts([0.5]))
     with pytest.raises(ValueError, match="mono 16-bit"):
-        PocketEngine(Path("unused"), {"v": (clip, 0.0)}, tts=FakeTts([]))
+        engine.say("Hello.", "v")
+
+
+def test_a_broken_clip_stops_only_its_own_voice(tmp_path: Path) -> None:
+    garbled = tmp_path / "garbled.wav"
+    garbled.write_bytes(b"not a sound")
+    cut_short = tmp_path / "cut.wav"
+    cut_short.write_bytes(b"")
+    clips = {
+        "good": (write_clip(tmp_path / "good.wav"), 0.0),
+        "empty": (write_clip(tmp_path / "empty.wav", frames=0), 0.0),
+        "missing": (tmp_path / "missing.wav", 0.0),
+        "garbled": (garbled, 0.0),
+        "cut": (cut_short, 0.0),
+    }
+    engine = PocketEngine(Path("unused"), clips, tts=FakeTts([0.5]))
+    for voice_id in ("empty", "missing", "garbled", "cut"):
+        with pytest.raises(ValueError, match="clip"):
+            engine.say("Hello.", voice_id)
+    assert len(engine.say("Hello.", "good").samples) == 1
+
+
+def test_no_sound_for_real_words_is_an_error(tmp_path: Path) -> None:
+    clips = {"v": (write_clip(tmp_path / "a.wav"), 0.0)}
+    engine = PocketEngine(Path("unused"), clips, tts=FakeTts([]))
+    with pytest.raises(RuntimeError) as error:
+        engine.say("Hello.", "v")
+    assert "Hello" not in str(error.value)
+
+
+def test_a_take_may_be_only_as_long_as_its_text_needs(tmp_path: Path) -> None:
+    tts = FakeTts([0.5])
+    engine = PocketEngine(Path("unused"), {"v": (write_clip(tmp_path / "a.wav"), 0.0)}, tts=tts)
+    engine.say("OK", "v")
+    engine.say("x" * 80, "v")
+    assert tts.caps == ["29", "150"]  # 2.25 s and 12 s, at 80 ms a frame
+
+
+@pytest.mark.parametrize(
+    ("takes", "retries"), [([28], 0), ([29, 5], 1), ([29, 29, 5], 2), ([29, 29, 29, 5], 2)]
+)
+def test_a_take_that_runs_on_is_tried_again_at_most_twice(
+    tmp_path: Path, takes: list[int], retries: int
+) -> None:
+    tts = FakeTts([0.5], takes)
+    engine = PocketEngine(Path("unused"), {"v": (write_clip(tmp_path / "a.wav"), 0.0)}, tts=tts)
+    speech = engine.say("OK", "v")
+    assert speech.retries == retries and len(tts.calls) == retries + 1
+    assert len(speech.samples) == 1
 
 
 @requires_models(*(spec.id for spec in CATALOG.specs))
 def test_real_voices_speak_about_as_loud_as_one_another() -> None:
-    models_dir = resolve_paths().models_dir
-    model_dir = CATALOG.engine.directory(models_dir)
-    clips = {
-        v.id: (v.clip.directory(models_dir) / v.clip.files[0].name, v.gain_db)
-        for v in CATALOG.voices
-    }
-    engine = PocketEngine(model_dir, clips, tts=SameTakeEachTime(load_pocket(model_dir, 4)))
-    for voice_id in clips:
+    engine = real_engine(seed=0)
+    voice_ids = [v.id for v in CATALOG.voices]
+    for voice_id in voice_ids:
         hello = engine.say("Hello there.", voice_id)
         assert hello.sample_rate == 24_000
         assert 0.4 <= len(hello.samples) / hello.sample_rate <= 3
-    # Two words vary by up to 8 dB from take to take, so a few sentences are measured.
-    levels = [loudness_db(engine.say(CONVERSATION, voice_id).samples) for voice_id in clips]
+    # Two words vary by up to 7 dB from take to take, so a few sentences are measured.
+    levels = [loudness_db(engine.say(CONVERSATION, voice_id).samples) for voice_id in voice_ids]
     assert max(levels) - min(levels) <= 4
+
+
+@requires_models(*(spec.id for spec in CATALOG.specs))
+def test_real_short_reply_that_used_to_run_on_is_short() -> None:
+    speech = real_engine(seed=2).say("OK", "voice-1")  # 16 s of sound without a cap
+    assert speech.retries == 2  # the seed is the same each time, so every take runs on
+    assert 0 < len(speech.samples) / speech.sample_rate < 3
