@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Final, Literal
 
 from evra.audio.frames import SAMPLE_RATE
-from evra.audio.vad import SpeechSegment
+from evra.audio.vad import MAX_SPEECH_S, SpeechSegment
 from evra.talk.listen import Level, MicLost, SpeechEnded, SpeechStarted
 from evra.talk.messages import (
     Action,
@@ -74,7 +74,9 @@ SETTLE_S: Final = 0.3  # after Evra's last sound, before the microphone counts a
 SILENCE_S: Final = 120.0
 NOISE_S: Final = 30.0  # past SILENCE_S, for speech that still runs: a noise never keeps a talk on
 SHOW_EVERY_S: Final = 0.1
-TYPED_WAIT_S: Final = 1.0  # what is typed waits this long for words said before it
+# Measured with Silero: speech cut for running too long starts again 0.04 s later, and after a
+# pause 0.7 s later at the soonest
+CARRIES_ON_S: Final = 0.5
 OVER_S: Final = 1.5  # an ended talk is over by then, though words may still be stored after it
 FAILURES: Final = 2  # replies in a row
 
@@ -126,8 +128,9 @@ class Conversation:
         self._stretches = self._backgrounds = 0
         self._due: deque[tuple[int, int]] = deque()  # stretches without words yet, and their ms
         self._words: dict[int, str] = {}  # those that came before an earlier one's
-        self._typed: deque[str] = deque()
-        self._typed_by = 0.0
+        self._cut_at: float | None = None  # when the latest stretch was cut for its length
+        self._carries_on = False  # what is heard now goes straight on from it
+        self._typed: deque[tuple[str, int]] = deque()  # and the stretches before each
 
         self._turn: _Turn | None = None  # stored, and not answered yet
         self._reply: _Reply | None = None
@@ -159,11 +162,8 @@ class Conversation:
         elif self.state != "opening":
             if self._show_due:
                 times.append(self._shown_at + SHOW_EVERY_S)
-            if self._leaving is None:
-                if self._typed:
-                    times.append(self._typed_by)
-                elif self.state == "listening":
-                    times += [self._taker.ready_at(), self._silent_at()]
+            if self._leaving is None and not self._typed and self.state == "listening":
+                times += [self._taker.ready_at(), self._silent_at()]
         return min((at for at in times if at is not None), default=None)
 
     # --- events ------------------------------------------------------------------------------
@@ -220,8 +220,7 @@ class Conversation:
             case MicClosed():
                 self._mic_closed = True
             case Say(text):
-                self._typed.append(text)
-                self._typed_by = self._now + TYPED_WAIT_S
+                self._typed.append((text, self._stretches))
                 self._skip()
             case Skip():
                 self._skip()
@@ -238,6 +237,7 @@ class Conversation:
         if self._muted or self.state == "ended":  # told as it was muted: no end will come
             return
         self._hearing = True
+        self._carries_on = self._cut_at is not None and at - self._cut_at < CARRIES_ON_S
         self._taker.speech_started(at)
         reply = self._reply
         if reply is not None and self._may_grow(reply):
@@ -249,6 +249,7 @@ class Conversation:
         """Told, so it was said before any mute, even when it is read after it."""
         self._hearing = False
         self._stretches += 1
+        self._cut_at = at if len(segment.pcm) >= MAX_SPEECH_S * SAMPLE_RATE else None
         self._due.append((self._stretches, len(segment.pcm) * 1000 // SAMPLE_RATE))
         self._taker.speech_ended(at)
         self._do(Transcribe(self._stretches, segment))
@@ -277,7 +278,9 @@ class Conversation:
                 any_words = True
                 self._spoken_ms += spoken_ms
         if not any_words:
-            if self._reply is not None and not self._due:  # a noise, though it may still go on
+            # a noise that runs on and on must not hold the reply back for good
+            noise = text == "" and not self._due and self._hearing and self._carries_on
+            if noise and self._reply is not None:
                 self._let_speak(self._reply)
             return
         self._quiet_since = self._now
@@ -372,7 +375,8 @@ class Conversation:
         if self._reply is not None:
             self._leave("unstored")
         elif self._leaving is not None:
-            self._leaving.outcome = "unstored"
+            if self._leaving.outcome == "grown":  # skipped, it stays so, and is stored as that
+                self._leaving.outcome = "unstored"
         else:
             self._turn = None  # they are back in _taker already
         self._too_many_failures()
@@ -490,8 +494,12 @@ class Conversation:
             self._do(Grow(turn.number, text, spoken_ms or None))
         self._do(Finish(turn.number, "skipped"))
 
+    def _typed_can_go(self) -> bool:
+        """What was said before the latest typed words is known, so that it can go before them."""
+        return not self._due or self._due[0][0] > self._typed[-1][1]
+
     def _skip_typed(self) -> None:
-        turn = self._new_turn(self._typed.popleft(), None)
+        turn = self._new_turn(self._typed.popleft()[0], None)
         self._do(Finish(turn.number, "skipped"))
 
     # --- what the time brings ------------------------------------------------------------------
@@ -518,11 +526,11 @@ class Conversation:
         ready = self._taker.ready_at()
         silent = self._silent_at()
         if self._typed:
-            if not self._due or now >= self._typed_by:
+            if self._typed_can_go():
                 self._set_aside()
                 while len(self._typed) > 1:  # only the latest is answered
                     self._skip_typed()
-                self._turn = self._new_turn(self._typed.popleft(), None)
+                self._turn = self._new_turn(self._typed.popleft()[0], None)
                 self._begin(self._turn)
         elif ready is not None and now >= ready:
             self._answer_words()

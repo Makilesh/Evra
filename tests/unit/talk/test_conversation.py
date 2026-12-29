@@ -122,10 +122,29 @@ def test_a_noise_without_words_does_not_hold_the_reply_for_good(w: World) -> Non
     w.start_speaking()
     w.model(REPLY, done=True)
     w.wait(20.0)
-    w.stop_speaking("", settle=False)  # the listener cuts it at 20 s, and it goes on
-    w.send(SpeechStarted(w.now))
+    w.stop_speaking("", settle=False, seconds=20.0)  # the listener cuts it, and it goes on
+    w.send(SpeechStarted(w.now + 0.04))
     w.settle()
     assert w.sound() is True
+
+
+@pytest.mark.parametrize("noise_s, gap_s", [(1.0, 0.1), (1.0, 0.7), (20.0, 0.7)])
+def test_evra_does_not_speak_over_the_owner_after_a_noise(
+    w: World, noise_s: float, gap_s: float
+) -> None:
+    """The cough's empty transcript comes when the owner already speaks."""
+    w.ask("What now?")
+    w.model(REPLY, done=True)
+    assert w.voice is not None
+    w.start_speaking()
+    w.stop_speaking("", settle=False, seconds=noise_s)
+    w.now += gap_s
+    w.send(SpeechStarted(w.now))
+    w.settle()
+    assert w.sound() is False
+    w.stop_speaking("I mean today.")
+    w.wait(2.0)
+    assert [r.question for r in w.rows.values()] == ["What now? I mean today."]
 
 
 def test_speech_just_before_the_turn_ends_holds_the_reply_from_the_start(w: World) -> None:
@@ -284,16 +303,31 @@ def test_words_heard_go_before_what_is_typed(w: World) -> None:
     assert w.table() == [("I said this and this", "skipped", ""), ("Typed.", "asking", "")]
 
 
-def test_typing_waits_a_second_at_most_for_words(w: World) -> None:
+def test_words_said_before_typing_go_first_however_late_they_come(w: World) -> None:
     w.start_speaking()
     w.stop_speaking("late", settle=False)
     late = w.back.popleft()
     w.send(m.Say("Typed."))
-    w.wait(0.9)
+    w.wait(9.0)
     assert w.rows == {}
-    w.wait(0.2)
-    assert w.rows[1].question == "Typed."
     w.send(late)
+    w.settle()
+    assert w.table() == [("late", "skipped", ""), ("Typed.", "asking", "")]
+
+
+def test_typing_does_not_wait_for_words_said_after_it(w: World) -> None:
+    w.start_speaking()
+    w.stop_speaking("before", settle=False)
+    before = w.back.popleft()
+    w.send(m.Say("Typed."))
+    w.wait(1.0)
+    w.start_speaking()
+    w.stop_speaking("after", settle=False)
+    after = w.back.popleft()
+    w.send(before)
+    w.settle()
+    assert w.table() == [("before", "skipped", ""), ("Typed.", "asking", "")]
+    w.send(after)
     w.settle()
 
 
@@ -409,6 +443,24 @@ def test_a_question_found_not_stored_after_it_has_grown_is_stored_anew(w: World)
     w.wait(2.0)
     assert [r.question for r in w.rows.values()] == ["What now? I mean today."]
     assert w.thinking is not None
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_a_question_found_not_stored_after_it_was_skipped_stays_skipped(
+    w: World, typed: bool
+) -> None:
+    w.store_result = "failed"
+    w.speak("What now?")
+    w.now += 2.0
+    w.send(m.Tick())
+    late = w.back.popleft()
+    w.send(m.Say("Typed.") if typed else m.Skip())
+    w.store_result = "ok"
+    w.send(late)
+    w.settle()
+    w.wait(3.0)
+    typed_row = [("Typed.", "asking", "")] if typed else []
+    assert w.table() == [("What now?", "skipped", ""), *typed_row]
 
 
 def test_a_chat_that_was_deleted_ends_the_talk() -> None:
@@ -617,9 +669,15 @@ def test_no_order_of_events_breaks_the_rules() -> None:
             )
             if does == "speech" and not w.muted:
                 if hearing:
-                    said = order.choice([f"word{n}.", f"word{n}.", "", None])
-                    w.stop_speaking(said, settle=False)
+                    said = order.choice([f"word{n}.", f"word{n}.", "", "", None])
+                    long = order.random() < 0.2
+                    w.stop_speaking(said, settle=False, seconds=20.0 if long else 1.0)
+                    if long:  # cut there, and it goes on
+                        w.now += 0.04
+                        w.send(SpeechStarted(w.now))
+                        continue
                 else:
+                    w.now += 0.7  # a pause is never shorter
                     w.send(SpeechStarted(w.now))
                 hearing = not hearing
             elif does == "back" and w.back:

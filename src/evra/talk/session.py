@@ -6,7 +6,8 @@ order it was asked, and comes back as an event:
 
     talk-ears    the recogniser: load it, then one stretch of speech after another
     talk-mind    the AI model: replies, and what runs in the background
-    talk-pen     the chat's store, and every event the window gets
+    talk-pen     the chat's store, and what the window is told, in that order. Telling only puts
+                 it in a queue (`evra.talk.teller`), so a window that hangs holds nothing up
     talk-mouth   the speaking queue's `begin`, `add` and `cut`, which may wait for quiet
     talk-close   the microphone's `stop`
 
@@ -41,7 +42,7 @@ from evra.talk.keeper import Keeper
 from evra.talk.listen import ListenEvent
 from evra.talk.mind import Mind
 from evra.talk.pieces import Piece
-from evra.talk.speak import SpeechEvent
+from evra.talk.speak import SpeechEvent, VoiceFailed
 from evra.workers.protocol import WorkerCrashed
 
 log = structlog.get_logger(__name__)
@@ -102,7 +103,7 @@ class Parts:
     recogniser: Recogniser
     mind: Mind
     keeper: Keeper
-    emit: Callable[[str, Mapping[str, Any]], object]
+    emit: Callable[[str, Mapping[str, Any]], object]  # must not wait for the window (`Teller`)
     clock: Callable[[], float] = time.monotonic
 
 
@@ -148,8 +149,7 @@ class TalkSession:
         self._state: dict[str, Any] = {}
         self._reply_cancel = Cancel()
         self._help_cancel = Cancel()
-        self._level_waits = threading.Event()  # a level is on its way to the window
-
+        self._voicing = 0  # the reply that the speaking queue was last given
         self._opening = threading.Event()  # clear while a microphone is being opened
         self._opening.set()
         self._mic_told = threading.Event()  # the two results below are known
@@ -196,14 +196,37 @@ class TalkSession:
                 raise CaptureError("the talk ended before the microphone opened")
             self._opening.clear()
         try:
-            return self._mic.start(mic_name)
+            name = self._mic.start(mic_name)
+            with self._gate:
+                ending = self._ending
+            if ending:  # and who closes it may have given up waiting for it to open
+                self._mic.stop()
+                raise CaptureError("the talk ended before the microphone opened")
+            return name
         finally:
             self._opening.set()
+
+    def new_chat(self) -> Chat:
+        """The chat of a talk that was given none."""
+        return self._keeper.new_chat()
+
+    @property
+    def made(self) -> str:
+        """The chat this talk made; "" for none."""
+        return self._keeper.made
+
+    def discard(self) -> None:
+        """Instead of `start`: let go of a talk that won't begin."""
+        for hand in (self._ears, self._mind, self._pen, self._mouth):
+            hand.close()
+        self._voice.shutdown()
 
     def opened(self, chat: Chat, mic_name: str, *, untitled: bool, unnamed: bool) -> None:
         """The microphone is open, in this chat. `untitled`: the first words become its title;
         `unnamed`: its first answer names it."""
-        self._keeper.chat_id, self._keeper.untitled = chat.id, untitled
+        self._keeper.chat_id = chat.id
+        if untitled:
+            self._keeper.untitled = True
         self._mic_name, self._began = mic_name, self._clock()
         self._post(c.Opened(unnamed))
 
@@ -268,9 +291,17 @@ class TalkSession:
             case c.CloseMic():
                 self._go_quiet()
             case c.Transcribe(stretch, segment):
-                self._ears.do(lambda: self._post(c.Heard(stretch, self._words(segment))))
+                self._ask(
+                    self._ears,
+                    lambda: c.Heard(stretch, self._words(segment)),
+                    c.Heard(stretch, None),
+                )
             case c.Store() as turn:
-                self._pen.do(lambda: self._post(c.Stored(turn.turn, self._keeper.store(turn))))
+                self._ask(
+                    self._pen,
+                    lambda: c.Stored(turn.turn, self._keeper.store(turn)),
+                    c.Stored(turn.turn, "failed"),
+                )
             case c.Grow() as grown:
                 self._pen.do(lambda: self._keeper.grow(grown))
             case c.Show() as shown:
@@ -279,16 +310,24 @@ class TalkSession:
                 self._pen.do(lambda: self._keeper.finish(end))
             case c.Think(reply, said):
                 self._reply_cancel = cancel = Cancel()
-                self._mind.do(lambda: self._think(reply, said, cancel))
+                self._ask(
+                    self._mind,
+                    lambda: self._think(reply, said, cancel),
+                    c.ReplyFailed(reply, "llm_error"),
+                )
             case c.StopThinking():
                 self._reply_cancel.set("talk")
             case c.Background() as call:
                 self._help_cancel = helping = Cancel()
-                self._mind.do(lambda: self._help(call, helping))
+                self._ask(
+                    self._mind,
+                    lambda: self._help(call, helping),
+                    c.BackgroundDone(call.number, False),
+                )
             case c.StopBackground():
                 self._help_cancel.set("talk")
             case c.BeginVoice(reply):
-                self._mouth.do(lambda: self._begin(reply))
+                self._ask(self._mouth, lambda: self._begin(reply), VoiceFailed(reply, "error"))
             case c.Speak(pieces, last):
                 self._mouth.do(lambda: self._speak(pieces, last))
             case c.Hold():
@@ -296,17 +335,30 @@ class TalkSession:
             case c.Release():
                 self._voice.release()
             case c.Cut(reply):
-                self._mouth.do(lambda: self._cut(reply))
+                self._ask(self._mouth, lambda: self._cut(reply), c.Quiet(reply))
             case c.WarmVoice():
                 self._warm_voice()
             case c.Tell(state, problem):
                 self._tell(state, problem)
             case c.TellLevel(level):
-                self._tell_level(level)
+                self._parts.emit("talk.level", {"level": round(level, 3)})
             case c.Over():
                 self._pen.do(self._over)
             case c.Done():
                 self._shut_down()
+
+    def _ask(self, hand: _Hand, work: Callable[[], c.Event], failed: c.Event) -> None:
+        """Have `hand` do `work` and post what comes of it. Something always comes: `failed` when
+        it broke off, so the rules never wait for an answer in vain."""
+
+        def job() -> None:
+            event = failed
+            try:
+                event = work()
+            finally:
+                self._post(event)
+
+        hand.do(job)
 
     def _shut_down(self) -> None:
         """Take nothing more in, but for what came before now: it may be typed words."""
@@ -362,38 +414,40 @@ class TalkSession:
                 break
         return None
 
-    def _think(self, reply: int, said: str, cancel: Cancel) -> None:
+    def _think(self, reply: int, said: str, cancel: Cancel) -> c.Event:
         def on_text(text: str) -> None:
             self._post(c.ReplyText(reply, text))
 
         try:
             result = self._parts.mind.answer(self.chat_id, said, on_text, cancel)
         except Exception as exc:  # one that was cancelled is no longer the current reply
-            self._post(c.ReplyFailed(reply, failure_reason(exc)))
-            return
-        self._post(c.ReplyDone(reply, result))
+            return c.ReplyFailed(reply, failure_reason(exc))
+        return c.ReplyDone(reply, result)
 
-    def _help(self, call: c.Background, cancel: Cancel) -> None:
-        named = False
-        try:
-            if not cancel.is_set():
-                named = self._parts.mind.help(self.chat_id, call, cancel)
-        finally:
-            self._post(c.BackgroundDone(call.number, named))
+    def _help(self, call: c.Background, cancel: Cancel) -> c.Event:
+        named = not cancel.is_set() and self._parts.mind.help(self.chat_id, call, cancel)
+        return c.BackgroundDone(call.number, named)
 
-    def _begin(self, reply: int) -> None:
+    def _begin(self, reply: int) -> c.Event:
+        self._voicing = reply
         self._voice.begin(self._parts.voice_id, held=True)
-        self._post(c.Began(reply))
+        return c.Began(reply)
 
     def _speak(self, pieces: tuple[Piece, ...], last: bool) -> None:
-        for piece in pieces:
-            self._voice.add(piece)
-        if last:
-            self._voice.finish()
+        """What comes of it is told by the speaking queue, unless it can't take the pieces."""
+        try:
+            for piece in pieces:
+                self._voice.add(piece)
+            if last:
+                self._voice.finish()
+        except Exception:
+            self._post(VoiceFailed(self._voicing, "error"))
+            self._voice.cut()
+            raise
 
-    def _cut(self, reply: int) -> None:
+    def _cut(self, reply: int) -> c.Event:
         self._voice.cut()
-        self._post(c.Quiet(reply))
+        return c.Quiet(reply)
 
     def _warm_voice(self) -> None:
         """Load the voice, if it isn't. One that can't be loaded fails each reply's sound, and
@@ -450,17 +504,6 @@ class TalkSession:
 
     def _seconds(self) -> int:
         return max(0, int(self._clock() - self._began))
-
-    def _tell_level(self, level: float) -> None:
-        if self._level_waits.is_set():  # the window is behind: a level is worth nothing late
-            return
-        self._level_waits.set()
-
-        def tell() -> None:
-            self._level_waits.clear()
-            self._parts.emit("talk.level", {"level": round(level, 3)})
-
-        self._pen.do(tell)
 
     def _over(self) -> None:  # the pen's thread
         if self._is_over:

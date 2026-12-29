@@ -27,6 +27,7 @@ from evra.talk.listen import ListenEvent, SpeechEnded, SpeechStarted
 from evra.talk.partner import PartnerResult
 from evra.talk.session import Parts, TalkSession
 from evra.talk.speak import SpeakingQueue, SpeechEvent
+from evra.talk.teller import Teller
 from tests.unit.talk.test_speak import FakePlayer, Log, Voice
 
 WAIT_S = 10.0
@@ -147,6 +148,9 @@ class Rig:
         self.memory = None if saved else MemoryChats()
         self.clock = Clock()
         self.log = Log()  # the player's, and everything told to the window
+        self.answers = threading.Event()  # the window takes an event only while this is set
+        self.answers.set()
+        self.failing = 0  # the database refuses this many more times
         self.events: list[tuple[str, dict[str, Any]]] = []
         self.ears, self.mind = FakeEars(), FakeMind()
         self.voice = Voice(self.log)
@@ -155,11 +159,12 @@ class Rig:
         self.warmed = 0
         self.freed = 0
         self.mic: FakeMic = FakeMic()
+        self.teller = Teller(self.emit)
         self.keeper = Keeper(
             connect=self.connect,
             memory=self.memory,
             model=lambda: "fake:1b",
-            emit=self.emit,
+            emit=self.teller,
             sleep=lambda seconds: None,
         )
         self.session = TalkSession(
@@ -171,7 +176,7 @@ class Rig:
                 recogniser=self.ears,
                 mind=self.mind,
                 keeper=self.keeper,
-                emit=self.emit,
+                emit=self.teller,
                 clock=self.clock,
             ),
             on_over=self.free,
@@ -192,9 +197,13 @@ class Rig:
         self.freed += 1
 
     def connect(self) -> sqlite3.Connection:
+        if self.failing:
+            self.failing -= 1
+            raise sqlite3.OperationalError("unable to open database file")
         return connect(self.db)
 
     def emit(self, name: str, payload: Mapping[str, Any]) -> None:
+        assert self.answers.wait(WAIT_S)
         with self.log.changed:
             self.events.append((name, dict(payload)))
             self.log.changed.notify_all()
@@ -272,11 +281,13 @@ class Rig:
     def close(self) -> None:
         """What every talk comes to: the microphone closed, the slot free once, all stored."""
         self.ears.go_on.set()
+        self.answers.set()
+        self.failing = 0
         self.session.end("owner")
         assert self.session.done.wait(WAIT_S), "the talk did not end"
         assert self.session.quiet(WAIT_S) or self.mic.stuck
         assert self.freed == 1
         assert self.player.now is None
-        assert self.told("talk.state")[-1]["state"] == "ended"
+        self.wait_state("ended")
         if hasattr(self, "chat"):
             assert [row for row in self.rows() if row.state in ("asking", "streaming")] == []

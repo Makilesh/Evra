@@ -45,6 +45,7 @@ from evra.talk.listen import Listener, ListenEvent
 from evra.talk.mind import PartnerMind
 from evra.talk.session import Microphone, Parts, Recogniser, TalkSession, Voice
 from evra.talk.speak import SpeakingQueue, SpeechEvent
+from evra.talk.teller import Teller
 from evra.transcribe.cli import SPEECH_MODELS
 from evra.workers.asr import AsrClient
 from evra.workers.tts import Synthesizer
@@ -59,7 +60,6 @@ TalkRefusal = Literal[
 MAX_SAY: Final = 2000  # characters typed at once, as in the box
 QUIET_S: Final = 2.0  # the longest a recording waits for a talk to go quiet
 CLOSE_S: Final = 2.0  # and the window, as it closes, for one to end
-NEW_TITLE: Final = "Talk"  # a new chat's, until its first words give it one
 VAD_ID: Final = SPEECH_MODELS[0]
 
 
@@ -97,7 +97,7 @@ class TalkService:
     ) -> None:
         self._paths = paths
         self._settings = settings
-        self._emit = emit
+        self._emit = Teller(emit)  # one for every talk, so that they are told of in order
         self._slot = slot
         self._memory = memory  # the chats that are not saved, shared with the Assistant
         self._take = take  # the slot, or why not: the Assistant's own refusals
@@ -118,7 +118,7 @@ class TalkService:
         self._session: TalkSession | None = None  # until it is over
         self._last: TalkSession | None = None  # over, though its last words may still be stored
         self._closing = False
-        self._made = ""  # the chat the last talk made, dropped later if nothing was said in it
+        self._past: list[TalkSession] = []  # over: words may come, or its chat be left unused
 
     # --- what the window asks ------------------------------------------------------------------
 
@@ -139,7 +139,7 @@ class TalkService:
         if session is None:  # the slot is still ours to give back
             self._slot.release()
             return refused or _refused("busy")
-        return self._open(session, chat_id, save, mic_name)
+        return self._open(session, chat_id, mic_name)
 
     def say(self, text: object) -> dict[str, Any]:
         """What the owner typed: a turn of its own, answered aloud."""
@@ -218,10 +218,12 @@ class TalkService:
         """The window closed: none starts, and a talk ends, within CLOSE_S."""
         with self._lock:
             self._closing = True
-            session = self._session or self._last
-        if session is not None:
+            sessions = [*self._past, *([self._session] if self._session else [])]
+        until = time.monotonic() + CLOSE_S
+        for session in sessions:
             session.end("closing")
-            session.done.wait(CLOSE_S)
+        for session in sessions:
+            session.done.wait(max(0.0, until - time.monotonic()))
         self._drop_unused(None)
 
     # --- starting --------------------------------------------------------------------------------
@@ -282,37 +284,22 @@ class TalkService:
             emit=self._emit,
             clock=self._clock,
         )
-        with self._lock:
-            if self._closing:
-                return None
         session = TalkSession(parts, on_over=self._over)
         with self._lock:
-            self._session, self._last = session, None
+            closing_now = self._closing
+            if not closing_now:
+                self._session, self._last = session, None
+        if closing_now:
+            session.discard()
+            return None
         session.start()
         return session
 
-    def _open(
-        self, session: TalkSession, chat_id: str | None, save: bool, mic_name: str
-    ) -> dict[str, Any]:
+    def _open(self, session: TalkSession, chat_id: str | None, mic_name: str) -> dict[str, Any]:
         """Open the microphone, then the chat. From here on the session frees the slot."""
-        refused: dict[str, Any]
-        try:
-            with self._opening() as busy:
-                if not busy:
-                    name = session.open_mic(mic_name)
-            if not busy and not session.ended:
-                chat, untitled, unnamed = self._chat_for(chat_id, save)
-                session.opened(chat, name, untitled=untitled, unnamed=unnamed)
-                return {"ok": True, "chat": chat_summary(chat, replying=False)}
-            refused = _refused("note" if self._note_busy() else "recording")
-        except CaptureError as exc:
-            log.info("talk_mic_not_opened", error=type(exc).__name__)
-            refused = _refused("mic", error=str(exc), hint=exc.hint)
-        except KeyError:  # the chat was deleted meanwhile
-            refused = _refused("unknown")
-        except Exception as exc:  # a sound stack that fails some other way: say so plainly
-            log.warning("talk_mic_not_opened", error=type(exc).__name__)
-            refused = _refused("mic", error=type(exc).__name__, hint="")
+        refused = self._open_mic(session, chat_id, mic_name)
+        if isinstance(refused, Chat):
+            return {"ok": True, "chat": chat_summary(refused, replying=False)}
         if session.ended:  # that is why it did not open
             refused = _refused("recording" if session.ended == "recording" else "ended")
         reason = refused["reason"]
@@ -320,15 +307,39 @@ class TalkService:
         session.done.wait(QUIET_S)
         return refused
 
-    def _chat_for(self, chat_id: str | None, save: bool) -> tuple[Chat, bool, bool]:
+    def _open_mic(
+        self, session: TalkSession, chat_id: str | None, mic_name: str
+    ) -> Chat | dict[str, Any]:
+        try:
+            with self._opening() as busy:
+                name = "" if busy else session.open_mic(mic_name)
+        except CaptureError as exc:
+            log.info("talk_mic_not_opened", error=type(exc).__name__)
+            return _refused("mic", error=str(exc), hint=exc.hint)
+        except Exception as exc:  # a sound stack that fails some other way: say so plainly
+            log.warning("talk_mic_not_opened", error=type(exc).__name__)
+            return _refused("mic", error=type(exc).__name__, hint="")
+        if busy:
+            return _refused("note" if self._note_busy() else "recording")
+        if session.ended:
+            return _refused("ended")
+        try:
+            chat, untitled, unnamed = self._chat_for(session, chat_id)
+        except KeyError:  # it was deleted meanwhile
+            return _refused("unknown")
+        except Exception as exc:  # a busy database
+            log.warning("talk_chat_not_opened", error=type(exc).__name__)
+            return _refused("busy")
+        session.opened(chat, name, untitled=untitled, unnamed=unnamed)
+        return chat
+
+    def _chat_for(self, session: TalkSession, chat_id: str | None) -> tuple[Chat, bool, bool]:
         """The talk's chat, whether its first words title it, and whether its first answer names
-        it. A new one is made only now, so a microphone that can't open leaves none behind."""
+        it. A new one is made only now, so a microphone that can't open leaves none behind,
+        unless something was typed meanwhile."""
+        if chat_id is None:
+            return session.new_chat(), False, True  # it already waits for a title
         with closing(self._connect()) as conn:
-            if chat_id is None:
-                chats: Chats = ChatStore(conn) if save else self._memory
-                chat = chats.create(mode="general", title=NEW_TITLE)
-                self._made = chat.id
-                return chat, True, True
             found = self._find(conn, chat_id)
             if found is None:
                 raise KeyError(chat_id)
@@ -342,6 +353,8 @@ class TalkService:
     def _over(self) -> None:
         """The talk ended: another job may have the slot."""
         with self._lock:
+            assert self._session is not None
+            self._past.append(self._session)
             self._last, self._session = self._session, None
         self._slot.release()
 
@@ -355,21 +368,24 @@ class TalkService:
         return {"ok": True}
 
     def _drop_unused(self, chat_id: str | None) -> None:
-        """Delete the chat the last talk made if nothing was ever said in it. Not as that talk
-        ends: the window still shows it, and the owner may type in it."""
-        made, self._made = self._made, ""
-        if not made or made == chat_id:
-            self._made = made
-            return
-        try:
-            with closing(self._connect()) as conn:
-                found = self._find(conn, made)
-                if found is not None:
-                    chats, chat = found
-                    if not chat.title_set and not chats.messages(made):
-                        chats.delete(made)
-        except sqlite3.Error as exc:
-            log.warning("talk_chat_not_dropped", error=type(exc).__name__)
+        """Delete the chats that past talks made and nothing was said in. Not as a talk ends: the
+        window still shows its chat, and the owner may type in it. Nor while words may still come
+        to a chat, or for a talk that begins in it (`chat_id`)."""
+        with self._lock:
+            past = list(self._past)
+            in_use = {each.chat_id for each in past if not each.done.is_set()} | {chat_id}
+            unused = [each for each in past if each.done.is_set() and each.made not in in_use]
+            self._past = [each for each in past if each not in unused]
+        for made in [each.made for each in unused if each.made]:
+            try:
+                with closing(self._connect()) as conn:
+                    found = self._find(conn, made)
+                    if found is not None:
+                        chats, chat = found
+                        if not chat.title_set and not chats.messages(made):
+                            chats.delete(made)
+            except sqlite3.Error as exc:
+                log.warning("talk_chat_not_dropped", error=type(exc).__name__)
 
     def _connect(self) -> sqlite3.Connection:
         return connect(self._paths.db_path)

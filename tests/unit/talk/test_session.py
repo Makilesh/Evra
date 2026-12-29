@@ -1,5 +1,6 @@
 """A talk as it runs, on threads: the rules themselves are in test_conversation.py."""
 
+import contextlib
 import random
 import threading
 import time
@@ -163,7 +164,30 @@ def test_an_end_while_the_microphone_opens_closes_it(rig: Rig) -> None:
 
 
 def _opens(rig: Rig) -> None:
-    rig.session.open_mic("")
+    with contextlib.suppress(CaptureError):
+        rig.session.open_mic("")
+
+
+def test_a_microphone_that_opens_long_after_the_end_is_closed_at_once(rig: Rig) -> None:
+    """Whoever closes it gave up waiting for it to open."""
+    rig.mic.go_on.clear()
+    rig.session.start()
+    refused: list[Exception] = []
+
+    def opens() -> None:
+        try:
+            rig.session.open_mic("")
+        except CaptureError as exc:
+            refused.append(exc)
+
+    opening = threading.Thread(target=opens, daemon=True)
+    opening.start()
+    assert rig.mic.opening.wait(WAIT_S)
+    rig.session.end("owner")
+    assert rig.session.done.wait(WAIT_S)
+    rig.mic.go_on.set()
+    opening.join(WAIT_S)
+    assert (rig.mic.was_open, rig.mic.open, len(refused)) == (True, False, 1)
 
 
 def test_no_microphone_opens_once_the_talk_ended(rig: Rig) -> None:
@@ -246,6 +270,68 @@ def test_a_voice_that_fails_shows_the_reply_and_the_talk_goes_on(rig: Rig) -> No
     assert rig.warmed == 2
 
 
+@pytest.mark.parametrize("times", [1, 99])
+def test_a_database_that_refuses_never_leaves_the_talk_thinking(rig: Rig, times: int) -> None:
+    rig.open()
+    rig.failing = times
+    rig.speak("What now?")
+    rig.until(lambda: rig.ears.tries)
+    if times == 1:
+        rig.until(lambda: rig.pass_time(1.0) or rig.told("talk.turn"))
+        rig.player.wait_playing(FIRST)
+        return
+    rig.until(lambda: rig.pass_time(1.0) or rig.session.ended)
+    rig.until(lambda: not rig.mic.open)
+    rig.failing = 0
+    assert rig.session.ended == "model"
+
+
+def test_a_view_that_cannot_be_made_does_not_hold_the_reply_up(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*args: object, **kwargs: object) -> dict[str, object]:
+        raise RuntimeError("a fault")
+
+    rig.open()
+    monkeypatch.setattr("evra.talk.keeper.message_view", broken)
+    rig.speak("What now?")
+    rig.until(lambda: rig.ears.tries)
+    rig.until(lambda: rig.pass_time(1.0) or rig.player.now == FIRST)
+    assert len(rig.rows()) == 2
+
+
+@pytest.mark.parametrize("call", ["begin", "add"])
+def test_a_voice_that_cannot_be_asked_shows_the_reply(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, call: str
+) -> None:
+    def broken(*args: object, **kwargs: object) -> int:
+        raise RuntimeError("a fault")
+
+    monkeypatch.setattr(rig.session._voice, call, broken)
+    rig.open().ask("What now?")
+    rig.until(lambda: rig.rows()[1].state == "answered")
+    assert rig.session.state()["problem"] == "voice"
+
+
+def test_a_window_that_does_not_answer_holds_nothing_up(rig: Rig) -> None:
+    rig.open()
+    rig.answers.clear()
+    rig.speak("What now?")
+    rig.until(lambda: rig.ears.tries)
+    rig.until(lambda: rig.pass_time(1.0) or len(rig.rows()) == 2)
+    rig.player.wait_playing(FIRST)
+    rig.session.end("recording")
+    assert rig.session.done.wait(3.0)
+    assert (rig.freed, rig.rows()[1].state) == (1, "cut")
+    rig.answers.set()
+    rig.wait_state("ended")
+    names = [n for n, _ in rig.events if n == "talk.turn"]
+    states = [p["state"] for p in rig.told("talk.state")]
+    assert (names, states) == (
+        ["talk.turn"], ["opening", "listening", "thinking", "speaking", "ended"],
+    )  # fmt: skip
+
+
 def test_the_log_has_no_words(rig: Rig) -> None:
     with structlog.testing.capture_logs() as logs:
         speaking(rig)
@@ -261,7 +347,7 @@ def test_the_log_has_no_words(rig: Rig) -> None:
 
 WHAT_HAPPENS = [
     *["speech", "speech", "noise", "time", "time", "sound"],
-    *["skip", "say", "down", "lost", "end"],
+    *["skip", "say", "down", "lost", "end", "database"],
 ]
 
 
@@ -290,6 +376,8 @@ def test_no_order_of_events_locks_it_up_or_loses_a_word(tmp_path: Path) -> None:
             elif does == "say":
                 if rig.session.say(f"typed{n}."):
                     said.append(f"typed{n}.")
+            elif does == "database":
+                rig.failing = 1
             elif does == "down":
                 rig.mind.down = order.random() < 0.3
             elif does == "lost" and order.random() < 0.1:

@@ -1,6 +1,8 @@
 """The Talk service, wired to the real meeting and assistant services as the app wires them. No
 microphone, voice, recogniser, model or speaker: all made up."""
 
+import random
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -8,8 +10,11 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
+from evra.audio.frames import SAMPLE_RATE
+from evra.audio.vad import SpeechSegment
 from evra.capture.sources import CaptureError
 from evra.config import Settings, SetupSettings
 from evra.llm.cancel import Cancel
@@ -23,7 +28,9 @@ from evra.services.slot import JobSlot
 from evra.services.talk import TalkService
 from evra.store.chats import ChatStore, MemoryChats
 from evra.store.db import connect
-from evra.talk.listen import ListenEvent
+from evra.talk.listen import ListenEvent, SpeechEnded, SpeechStarted
+from evra.talk.messages import Tick
+from evra.talk.session import Parts, TalkSession
 from evra.transcribe.cli import SPEECH_MODELS
 from tests.unit.services.assistant_harness import A19, LLM, NOW
 from tests.unit.services.test_meeting_service import Events, FakeMicCheck, make
@@ -160,6 +167,35 @@ class App:
         reply = self.talk.start(chat_id, save, "")
         assert reply["ok"] is True, reply
         return str(reply["chat"]["id"])
+
+    def pass_time(self, seconds: float) -> None:
+        self.clock.now += seconds
+        with self.talk._lock:
+            session = self.talk._session
+        if session is not None:
+            session._post(Tick())
+
+    def all_words(self) -> str:
+        """Every question in every chat, saved or not."""
+        with closing(connect(self.paths.db_path)) as conn:
+            return " ".join(
+                message.text
+                for chats in (ChatStore(conn), self.memory)
+                for chat in chats.list()
+                for message in chats.messages(chat.id)
+                if message.role == "user"
+            )
+
+    def speak(self, words: str) -> bool:
+        mic = self.mics[-1]
+        with mic.telling:
+            if mic.muted or not mic.open:
+                return False
+            self.ears.heard.append(words)
+            pcm = np.full(SAMPLE_RATE, len(self.ears.heard) - 1, dtype=np.int16)
+            mic.on_event(SpeechStarted(self.clock.now))
+            mic.on_event(SpeechEnded(self.clock.now, SpeechSegment(0, 0, pcm)))
+            return True
 
     def until(self, look: Callable[[], object]) -> None:
         deadline = time.monotonic() + WAIT_S
@@ -308,6 +344,94 @@ def test_a_talk_goes_on_in_a_my_meetings_chat_as_general(app: App) -> None:
         chats = ChatStore(conn)
         assert chats.get(chat_id).mode == "general"
         assert {m.mode for m in chats.messages(chat_id)} == {"general"}
+
+
+def ended_with_words_to_come(app: App) -> TalkSession:
+    """A talk in a chat of its own that is over, its only words still with the recogniser."""
+    app.ok()
+    app.ears.go_on.clear()
+    assert app.speak("The last words.")
+    app.until(lambda: app.ears.tries)
+    session = app.talk._session
+    assert session is not None
+    app.talk.end()
+    app.until(lambda: session.ended)
+    app.pass_time(1.6)
+    app.until(lambda: not app.talk.running)
+    return session
+
+
+def test_a_new_talk_leaves_the_last_ones_chat_until_its_words_are_stored(app: App) -> None:
+    before = ended_with_words_to_come(app)
+    app.ok()
+    app.ears.go_on.set()
+    assert before.done.wait(WAIT_S)
+    assert app.all_words() == "The last words."
+
+
+def test_closing_leaves_a_chat_whose_words_are_still_to_come(app: App) -> None:
+    before = ended_with_words_to_come(app)
+    app.talk.shutdown()
+    app.ears.go_on.set()
+    assert before.done.wait(WAIT_S)
+    assert app.all_words() == "The last words."
+
+
+@pytest.mark.parametrize("save", [True, False])
+@pytest.mark.parametrize("record", [True, False])
+def test_words_typed_while_it_opens_are_kept_whatever_ends_it(
+    app: App, save: bool, record: bool
+) -> None:
+    held = FakeMic()
+    held.go_on.clear()
+    app.next_mic = lambda: held
+    starting = threading.Thread(target=lambda: app.talk.start(None, save, ""), daemon=True)
+    starting.start()
+    assert held.opening.wait(WAIT_S)
+    assert app.talk.say("Typed early.") == {"ok": True}
+    if record:
+        threading.Thread(target=app.meetings.start, args=("",), daemon=True).start()
+    else:
+        app.talk.end()
+    app.until(lambda: held.stops)
+    held.go_on.set()
+    starting.join(WAIT_S)
+    app.until(lambda: app.all_words() == "Typed early.")
+    assert len(app.chats()) == (1 if save else 0)
+
+
+def test_the_first_words_title_a_new_chat_and_no_later_ones(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The talk ends, and stores what was typed, just before it hears that its chat is open."""
+    opened = TalkSession.opened
+
+    def late(self: TalkSession, *args: Any, **kwargs: Any) -> None:
+        self.say("Typed early.")
+        self.end("owner")
+        assert self.done.wait(WAIT_S)
+        opened(self, *args, **kwargs)
+        assert self._keeper.untitled is False
+
+    monkeypatch.setattr(TalkSession, "opened", late)
+    app.talk.start(None, True, "")
+    assert app.chats() == ["Typed early."]
+
+
+@pytest.mark.parametrize("error, reason", [(KeyError, "unknown"), (sqlite3.Error, "busy")])
+def test_a_chat_that_cannot_be_read_is_not_the_microphones_fault(
+    app: App, monkeypatch: pytest.MonkeyPatch, error: type[Exception], reason: str
+) -> None:
+    with closing(connect(app.paths.db_path)) as conn:
+        chat_id = ChatStore(conn).create(mode="general", title="Kept").id
+
+    def broken(self: ChatStore, chat_id: str) -> None:
+        raise error("gone")
+
+    monkeypatch.setattr(ChatStore, "messages", broken)
+    assert app.talk.start(chat_id, True, "") == {"ok": False, "reason": reason}
+    assert app.mics[0].was_open and not app.mics[0].open
+    monkeypatch.undo()
 
 
 # --- what the window asks ------------------------------------------------------------------------
@@ -493,6 +617,85 @@ def test_closing_the_window_ends_the_talk_in_time(app: App) -> None:
     assert app.states(chat_id)[1] == ("cut", "First things first.")
     assert app.talk.start(None, True, "") == {"ok": False, "reason": "busy"}
     assert app.slot.busy() is False
+
+
+def test_a_window_that_closes_just_as_a_talk_begins_ends_it(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def made(parts: Parts, *, on_over: Callable[[], None]) -> TalkSession:
+        app.talk.shutdown()  # after the first look at whether it closes
+        return TalkSession(parts, on_over=on_over)
+
+    monkeypatch.setattr(talk_module, "TalkSession", made)
+    assert app.talk.start(None, True, "")["ok"] is False
+    app.until(lambda: not app.talk.running)
+    assert not any(mic.open for mic in app.mics)
+    assert app.slot.busy() is False
+
+
+def test_no_order_of_talks_recordings_and_words_loses_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whole talks one after another: words typed as they open, and words that the recogniser
+    gives only after the next talk began."""
+    sessions: list[TalkSession] = []
+
+    def made(parts: Parts, *, on_over: Callable[[], None]) -> TalkSession:
+        sessions.append(TalkSession(parts, on_over=on_over))
+        return sessions[-1]
+
+    monkeypatch.setattr(talk_module, "TalkSession", made)
+    app = App(tmp_path, speech=False)
+    app.player.endless = False
+    said: list[str] = []
+    for seed in range(60):
+        order = random.Random(seed)
+        mic = FakeMic()
+        app.next_mic = lambda mic=mic: mic  # type: ignore[misc]
+        if order.random() < 0.6:
+            mic.go_on.clear()
+        starting = threading.Thread(
+            target=app.talk.start, args=(None, order.random() < 0.7, ""), daemon=True
+        )
+        starting.start()
+        app.until(lambda s=starting, m=mic: m.opening.is_set() or not s.is_alive())  # type: ignore[misc]
+        for n in range(order.randint(2, 9)):
+            does = order.choice(["say", "speak", "slow", "time", "end", "open"])
+            if does == "say" and app.talk.say(f"typed-{seed}-{n}.")["ok"]:
+                said.append(f"typed-{seed}-{n}.")
+            elif does == "speak" and app.mics and app.speak(f"said-{seed}-{n}."):
+                said.append(f"said-{seed}-{n}.")
+            elif does == "slow":
+                app.ears.go_on.clear()
+            elif does == "time":
+                app.pass_time(order.choice([0.8, 2.0]))
+            elif does == "end":
+                app.talk.end()
+            elif does == "open":
+                mic.go_on.set()
+        recording = order.random() < 0.3
+        if recording:
+            record = threading.Thread(target=app.meetings.start, args=("",), daemon=True)
+            record.start()
+            app.until(lambda r=record: not app.talk.running or not r.is_alive() or mic.stops)  # type: ignore[misc]  # noqa: B023
+        else:
+            app.talk.end()
+        mic.go_on.set()
+        starting.join(WAIT_S)
+        app.until(lambda: app.pass_time(1.0) or not app.talk.running)
+        if recording:
+            record.join(WAIT_S)
+            app.meetings.stop()
+            app.until(lambda: app.meetings.state()["state"] == "idle")
+        if order.random() < 0.6:
+            app.ears.go_on.set()
+    app.ears.go_on.set()
+    for session in sessions:
+        assert session.done.wait(WAIT_S)
+    stored = app.all_words()
+    assert [words for words in said if words not in stored] == []
+    assert len(said) > 60
+    app.close()
 
 
 def test_the_app_makes_its_own_listener_queue_and_recogniser(app: App) -> None:

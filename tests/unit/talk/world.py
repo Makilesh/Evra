@@ -56,12 +56,20 @@ class World:
         self.helping: m.Background | None = None
         self.over = self.done = False
         self.store_result: m.StoreResult = "ok"
+        self.limit = limit
+        self.hearing = self.carries_on = False  # the owner speaks; straight on from a forced cut
+        self.forced_at = -1.0  # when speech was last cut for running too long
         self.send(m.Opened(unnamed))
         self.settle()
 
     # --- events --------------------------------------------------------------------------------
 
     def send(self, event: m.Event) -> list[m.Action]:
+        if isinstance(event, SpeechStarted) and not self.muted:
+            self.hearing, self.carries_on = True, event.at - self.forced_at < 0.5
+        elif isinstance(event, SpeechEnded):
+            self.hearing = False
+            self.forced_at = event.at if len(event.segment.pcm) >= 20 * SAMPLE_RATE else -1.0
         actions = self.talk.handle(event, self.now)
         self.actions += actions
         for action in actions:
@@ -87,9 +95,11 @@ class World:
         self.send(SpeechStarted(self.now))
         self.settle()
 
-    def stop_speaking(self, words: str | None, *, settle: bool = True) -> None:
+    def stop_speaking(
+        self, words: str | None, *, settle: bool = True, seconds: float = 1.0
+    ) -> None:
         self.texts.append(words)
-        pcm = np.zeros(SAMPLE_RATE, dtype=np.int16)
+        pcm = np.zeros(int(seconds * SAMPLE_RATE), dtype=np.int16)
         self.send(SpeechEnded(self.now, SpeechSegment(0, len(self.texts) - 1, pcm)))
         if settle:
             self.settle()
@@ -149,8 +159,9 @@ class World:
             case m.Mute(on):
                 assert self.muted is not on, "muted twice"
                 self.muted = on
+                self.hearing = self.hearing and not on
             case m.CloseMic():
-                self.mic_open = False
+                self.mic_open = self.hearing = False
                 self.back.append(m.MicClosed())
             case m.Transcribe(stretch, segment):
                 self.back.append(m.Heard(stretch, self.texts[segment.start_index]))
@@ -188,6 +199,8 @@ class World:
                 if self.voice is not None and not self.voice.started:
                     self.voice.held = True
             case m.Release():
+                full = len(self.rows[max(self.rows)].question) >= self.limit if self.rows else False
+                assert not self.hearing or self.carries_on or full, "let speak over the owner"
                 if self.voice is not None:
                     self.voice.held = False
             case m.Cut(reply):
