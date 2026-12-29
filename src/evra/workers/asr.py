@@ -64,3 +64,7 @@ class AsrClient:
 
     def stop(self) -> None:
         self._worker.stop()
+
+    def drop(self) -> None:
+        """End it at once, whatever it is doing: loading the model, too."""
+        self._worker.stop(graceful=False)

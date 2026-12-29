@@ -14,6 +14,7 @@ threads (the streams' callbacks) take none. An arrow is "may be held while takin
     the voice's hush (VoiceService.hushed, not a lock but a wait)
       -> MeetingService._mic_opening                             -> SOUND_DEVICES
       -> MeetingService._mic_opening -> MicCheck._busy           -> SOUND_DEVICES
+      -> MeetingService._mic_opening -> the Talk listener's _stream -> SOUND_DEVICES
     Player._speaker                                              -> SOUND_DEVICES
     CapturePipeline._lock (a recording's microphone reopened)    -> SOUND_DEVICES
     the Talk listener's _stream                                  -> SOUND_DEVICES

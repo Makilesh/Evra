@@ -86,12 +86,13 @@ class VoiceService:
         settings: Callable[[], Settings],
         change_settings: Callable[[Callable[[Settings], Settings]], bool],
         emit: Callable[[str, Mapping[str, Any]], object],
-        busy: Callable[[], bool],  # a recording or a mic check uses the microphone
+        busy: Callable[[], bool],  # a recording, a talk or a mic check uses the microphone
         synthesizer: VoiceWorker,
         player: Player,
         ensure: Callable[..., Path] = ensure_model,
         clock: Callable[[], float] = time.monotonic,
         idle_check_s: float = 60.0,
+        talking: Callable[[], bool] = lambda: False,
     ) -> None:
         self._models_dir = paths.models_dir
         self._catalog = catalog
@@ -104,6 +105,7 @@ class VoiceService:
         self._ensure = ensure
         self._clock = clock
         self._idle_check = idle_check_s
+        self._talking = talking  # a talk uses the worker: it stays loaded
 
         self._lock = threading.Condition()  # guards everything below but _made
         self._samples = SoundTurns(self._lock)
@@ -209,6 +211,15 @@ class VoiceService:
     def stop_playing(self) -> dict[str, Any]:
         self.quiet()
         return {"ok": True}
+
+    @property
+    def ready(self) -> bool:
+        """The voices are downloaded."""
+        return self._ready()
+
+    @property
+    def chosen(self) -> str:
+        return self._catalog.voice(self._settings().talk.voice).id
 
     # --- quiet ---------------------------------------------------------------------------
 
@@ -384,7 +395,8 @@ class VoiceService:
         """Let the voice worker free its memory while nothing is said (BUILD.md §4.2)."""
         while not self._idle_stop.wait(self._idle_check):
             try:
-                self._worker.stop_if_idle()
+                if not self._talking():
+                    self._worker.stop_if_idle()
             except Exception as exc:
                 log.warning("worker_not_released", error=type(exc).__name__)
 

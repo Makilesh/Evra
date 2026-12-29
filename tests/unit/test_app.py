@@ -387,9 +387,11 @@ def test_closing_the_window_quiets_the_voice_before_the_meetings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from evra.services.meetings import MeetingService
+    from evra.services.talk import TalkService
     from evra.services.voices import VoiceService
 
     closed: list[str] = []
+    monkeypatch.setattr(TalkService, "shutdown", lambda self: closed.append("talk"))
     monkeypatch.setattr(VoiceService, "shutdown", lambda self: closed.append("voices"))
     monkeypatch.setattr(MeetingService, "shutdown", lambda self: closed.append("meetings"))
     code = run_app(
@@ -399,4 +401,22 @@ def test_closing_the_window_quiets_the_voice_before_the_meetings(
         web_dir=_built_ui(tmp_path),
         opener=lambda **_: None,
     )
-    assert (code, closed) == (0, ["voices", "meetings"])
+    assert (code, closed) == (0, ["talk", "voices", "meetings"])
+
+
+def test_a_talk_shares_the_slot_the_microphone_and_the_unsaved_chats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Built without starting a worker, a sound or a microphone."""
+    from evra.services import voices as voices_module
+    from evra.services.talk import TalkService
+
+    app = build_app(AppPaths.under(tmp_path), debug=False)
+    assert app.api.talk_state() == app.talk.state()
+    assert app.talk._slot is app.assistant._slot and app.talk._memory is app.assistant._memory
+    assert app.talk._synthesizer is app.voices._worker
+    assert app.assistant._talk() is app.talk and app.service._talk() is app.talk
+    assert app.api.talk_start(None) == {"ok": False, "reason": "no_voice"}
+    monkeypatch.setattr(voices_module, "is_ready", lambda spec, models_dir: True)
+    monkeypatch.setattr(TalkService, "running", property(lambda self: True))
+    assert app.api.play_voice("voice-1") == {"ok": False, "reason": "recording"}

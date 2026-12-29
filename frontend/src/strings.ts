@@ -295,7 +295,7 @@ export const strings = {
   stopVoice: (name: string) => `Stop ${name}`,
   voiceProblems: {
     no_speaker: "Couldn't play the voice. Check your speaker in Windows.",
-    recording: "You can hear a voice once the recording ends.",
+    recording: "You can hear a voice once the recording or talk ends.",
     error: "Couldn't play the voice. Try again.",
   },
   talkStartsIn: "Talk starts in",

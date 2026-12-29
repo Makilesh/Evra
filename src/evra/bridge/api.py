@@ -260,6 +260,20 @@ class VoiceControl(Protocol):
     def set_starts_in(self, where: str) -> dict[str, Any]: ...
 
 
+class TalkControl(Protocol):
+    """A hands-free conversation (`evra.services.talk.TalkService`)."""
+
+    def start(self, chat_id: object, save: object, mic_name: str) -> dict[str, Any]: ...
+
+    def say(self, text: object) -> dict[str, Any]: ...
+
+    def skip(self) -> dict[str, Any]: ...
+
+    def end(self) -> dict[str, Any]: ...
+
+    def state(self) -> dict[str, Any]: ...
+
+
 class OwnerOllama(Protocol):
     """The Ollama the owner installed (`evra.setup.engine.Engine`)."""
 
@@ -283,6 +297,7 @@ class BridgeApi:
         ollama: OwnerOllama | None = None,
         documents: DocumentControl | None = None,
         voices: VoiceControl | None = None,
+        talk: TalkControl | None = None,
         pick_files: Callable[[], list[str] | None] = lambda: None,
         title_bar: TitleBar | None = None,
         mic_lister: Callable[[], MicList] = list_mics,
@@ -301,6 +316,7 @@ class BridgeApi:
         self._ollama = ollama
         self._documents = documents
         self._voices = voices
+        self._talk = talk
         self._pick_files = pick_files
         self._title_bar = title_bar
         self._db_path = db_path
@@ -736,6 +752,40 @@ class BridgeApi:
         if self._voices is None or not isinstance(where, str):
             return {"ok": False, "reason": "invalid"}
         return self._voices.set_starts_in(where)
+
+    # --- Talk, a hands-free conversation in a chat: how it goes comes as `talk.state`,
+    # `talk.level` and `talk.turn` events, its answers as `assistant.updated`. Content: no logs.
+
+    def talk_start(self, chat_id: str | None, save: bool = True) -> dict[str, Any]:
+        """Turn the microphone on: the owner pressed Talk, in a chat or for a new one (`chat_id`
+        null). Returns {"ok": true, "chat"} once it listens, or a refusal: `invalid`,
+        `recording`, `note`, `busy` (naming the chat that is being answered), `unknown`,
+        `no_model`, `no_voice`, `no_speech_model`, `mic` (with its `error` and `hint`), or
+        `ended` when the owner ended it before it had opened."""
+        if self._talk is None or not _optional_str(chat_id) or not isinstance(save, bool):
+            return {"ok": False, "reason": "invalid"}
+        return self._talk.start(chat_id, save, self._control.mic_name)
+
+    def talk_say(self, text: str) -> dict[str, Any]:
+        """Type instead of speaking: one more turn, answered aloud."""
+        if self._talk is None or not isinstance(text, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._talk.say(text)
+
+    def talk_skip(self) -> dict[str, Any]:
+        """Cut the answer off while it is thought of or spoken; nothing while listening."""
+        if self._talk is None:
+            return {"ok": False, "reason": "invalid"}
+        return self._talk.skip()
+
+    def talk_end(self) -> dict[str, Any]:
+        if self._talk is None:
+            return {"ok": False, "reason": "invalid"}
+        return self._talk.end()
+
+    def talk_state(self) -> dict[str, Any] | None:
+        """The last `talk.state`, for a window that opens or reloads."""
+        return None if self._talk is None else self._talk.state()
 
     # --- documents -------------------------------------------------------------------------
 

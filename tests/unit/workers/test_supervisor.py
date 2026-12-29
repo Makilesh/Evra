@@ -54,6 +54,18 @@ def test_stop_is_clean_and_idempotent(worker) -> None:  # type: ignore[no-untype
     assert not worker.alive
 
 
+def test_a_stop_that_is_not_graceful_does_not_wait_for_the_answer(worker) -> None:  # type: ignore[no-untyped-def]
+    import time
+
+    worker.call("echo", 1, timeout=30)
+    pending = worker.submit("sleep", {"s": 60})
+    started = time.monotonic()
+    worker.stop(graceful=False)
+    assert time.monotonic() - started < 3 and not worker.alive
+    with pytest.raises(WorkerCrashed):
+        pending.result(5)
+
+
 BIG = b"x" * 65_536  # larger than a Windows pipe buffer: send() blocks if the child stops reading
 
 

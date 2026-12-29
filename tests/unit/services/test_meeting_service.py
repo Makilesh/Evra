@@ -213,6 +213,7 @@ def make(
     hush: Callable[[], AbstractContextManager[bool]] | None = None,
     mic_lister: Callable[[], MicList] | None = None,
     device_refresher: Callable[[], None] | None = None,
+    talk: Callable[[], Any] | None = None,
     **kit: Any,
 ) -> tuple[MeetingService, Events, FakeKit, AppPaths]:
     paths = AppPaths.under(tmp_path)
@@ -226,6 +227,7 @@ def make(
         "hush": hush,
         "mic_lister": mic_lister,
         "device_refresher": device_refresher,
+        "talk": talk,
     }
     service = MeetingService(
         paths=paths,

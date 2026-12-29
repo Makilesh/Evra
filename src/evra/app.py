@@ -23,11 +23,13 @@ from evra.services.assistant import AssistantService
 from evra.services.documents import DocumentService
 from evra.services.meetings import MeetingService
 from evra.services.slot import JobSlot
+from evra.services.talk import TalkService
 from evra.services.voices import VoiceService
 from evra.setup import catalog as setup_catalog
 from evra.setup.engine import Engine, engine_for
 from evra.setup.service import SetupService
 from evra.speech.player import Player
+from evra.store.chats import MemoryChats
 from evra.store.db import connect
 from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
@@ -68,6 +70,7 @@ class App:
     assistant: AssistantService
     documents: DocumentService
     voices: VoiceService
+    talk: TalkService
     setup: SetupService
     engine: Engine
     title_bar: TitleBar
@@ -97,6 +100,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         slot=slot,
         provider_factory=engine.provider,
         hush=lambda: voices.hushed(),  # made below
+        talk=lambda: talk,  # made below
     )
 
     def recording_busy() -> bool:
@@ -123,6 +127,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
     asker.recover()
     http = WebHttp()  # Web answers: one guarded client and its five sources, used while it is on
     web = WebSources(http, today=date.today)
+    memory = MemoryChats()  # the chats that are not saved: the Assistant's, a talk's too
     assistant = AssistantService(
         paths=paths,
         llm=lambda: service.settings.llm,
@@ -133,6 +138,8 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         provider_factory=engine.provider,
         web=lambda: web if service.settings.web_answers else None,
         documents=lambda: documents.index,  # made just below
+        memory=memory,
+        talk=lambda: talk,  # made below
     )
     assistant.recover()  # an answer a closed app left being written did not finish
     documents = DocumentService(
@@ -147,15 +154,31 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
     documents.recover()  # a document a closed app left Reading waits again...
     documents.start()  # ...before the reader can pick anything up
     voice_catalog = load_voices()
+    voice_worker = TtsClient.for_models(paths.models_dir, voice_catalog)
     voices = VoiceService(
         paths=paths,
         catalog=voice_catalog,
         settings=lambda: service.settings,
         change_settings=service.change_settings,
         emit=bus.emit,
-        busy=lambda: recording_busy() or service.checking_mic,
-        synthesizer=TtsClient.for_models(paths.models_dir, voice_catalog),
+        busy=lambda: recording_busy() or service.checking_mic or talk.running,
+        synthesizer=voice_worker,
         player=Player(),
+        talking=lambda: talk.running,
+    )
+    talk = TalkService(
+        paths=paths,
+        settings=lambda: service.settings,
+        emit=bus.emit,
+        slot=slot,
+        memory=memory,
+        take=assistant.take,
+        note_busy=note_busy,
+        opening=service.opening_for_talk,
+        voice_ready=lambda: voices.ready,
+        voice_id=lambda: voices.chosen,
+        voice=voice_worker,
+        provider_factory=engine.provider,
     )
     setup = SetupService(
         paths=paths,
@@ -180,6 +203,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         ollama=engine,
         documents=documents,
         voices=voices,
+        talk=talk,
         pick_files=pick_document_files,
         title_bar=title_bar,
         db_path=paths.db_path,
@@ -197,6 +221,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         assistant=assistant,
         documents=documents,
         voices=voices,
+        talk=talk,
         setup=setup,
         engine=engine,
         title_bar=title_bar,
@@ -246,7 +271,8 @@ def run_app(
             )
         finally:  # the window is closed: save a running recording, stop the workers
             app.bus.detach()
-            app.voices.shutdown()  # first, so nothing is heard once the window is gone
+            app.talk.shutdown()  # first, so nothing is heard once the window is gone,
+            app.voices.shutdown()  # and before the voice it speaks with
             app.asker.shutdown()
             app.assistant.shutdown()
             app.setup.shutdown()

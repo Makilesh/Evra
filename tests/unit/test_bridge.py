@@ -186,6 +186,11 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "stop_setup",
         "stop_voice",
         "stop_voice_download",
+        "talk_end",
+        "talk_say",
+        "talk_skip",
+        "talk_start",
+        "talk_state",
         "voice_state",
         "write_note",
     ]
@@ -858,6 +863,57 @@ def test_voice_calls_go_to_the_voice_service_and_bad_input_is_refused(tmp_path: 
         ("set_voice", "voice-3"),
         ("set_starts_in", "meetings"),
     ]
+
+
+class StubTalk:
+    def __init__(self) -> None:
+        self.calls: list[tuple[object, ...]] = []
+
+    def _did(self, *call: object) -> dict[str, Any]:
+        self.calls.append(call)
+        return {"ok": True}
+
+    def start(self, chat_id: object, save: object, mic_name: str) -> dict[str, Any]:
+        return self._did("start", chat_id, save, mic_name)
+
+    def say(self, text: object) -> dict[str, Any]:
+        return self._did("say", text)
+
+    def skip(self) -> dict[str, Any]:
+        return self._did("skip")
+
+    def end(self) -> dict[str, Any]:
+        return self._did("end")
+
+    def state(self) -> dict[str, Any]:
+        return {"state": "ended"}
+
+
+def test_talk_calls_go_to_the_talk_service_and_bad_input_is_refused(tmp_path: Path) -> None:
+    talk = StubTalk()
+    api, _ = _api(tmp_path, talk=talk)
+    assert api.talk_start(None) == api.talk_start("c1", False) == {"ok": True}
+    assert api.talk_say("Hi") == api.talk_skip() == api.talk_end() == {"ok": True}
+    assert api.talk_state() == {"state": "ended"}
+    invalid = {"ok": False, "reason": "invalid"}
+    assert api.talk_start(3) == api.talk_start(None, "yes") == invalid  # type: ignore[arg-type]
+    assert api.talk_say(None) == invalid  # type: ignore[arg-type]
+    mic = StubControl().mic_name
+    assert talk.calls == [
+        ("start", None, True, mic),
+        ("start", "c1", False, mic),
+        ("say", "Hi"),
+        ("skip",),
+        ("end",),
+    ]
+
+
+def test_without_a_talk_service_talk_calls_are_refused(tmp_path: Path) -> None:
+    api, _ = _api(tmp_path)
+    refused = {"ok": False, "reason": "invalid"}
+    assert api.talk_start(None) == api.talk_say("Hi") == api.talk_skip() == refused
+    assert api.talk_end() == refused
+    assert api.talk_state() is None
 
 
 def test_without_a_voice_service_voice_calls_are_refused(tmp_path: Path) -> None:

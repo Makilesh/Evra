@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime
-from typing import Any, Literal, get_args
+from typing import Any, Literal, Protocol, get_args
 
 import structlog
 
@@ -69,6 +69,19 @@ _ANEW: dict[str, Any] = {
 }  # fmt: skip
 
 
+class Talking(Protocol):
+    """The Talk service (`evra.services.talk.TalkService`), as the chats need it."""
+
+    @property
+    def chat_id(self) -> str:
+        """The chat a talk runs in; "" for none."""
+        ...
+
+    def live(self, message_id: str) -> dict[str, Any] | None: ...
+
+    def end_in(self, chat_id: str, within_s: float) -> None: ...
+
+
 def _refused(reason: AssistantRefusal) -> dict[str, Any]:
     return {"ok": False, "reason": reason}
 
@@ -117,6 +130,8 @@ class AssistantService:
         clock: Callable[[], float] = time.monotonic,
         web: Callable[[], WebSources | None] = lambda: None,
         documents: Callable[[], DocumentSearch | None] = lambda: None,
+        memory: MemoryChats | None = None,
+        talk: Callable[[], Talking | None] = lambda: None,
     ) -> None:
         self._paths = paths
         self._llm = llm
@@ -129,7 +144,9 @@ class AssistantService:
         self._clock = clock
         self._web = web  # the lookups General may use, or None while Web answers is off
         self._documents = documents  # the owner's documents, searched by My meetings' topics
-        self._memory = MemoryChats()  # "Don't save this chat"
+        # "Don't save this chat"; Talk's too (app.py)
+        self._memory = MemoryChats() if memory is None else memory
+        self._talk = talk  # holds the slot while it runs, in one of these chats
         self._lock = threading.Lock()
         self._running: Reply | None = None
         self._preparing = False
@@ -154,11 +171,11 @@ class AssistantService:
             if found is None:
                 return None
             chats, chat = found
-            running = self._running_in(chat.id)
+            running, talk = self._running_in(chat.id), self._talk()
             messages = [
                 running.view(conn, m)
                 if running is not None and m.id == running.answer_id
-                else message_view(conn, m)
+                else (talk and talk.live(m.id)) or message_view(conn, m)
                 for m in chats.messages(chat.id)
             ]
         shown = chat_summary(chat, replying=running is not None and running.replying)
@@ -185,7 +202,7 @@ class AssistantService:
             return _refused("invalid")
         if chat_id is not None and not isinstance(chat_id, str):
             return _refused("invalid")
-        refused = self._take()
+        refused = self.take()
         if refused is not None:
             return refused
         return self._begin(lambda conn: self._ask_in(conn, chat_id, request, save))
@@ -208,7 +225,7 @@ class AssistantService:
             found = self._message(conn, message_id)
             if found is not None and _last_general(*found) is None:
                 return _refused("invalid")
-        refused = self._take()
+        refused = self.take()
         if refused is not None:
             return refused
         return self._begin(lambda conn: self._regenerate_in(conn, message_id, how))
@@ -227,7 +244,7 @@ class AssistantService:
             found = self._message(conn, message_id)
             if found is not None and self._chosen(found[1], what, index) is None:
                 return _refused("invalid")
-        refused = self._take()
+        refused = self.take()
         if refused is not None:
             return refused
         return self._begin(lambda conn: self._choose_in(conn, message_id, what, index, text))
@@ -245,13 +262,17 @@ class AssistantService:
         return {"ok": True}
 
     def delete(self, chat_id: object) -> dict[str, Any]:
-        """Delete a chat for good, a reply in it stopped first (the window waits 5 s for Undo)."""
+        """Delete a chat for good, a reply or a talk in it ended first (the window waits 5 s for
+        Undo)."""
         if not isinstance(chat_id, str):
             return _refused("invalid")
         running = self._running_in(chat_id)
         if running is not None:
             running.end("stopped")
             running.finished.wait(GIVE_WAY_S)
+        talk = self._talk()
+        if talk is not None:
+            talk.end_in(chat_id, GIVE_WAY_S)
         with closing(self._connect()) as conn:
             found = self._chat(conn, chat_id)
             return _refused("unknown") if found is None else {"ok": found[0].delete(chat_id)}
@@ -340,8 +361,9 @@ class AssistantService:
         running = self._reply()
         return running if running is not None and running.chat_id == chat_id else None
 
-    def _take(self) -> dict[str, Any] | None:
-        """Take the slot (None), else say why not, in order: recording, note, busy."""
+    def take(self) -> dict[str, Any] | None:
+        """Take the slot (None), else say why not, in order: recording, note, busy. A talk takes
+        it this way too (app.py), once a title call or a fold in its chat has ended."""
         if self._recording_busy():
             return _refused("recording")
         if self._note_busy():
@@ -367,10 +389,11 @@ class AssistantService:
 
     def _busy(self) -> dict[str, Any]:
         refusal = _refused("busy")
-        running = self._reply()
-        if running is not None:
+        running, talk = self._reply(), self._talk()
+        chat_id = running.chat_id if running is not None else talk.chat_id if talk else ""
+        if chat_id:
             with closing(self._connect()) as conn:
-                found = self._chat(conn, running.chat_id)
+                found = self._chat(conn, chat_id)
             if found is not None:
                 refusal["busy_chat"] = {"id": found[1].id, "title": found[1].title}
         return refusal

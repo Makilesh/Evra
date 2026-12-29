@@ -160,12 +160,12 @@ class SpeakingQueue:
             after = self._count + 1
         return self._quiet_before(after)
 
-    def shutdown(self) -> None:
-        """For good. A piece still being made is left to its daemon thread."""
+    def shutdown(self) -> bool:
+        """For good, and what `cut` says. A piece being made is left to its daemon thread."""
         with self._lock:
             self._closing = True
             self._lock.notify_all()
-        self.cut()
+        return self.cut()
 
     def _drop(self) -> None:  # the caller holds the lock
         reply, self._reply = self._reply, None

@@ -686,6 +686,20 @@ def test_the_worker_is_let_go_when_idle(tmp_path: Path) -> None:
     rig.service.shutdown()
 
 
+def test_a_talk_keeps_the_worker_loaded(tmp_path: Path) -> None:
+    looked = threading.Semaphore(0)
+
+    def talking() -> bool:
+        looked.release()
+        return True
+
+    rig = Rig(tmp_path, idle_check_s=0.005, talking=talking)
+    for _ in range(3):
+        assert looked.acquire(timeout=WAIT)
+    assert not rig.voice.idle_asked.is_set()
+    rig.service.shutdown()
+
+
 def test_the_log_says_nothing_of_the_voice_or_the_words(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     with structlog.testing.capture_logs() as logs:

@@ -279,7 +279,7 @@ describe("hearing a voice", () => {
   it("waits for a recording to end", async () => {
     const { row } = await open(VOICES, { play_voice: vi.fn(async () => ({ ok: false, reason: "recording" as const })) });
     await userEvent.click(row.getByRole("button", { name: "Play Voice 1" }));
-    expect(await row.findByText("You can hear a voice once the recording ends.")).toBeInTheDocument();
+    expect(await row.findByText("You can hear a voice once the recording or talk ends.")).toBeInTheDocument();
   });
 });
 
@@ -303,7 +303,7 @@ describe("a play refused", () => {
     await userEvent.click(row.getByRole("button", { name: "Play Voice 2" }));
     await act(async () => first.resolve({ ok: false, reason: "recording" }));
     await waitFor(() => expect(play_voice).toHaveBeenLastCalledWith("voice-2"));
-    expect(row.queryByText("You can hear a voice once the recording ends.")).toBeNull();
+    expect(row.queryByText("You can hear a voice once the recording or talk ends.")).toBeNull();
   });
 });
 
