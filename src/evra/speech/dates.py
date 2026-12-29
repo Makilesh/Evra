@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import re
 
-from evra.speech.number_words import ONES, TENS, apart, cardinal, ordinal, year
+from evra.speech.number_words import (
+    ONES,
+    SECONDS_NOUNS,
+    TENS,
+    apart,
+    cardinal,
+    ordinal,
+    year,
+)
 
 _MONTHS = [
     "January",
@@ -109,8 +117,16 @@ _DECADE = re.compile(
 )
 _HUNDREDS_OF = re.compile(r"(?<![\d,.])(10|100|1000)s(?= of\b)")
 _MANY = {"10": "tens", "100": "hundreds", "1000": "thousands"}
-# without the apostrophe, "30s" is thirty seconds unless one of these leads it
-_LEADS_DECADE = re.compile(r"\b(?i:the|his|her|their|my|your|our|early|late|mid)[ -]\Z")
+# Without the apostrophe, "30s" is thirty seconds, unless a word leads it or it is joined to
+# another decade. "the 30s timeout" is seconds all the same.
+_LEADS_DECADE = re.compile(
+    r"\b(?i:the|his|her|their|my|your|our|its|low|mid|high|upper|early|late)[ -]\Z"
+)
+_DECADE_OR_TEENS = r"(?:teens|(?:19|20)?[2-9]0'?s)"
+_JOIN = r"(?: ?[-\N{EN DASH}] ?| (?:and|or|to|through) )"
+_JOINED_BEFORE = re.compile(rf"\b{_DECADE_OR_TEENS}{_JOIN}\Z")
+_JOINED_AFTER = re.compile(rf"{_JOIN}{_DECADE_OR_TEENS}(?![A-Za-z])")
+_TIMED = re.compile(rf" (?:{SECONDS_NOUNS})s?(?![A-Za-z])")
 _LOOK_BACK = 60  # characters: enough for any word that may lead a year
 
 
@@ -128,8 +144,16 @@ def decades(text: str) -> str:
             if century % 10 == 0:
                 return apart(match, f"{cardinal(century // 10)} thousands")
             return apart(match, f"{cardinal(century)} hundreds")
-        if rest % 10 or not rest or not (long or apostrophe or _led_by(_LEADS_DECADE, match)):
+        if rest % 10 or not rest:
             return match[0]
+        if not (long or apostrophe):
+            end = match.end()
+            joined = rest >= 20 and (
+                _led_by(_JOINED_BEFORE, match) or _JOINED_AFTER.match(match.string, end)
+            )
+            led = _led_by(_LEADS_DECADE, match) and not _TIMED.match(match.string, end)
+            if not (joined or led):
+                return match[0]
         tens = "tens" if rest == 10 else f"{TENS[rest // 10][:-1]}ies"
         return apart(match, f"{cardinal(century)} {tens}" if long else tens)
 

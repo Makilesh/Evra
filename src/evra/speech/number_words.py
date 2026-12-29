@@ -121,6 +121,10 @@ GROUPED = (
 AMOUNT = rf"(?:{GROUPED}(?:\.\d+)?|\.\d+)"  # also ".50"
 
 
+# nouns a length of time stands in front of
+SECONDS_NOUNS = "timeout|delay|wait|limit|clip|break|pause|window|call|video|ad|timer|gap"
+
+
 def apart(match: re.Match[str], words: str) -> str:
     """`words` in place of `match`, never run into a letter or digit beside it."""
     text, start, end = match.string, match.start(), match.end()

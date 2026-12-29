@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from evra.speech.number_words import AMOUNT, apart, number, whole
+from evra.speech.number_words import AMOUNT, SECONDS_NOUNS, apart, number, whole
 
 # A scale written short. Money takes all of them; a bare number only those that cannot be a unit
 # or a name: "5m" is metres and "5B" a gate.
@@ -38,10 +38,11 @@ CURRENCY = r"(?:(?<![A-Za-z])(?:US|CA|A)\$|[$£€₹¥])"
 _PER = {"mo": "a month", "month": "a month", "yr": "a year", "year": "a year"}
 _PER |= {"week": "a week", "day": "a day", "hr": "an hour", "hour": "an hour"}
 _PER |= {"user": "a user", "seat": "a seat", "person": "a person", "unit": "a unit"}
-_PER |= {"kg": "a kilogram", "km": "a kilometre"}
+_PER |= {"kg": "a kilogram", "km": "a kilometre", "KB": "a kilobyte", "MB": "a megabyte"}
+_PER |= {"GB": "a gigabyte", "TB": "a terabyte"}
 
 _SCALE = (
-    rf"(?: ?(?:{_SCALE_WORDS}s?|{'|'.join(_SPACED)})|[{''.join(_SHORT)}{''.join(_MONEY_ONLY)}])"
+    rf"(?: ?(?:{_SCALE_WORDS}s?|{'|'.join(_SPACED)})| ?[{''.join(_SHORT)}m]|[bB])"
     r"(?![A-Za-z])"
 )
 _MONEY = re.compile(
@@ -49,6 +50,7 @@ _MONEY = re.compile(
     rf"(?:(?:-| ?\N{{EN DASH}} ?)(?:{CURRENCY})? ?({AMOUNT})({_SCALE})?)?"
     rf"(?: ?/ ?({'|'.join(_PER)})(?![A-Za-z]))?(\+(?![+\d]))?"
 )
+_WORD = re.compile(r" ([A-Za-z]+)")
 _MONEY_AFTER = re.compile(rf"(?<![\d,.])({AMOUNT}) ?([$£€₹¥])(?! ?[\d.])")
 # "1,50 €": only beside a euro sign is the comma a decimal point
 _EURO_COMMA = re.compile(r"(?<![\d,.])(\d+),(\d\d)(?= ?€)|(?<=€)(\d+),(\d\d)(?![\d,])")
@@ -90,6 +92,11 @@ def money(text: str) -> str:
             said = f"{number(amount)}{_scale(scale)} {many}"
         else:
             said = _amount(currency, amount)
+        # "$1 billion dollars": the currency is already written out
+        written = many.split()[-1]
+        word = _WORD.match(match.string, match.end())
+        if word and word[1] == written:
+            said = said.removesuffix(f" {written}")
         if per:
             said += f" {_PER[per]}"
         sign = ("more than " if plus else "") + ("minus " if minus else "")
@@ -102,7 +109,7 @@ def money(text: str) -> str:
     return _MONEY_AFTER.sub(after, _MONEY.sub(before, text))
 
 
-# Units written short, one and many. A space may stand before all but "h" and "s".
+# Units written short, one and many.
 _UNITS = {
     "km/h": ("kilometre an hour", "kilometres an hour"),
     "km": ("kilometre", "kilometres"),
@@ -119,21 +126,86 @@ _UNITS = {
     "h": ("hour", "hours"),
     "s": ("second", "seconds"),
 }
+_NUMBER_START = r"(?<![A-Za-z\d.])(?<!\d,)"
 _MEASURE = re.compile(
-    rf"(?<![A-Za-z\d.])(?<!\d,)({AMOUNT})"
-    r"(?: ?(km/h|km|kg|cm|mm|ms|min|m|KB|MB|GB|TB)|(h|s)"
-    rf"|([{''.join(_SHORT)}])| ?({'|'.join(_SPACED)}))(?![A-Za-z])"
+    rf"{_NUMBER_START}({AMOUNT})"
+    r"(?: ?(km/h|km|kg|cm|mm|ms|min|m|KB|MB|GB|TB|h|s)(?![A-Za-z])(/s(?:ec)?(?![A-Za-z]))?"
+    rf"|(?:([{''.join(_SHORT)}])| ?({'|'.join(_SPACED)}))(?![A-Za-z]))"
+    r"(\+(?![+\d]| ?\d))?"
 )
+# "1h 30m" and "3m 20s": beside hours or seconds, "m" is minutes
+_TWO_PARTS = re.compile(rf"{_NUMBER_START}({AMOUNT}) ?(h|min|m) ?(\d+) ?(min|m|s)(?![A-Za-z])")
+_PAIRS = {("h", "m"), ("h", "min"), ("m", "s"), ("min", "s")}
+_ARTICLE = re.compile(r"\b(?i:a|an|the) \Z")
+# a unit after "a" or "the" is singular when a noun follows; none of these is one
+_NOT_A_NOUN = frozenset(
+    [
+        *["of", "between", "to", "from", "and", "or", "that", "which", "we", "is", "are", "was"],
+        *["were", "in", "on", "at", "for", "so", "left", "ago", "long", "away", "later"],
+        *["before", "after", "more", "less"],
+    ]
+)
+_MINUTES_NOUNS = frozenset(
+    [
+        *SECONDS_NOUNS.split("|"),
+        *["meeting", "session", "walk", "drive", "run", "slot", "chat", "talk", "demo"],
+        *["interview", "standup", "nap", "commute", "ride"],
+    ]
+)
+_MILLIONS_OF = frozenset(["users", "people", "customers", "downloads", "budget"])
+# "4K monitor" and "a 5K run" keep their letter
+_K_NOUNS = frozenset(
+    [
+        *["monitor", "screen", "tv", "video", "display", "resolution", "footage", "camera"],
+        *["run", "race", "walk"],
+    ]
+)
+
+
+def _next_word(match: re.Match[str]) -> str:
+    found = _WORD.match(match.string, match.end())
+    return found[1] if found else ""
+
+
+def _modifies(match: re.Match[str]) -> bool:
+    """Whether the amount stands as "a five kilometre run" does."""
+    start = match.start()
+    if not _ARTICLE.search(match.string[max(0, start - 5) : start]):
+        return False
+    word = _next_word(match)
+    return bool(word) and word.lower() not in _NOT_A_NOUN
+
+
+def _unit(amount: str, unit: str, singular: bool) -> str:
+    return f"{amount} {_UNITS[unit][not (singular or amount == '1')]}"
 
 
 def measures(text: str) -> str:
     """ "5kg" and "10k": the unit or scale in full, the digits left for the numbers step."""
 
-    def measure(match: re.Match[str]) -> str:
-        amount, spaced_unit, close_unit, short, spaced_scale = match.groups()
-        unit = spaced_unit or close_unit
-        if unit:
-            return apart(match, f"{amount} {_UNITS[unit][amount != '1']}")
-        return apart(match, f"{amount}{_scale(short or spaced_scale)}")
+    def two_parts(match: re.Match[str]) -> str:
+        first, unit, second, smaller = match.groups()
+        if (unit, smaller) not in _PAIRS:
+            return match[0]
+        singular = _modifies(match)
+        unit, smaller = ("min" if u == "m" else u for u in (unit, smaller))
+        return apart(match, f"{_unit(first, unit, singular)} {_unit(second, smaller, singular)}")
 
-    return _MEASURE.sub(measure, text)
+    def measure(match: re.Match[str]) -> str:
+        amount, unit, per_second, short, spaced_scale, plus = match.groups()
+        word = _next_word(match)
+        noun = word.lower().removesuffix("s")
+        if unit == "m" and word in _MILLIONS_OF and " " not in match[0]:
+            said = f"{amount} million"
+        elif unit:
+            minutes = unit == "m" and (word.lower() in _MINUTES_NOUNS or noun in _MINUTES_NOUNS)
+            said = _unit(amount, "min" if minutes else unit, minutes or _modifies(match))
+            if per_second:
+                said += " a second"
+        elif short in ("k", "K") and (word.lower() in _K_NOUNS or noun in _K_NOUNS):
+            said = f"{amount} K"
+        else:
+            said = f"{amount}{_scale(short or spaced_scale)}"
+        return apart(match, f"more than {said}" if plus else said)
+
+    return _MEASURE.sub(measure, _TWO_PARTS.sub(two_parts, text))

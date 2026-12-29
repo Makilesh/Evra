@@ -503,3 +503,119 @@ def test_the_new_patterns_are_fast(unit: str) -> None:
     spoken(written)
     spoken(written + "x")
     assert time.perf_counter() - started < 1.0
+
+
+# fix round 2: common phrases the unit rules misread
+ROUND_TWO = [
+    # decades, led by a word or joined to another
+    ("low 20s", "low twenties"),
+    ("high 80s", "high eighties"),
+    ("in the upper 70s", "in the upper seventies"),
+    ("into its early 40s", "into its early forties"),
+    ("the 80s and 90s", "the eighties and nineties"),
+    ("her 20s and 30s", "her twenties and thirties"),
+    ("in his 20s or 30s", "in his twenties or thirties"),
+    ("in their teens and 20s", "in their teens and twenties"),
+    ("Ages 20s-30s", "Ages twenties to thirties"),
+    ("20s through 40s", "twenties through forties"),
+    # still seconds
+    ("30s", "thirty seconds"),
+    ("wait 30s", "wait thirty seconds"),
+    ("a 30s timeout", "a thirty second timeout"),
+    ("after 20s and 45s", "after twenty seconds and forty-five seconds"),
+    ("the 30s timeout", "the thirty second timeout"),
+    # "m" as minutes, and as millions
+    ("1h 30m", "one hour thirty minutes"),
+    ("2h 15m", "two hours fifteen minutes"),
+    ("1h30m", "one hour thirty minutes"),
+    ("a 45m call", "a forty-five minute call"),
+    ("15m walk", "fifteen minute walk"),
+    ("15 m walk", "fifteen minute walk"),
+    ("5m users", "five million users"),
+    ("5m people", "five million people"),
+    ("5m customers", "five million customers"),
+    ("5m downloads", "five million downloads"),
+    ("5m budget", "five million budget"),
+    ("5m long", "five metres long"),
+    ("5m away", "five metres away"),
+    ("5m\N{SUPERSCRIPT TWO}", "five metres squared"),
+    ("2 h max", "two hours max"),
+    ("1h", "one hour"),
+    ("5 min 30 s", "five minutes thirty seconds"),
+    ("3m 20s", "three minutes twenty seconds"),
+    ("3-4 s", "three to four seconds"),
+    # singular in front of a noun
+    ("a 5 km run", "a five kilometre run"),
+    ("a 2h meeting", "a two hour meeting"),
+    ("a 30 min call", "a thirty minute call"),
+    # "+"
+    ("16GB+ RAM", "more than sixteen gigabytes RAM"),
+    ("200ms+", "more than two hundred milliseconds"),
+    ("5h+", "more than five hours"),
+    ("$5M+", "more than five million dollars"),
+    # a spaced hyphen
+    ("Jan 5 - 7", "Jan five to seven"),
+    ("9 - 10 works", "nine to ten works"),
+    ("10 - 3 = 7", "ten minus three equals seven"),
+    ("3 - 5 = -2", "three minus five equals minus two"),
+    ("7 - 7", "seven minus seven"),
+    ("$5 - $10", "five to ten dollars"),
+    ("$5 m - $10 m", "five million to ten million dollars"),
+    ("5kg - 10kg", "five kilograms to ten kilograms"),
+    ("30 min - 1 h", "thirty minutes to one hour"),
+    # a scale after a space
+    ("\N{POUND SIGN}5 m", "five million pounds"),
+    ("$5 m", "five million dollars"),
+    ("$5 M", "five million dollars"),
+    ("$5 K", "five thousand dollars"),
+    # K
+    ("4K monitor", "four K monitor"),
+    ("4K TV", "four K TV"),
+    ("5K footage", "five K footage"),
+    ("a 5K run", "a five K run"),
+    ("a 10K race", "a ten K race"),
+    ("a 5k walk", "a five K walk"),
+    ("iPhone 4s", "iPhone four s"),
+    ("iPhone 5s", "iPhone five s"),
+    ("iPhone 6s", "iPhone six s"),
+    ("iPhone 4s, 5s and 6s", "iPhone four s, five s and six s"),
+    ("I <3 it", "I love it"),
+    # rates
+    ("$5/GB", "five dollars a gigabyte"),
+    ("5 MB/s", "five megabytes a second"),
+    ("50 m/s", "fifty metres a second"),
+    ("$1 billion dollars", "one billion dollars"),
+]
+
+
+@pytest.mark.parametrize(("written", "said"), ROUND_TWO)
+def test_round_two(written: str, said: str) -> None:
+    assert spoken(written) == said
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "1 - ",
+        "1 - 2 = ",
+        "1h 1m ",
+        "1h1",
+        "a 1 km ",
+        "20s and ",
+        "the 20s ",
+        "teens-",
+        "iPhone 4s, ",
+        "4s, ",
+        "I <3 ",
+        "$1 m ",
+        "$1 dollars ",
+        "1 MB/s ",
+        "5m users ",
+    ],
+)
+def test_the_round_two_patterns_are_fast(unit: str) -> None:
+    written = (unit * (20_000 // len(unit) + 1))[:20_000]
+    started = time.perf_counter()
+    spoken(written)
+    spoken("iPhone " + written + "x")
+    assert time.perf_counter() - started < 1.0
