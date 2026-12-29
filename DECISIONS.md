@@ -1472,3 +1472,12 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - Kokoro was not on BUILD.md's Appendix V list. It is Apache-2.0, but its word list still has to pass the licence gate, and the `espeak-ng-data` in its archive must never be unpacked or shipped.
   - Talking over Evra needs echo cancellation and stays in BACKLOG.
   - How it is built: `docs/superpowers/specs/2026-12-29-talk-design.md`, waiting for approval. No code before that.
+
+## Tasks said in a chat are saved, and reminded of (2026-12-29)
+- **Context:** the owner wants Evra to understand, in a chat or a talk, when something is a promise or a task being given, and to send a reminder when it has a time. The Assistant's design (S12, S23) had a reminder only on request, behind a card to confirm, and only while Evra runs.
+- **Decision (the owner's):** tasks and promises are understood from what is said, typed or spoken, and one with a time gets a reminder from the app. Talk uses Web answers when that setting is on.
+- **Proposed, waiting for approval** (`docs/superpowers/specs/2026-12-29-chat-tasks-design.md`):
+  - A clear task is saved at once with Undo instead of waiting for a card. This would change "Actions are typed, proposed and confirmed" for this one action.
+  - Dates and times are worked out by code from the owner's own words, never by the model, and an unreadable one is asked about.
+  - Evra stays in the tray while a reminder waits.
+- **Consequences:** My meetings still never uses the web. In a talk the web lookup is planned from the owner's own words only, since the chat may hold answers from their meetings.

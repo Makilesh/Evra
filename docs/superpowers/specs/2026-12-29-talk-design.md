@@ -17,11 +17,15 @@ Goals
 - The view always shows whether it is listening, thinking or speaking. **(owner)**
 - It behaves as a thinking partner: short spoken replies, asks questions, pushes back. **(owner)**
 - Ending a talk offers "Write the note", which is optional. **(owner)**
+- It uses the web when Web answers is on. **(owner)**
+- Promises and tasks said in a talk are understood, and reminded of when they have a time.
+  **(owner)** Designed in `2026-12-29-chat-tasks-design.md`, since typed chats get it too.
 - In General, from the end of speech to Evra's first sound: median at most 2 s.
 
 Non-goals, for now
 - Interrupting Evra by voice. The mic is ignored while Evra speaks. **(owner, may change later)**
 - A wake phrase, a global hotkey, languages other than English, cloning a voice.
+- Reading web sources aloud: they are shown in the chat. *(my call)*
 - Keeping any audio of a talk. Only the words are kept. *(my call)*
 
 Anti-goals
@@ -57,9 +61,9 @@ Three choices were left inside that:
   utterance would need a second kind of source.
 - Write a summary into the chat. The least work, but no citations, no promises, and not a note.
 
-**How Talk answers from My meetings**
+**How Talk answers from My meetings, and from the web**
 - **Let the partner's own call ask for a lookup (chosen, my call).** Only turns that need the
-  meetings pay for them.
+  meetings or the web pay for them.
 - Plan every turn, as typing does: about 3 s more on every turn, even "yes, go on".
 - Search on every turn without a plan: fast, but it loses dates, people and lists.
 
@@ -89,6 +93,7 @@ to the voice view, and the thread stays above it, each turn added as it is said.
 
  │  … Thinking                                         [ Skip  Esc ] │
  │  … Looking through your meetings                    [ Skip  Esc ] │
+ │  … Searching the web                                [ Skip  Esc ] │
  │  ◖ Speaking    Microphone ignored              [ Stop speaking Esc ] │
 ```
 
@@ -116,6 +121,8 @@ to the voice view, and the thread stays above it, each turn added as it is said.
    sentences. Each piece is cleaned (§5.3), spoken, and played in order, the next one being made
    while the last plays. Microphone sound is thrown away from the first piece until 0.3 s after
    the last sample has left the speaker, and speech detection starts afresh.
+   When the owner asks to be reminded, code answers instead, from the time it set (chat tasks
+   design §5).
 5. Listening again.
 
 **If the owner speaks again before the answer's first sound** *(my call)*, the reply is dropped and
@@ -168,6 +175,7 @@ Talk has instructions of its own (A27), in both modes. First draft:
 > - Never open with praise, and never repeat what they said back to them.
 > - An idea of yours is a suggestion: "You could…". Never say they decided or promised something
 >   they did not.
+> - Never say you have saved, set or sent anything.
 > - If you do not know, say so. Never invent names, numbers, dates or sources.
 > - When they ask for a plain answer or a summary, give it, with no question after it.
 
@@ -179,10 +187,22 @@ Talk uses the Assistant's own switch, which stays in view and can be moved durin
 A setting says which side Talk starts in, **General** by default **(owner)**. If the owner moved
 the switch by hand since opening the chat, their pick wins over the setting. *(my call)*
 
-**General.** A27 answers from what the model knows. Web answers are not used in Talk in the first
-version, even when they are on: deciding whether to look something up takes a model call before
-every reply. Asked for recent facts, Evra says it cannot look them up while talking and to type
-the question. *(my call)*
+**General.** A27 answers from what the model knows. When **Web answers** is on in Settings, Talk uses
+it too **(owner)**:
+
+1. A27 gets one more rule: when the turn needs recent, changing or checkable facts, or names a link,
+   answer only `[web]`. Every other reply is as fast as before, since nothing is planned for it.
+2. Evra says "Let me look that up." and the state shows "Searching the web". The same lookups as a
+   typed question run, and the answer is written from what they found, in one or two spoken
+   sentences. The sources are shown in the chat, not read out.
+3. The lookup is planned from the owner's own words, this turn's and the one before, never from
+   Evra's. An answer from their meetings can be in the same chat, and a meeting's words must not
+   leave the PC.
+4. If nothing could be read, Evra says so and answers from what it knows.
+
+A web answer starts after about **5 s** (estimate: 3.7 s median to a typed one's first word). With Web
+answers off, nothing touches the network, and Evra says when a question needs fresher facts than it
+has. As when typing, My meetings never uses the web.
 
 **My meetings.** Two steps:
 
@@ -207,7 +227,7 @@ full: a list is counted and its first three rows said, and a question back is as
   window shows the words, then the points with their citations. Cutting Evra off shortens the
   words; the points stay, since they were found and checked.
 - **The partner** (A27) reads the whole conversation in both modes, typed and spoken: from a lookup,
-  the words spoken. So moving the switch never makes it forget.
+  the words spoken. The web's planner does not (§6.2). So moving the switch never makes it forget.
 - **The planner and the check** keep today's rule: General answers, and Talk replies made without a
   lookup, are never evidence. The question written out in step 1 carries what "she" or "that"
   meant, so the planner does not need them.
@@ -219,8 +239,9 @@ full: a list is counted and its first three rows said, and a question back is as
   in a worker process of its own like speech recognition's. 98 MB to download, offered on the first
   Talk or in Settings, checked against pinned SHA-256s, credited in About and the licence register.
 - **Four speakers to start with** *(my call)*: the CC0 voices of `kyutai/tts-voices` `voice-zero/`,
-  read by LibriVox volunteers. Only one has been tried. The owner hears all four before they are
-  final. Settings gives them plain names, not the readers' names; the readers are credited.
+  read by LibriVox volunteers. All four run at the same speed or nearly (first clause
+  0.27–0.39 s median). One is about 8 dB quieter than the loudest, so Evra evens out their loudness.
+  The owner picks from recorded samples before they are final. Settings gives them plain names, not the readers' names; the readers are credited.
 - The sample recordings in the model's archive are never unpacked or shipped, and nothing in Evra
   offers to copy a voice.
 - **Settings → Talk** has two choices: *Talk starts in* (General or My meetings) and *Voice*, a list
@@ -266,7 +287,8 @@ nothing. It stays available from the chat's head for any saved chat that has a t
 
 A line of origin `evra` is labelled "Evra" everywhere: transcript, prompts, citations. A `solo`
 meeting has two speakers, You and Evra, no "with" control, and its own version of A0 saying who
-they are. An item's owner can only be You.
+they are. An item's
+owner is You, or a person the owner said will do it for them (chat tasks design §5); never Evra.
 
 ### 8.3 The note
 
@@ -286,7 +308,8 @@ The prompt asks for it, and code enforces it:
 3. Any other point resting only on Evra's lines must stand in "Evra's suggestions" too.
 
 Elsewhere: My meetings never uses Evra's lines or that section as evidence, so a suggestion cannot
-come back later as a fact. An agreed next step appears in Promises as the owner's.
+come back later as a fact. An agreed next step appears in Promises as the owner's. One
+already saved during the chat is not listed twice (chat tasks design §7).
 
 ## 9. When something goes wrong
 
@@ -312,6 +335,9 @@ No test uses a microphone. A made-up owner, spoken by a different voice, is fed 
 - **The partner** (24 made-up turns): at least 95% of replies within 60 words; none opening with
   praise; at least 10 of 12 planted weak reasons challenged. Read by hand as well.
 - **My meetings** (20 turns, 10 needing a lookup): 10 of 10 looked up, at most 2 of the others.
+- **The web** (20 turns with Web answers on, 10 needing it): at least 9 looked up, at most 1 of the
+  others; an answer starts within 6 s median. No name or number that appears only in a planted
+  meeting answer is ever in a request.
 - **Suggestions** (12 made-up talks, 24 planted suggestions, 12 agreed to and 12 not): **none** of
   the 12 not agreed becomes a decision or a next step; at least 9 of the 12 agreed do.
 - The voice process's memory is measured beside gemma4:12b and the search model.
@@ -322,9 +348,9 @@ No test uses a microphone. A made-up owner, spoken by a different voice, is fed 
 Each stage is usable, and measured before the next.
 
 1. The voice worker, Pocket, spoken text, Settings → Talk with play buttons.
-2. Talk in General: the view, the turn, cut off, the partner.
+2. Talk in General: the view, the turn, cut off, the partner, then Web answers.
 3. Talk in My meetings.
-4. The note.
+4. The note, and tasks said in a talk.
 5. Kokoro, to try.
 
 `documents-answers` should be merged first: stage 3 uses the plan and search it changes, and it
@@ -332,6 +358,6 @@ already uses the name A26.
 
 ## 12. Left to the builder
 
-Module and event names, the migration's exact columns, thread layout, the wording of A28, A29 and
-the solo A0, piece lengths, and the pause lengths once measured. If making a whole piece before
+Module and event names, the migration's exact columns, thread layout, the wording of A28, A29,
+the spoken web answer and the solo A0, piece lengths, and the pause lengths once measured. If making a whole piece before
 playing it misses the 2 s target, the voice worker may send its sound in parts.

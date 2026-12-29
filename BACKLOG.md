@@ -5,7 +5,7 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 ## Phases already planned (see BUILD.md §3)
 
 - **Phase 2 — Knowledge:** built on branch `knowledge` (PROGRESS 2026-12-25); what it leaves out is under "Documents, later".
-- **Phase 3 — Evra Live:** starts with **Talk** (Solo mode inside the Assistant: a voice conversation with Evra as a thinking partner, with an optional note; later: talking over Evra, and Web answers while talking); then wake phrase, answers from meetings + documents + web + LLM, high-quality TTS, overlay.
+- **Phase 3 — Evra Live:** starts with **Talk** (Solo mode inside the Assistant: a voice conversation with Evra as a thinking partner, with an optional note; later: talking over Evra); then wake phrase, answers from meetings + documents + web + LLM, high-quality TTS, overlay.
 - **Phase 4 — Google Meet bot:** joins only when the host admits it; speaks answers as an SME agent.
 
 ## Languages
@@ -208,7 +208,8 @@ The spec is `docs/superpowers/specs/2026-12-01-assistant-page-design.md`; the de
 - **Deleting a meeting must reach unsaved chats:** when meeting deletion is built, it must also remove the answers that cite the meeting from chats kept in memory ("Don't save this chat"). Stored chats are handled by migration 0005's trigger in step 1.
 - **S16, automatic routing** between My meetings and General, once a routing test reaches about 95%.
 - **S17, a model tool loop,** behind S19 and a 50-case local tool test that includes questions needing no tool and a transcript line that tries to order one.
-- **Reminders while Evra is closed,** after the morning card (S14) and the tray (M6).
+- **Reminders while Evra is fully closed,** through Windows' own scheduler. The tray keeps Evra running for them first (`docs/superpowers/specs/2026-12-29-chat-tasks-design.md`).
+- **Remind me on a promise from a recorded meeting,** from its Promises row, and repeating reminders.
 - **Spoken replies** (Q9), with Phase 3's Solo mode.
 - **Ask back from code too:** the plan call asked back in 5 of 8 cases (DECISIONS "The plan call (A14) measured"). Code could catch two of the misses itself: a first question whose subject is only a pronoun, and a weekday with a person when none of that person's meetings fell on it. Measure it on the same cases.
 - **`truncate: false` for notes and asking too:** Ollama silently drops the oldest turns, or cuts one long message to half the context, when a prompt is too long (DECISIONS "The Assistant spike", Q5). The note job and asking count first and stay under their budget, but an undercount would be cut without a word. Send `truncate: false` there too, and read its 400 as `too_long`.
