@@ -1514,3 +1514,18 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - Dates and times are worked out by code from the owner's own words, never by the model, and an unreadable one is asked about.
   - Evra stays in the tray while a reminder waits.
 - **Consequences:** My meetings still never uses the web. Evra writes the web search itself from the conversation, in a talk and in typed chats, and may try once more with a new one (the owner's request). It never sees My meetings answers, and code drops a search holding a name or number found only in them.
+
+## Evra's voice: how it is made and played (2026-12-29)
+- **Context:** part 1 of Talk. Pocket (sherpa-onnx 2.0.4) and four CC0 voices are chosen; this is how they are used.
+- **Evidence:**
+  - "OK" ran on for 12-20 s in 5 of 16 takes. The engine notes the step where speech ends and stops only if that step is greater than 0, so an end found at step 0 is never seen and it runs to its limit of 500 frames (40 s). With a cap, 0 of 100 short takes passed 1.6 s.
+  - Re-listing sound devices (done when the mic list is read and when a recording starts) closes every open sound stream in the process. A thread blocked writing to one can hang or crash.
+- **Decision:**
+  - Every take has a length cap worked out from its text (never above the engine's 500 frames). A take that reaches it is made again, at most twice more.
+  - Evra says "okay" for "OK": 1 of 32 takes still reaches the cap, against 4.
+  - Sound goes out through a callback stream, not blocking writes. The voice service goes quiet, for at most 2 s, before anything re-lists devices or opens the microphone, and refuses to play while a recording or the mic check runs. If it can't go quiet, the mic list isn't re-read; a recording is never refused because of a voice.
+  - The voices sit in a section of their own in `models.yaml` (`speech_output:`), since first-run setup downloads everything under `models:`.
+- **Consequences:**
+  - A short reply that has to be made again takes up to about 1.6 s. Talk must send the voice a sentence at a time: a list of one-word sentences ran on for 7 s.
+  - A sentence being made can't be abandoned; what it makes is dropped.
+  - If a later sherpa-onnx fixes the end at step 0, the cap can stay: it costs nothing.

@@ -302,3 +302,13 @@ The full list (100 features, with links) is in `private/research/reports/`.
 - **Remove just as a read starts:** if the reader takes a document a moment before Remove's cancel registers, the read keeps a Word or PowerPoint file open and its copy stays until the next start's sweep. Delete the copy whenever a read ends and its row is gone, not only after a cancel (final re-review N1).
 - **Reading progress for Word, Markdown and text:** they have no pages, so the row only says Reading.
 - **Passage size and floor on real documents:** the made-up pages are all under 1,000 characters, so 1,600 against 1,000 is still unmeasured.
+
+## Evra's voice, later (2026-12-29)
+
+- The mic check opens its stream without the meeting lock, so a mic list read at the same moment can re-list the devices under it and end the check. Older than the voice.
+- The microphone and the speaker opening at the same instant take no common lock. To settle before a hands-free talk (part 2).
+- Saying a sentence can't be abandoned halfway; its sound is dropped instead.
+- A voice file damaged after its download can't be repaired from the window: Play fails each time and Download doesn't come back. Check the files again after a failure, and offer the download when one is wrong.
+- Stop on a stalled download waits for the connection's own timeout, up to 60 s (first-run setup too).
+- Said oddly, meaning still clear: "5.30pm", "UTC+5:30", "Jan 5-Jan 9", "2-for-1", "1,5 hours". Said wrong but rare: "on 3/4" is three quarters and "6/7 Jan" is six over seven. Talk's instructions should ask for month names and whole words.
+- First-run setup calls two kinds of damaged archive (a broken first block, a cut-short file) "stopped unexpectedly"; the voices' download says damaged.

@@ -2,6 +2,16 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-29 - Evra's voice, part 1 of Talk (branch `solo-mode`, not merged)
+
+- **Built** (plan `docs/superpowers/plans/2026-12-29-talk-1-voice.md`, design approved the same day): Settings has a Talk row that downloads the voices (103 MB, only when asked, never during first-run setup), plays each of the four, keeps the one chosen, and says where a talk will start. Talking itself comes in part 2.
+  - Pocket speaks in a worker process of its own (`evra.workers.tts`), which starts with the first sample and leaves after five idle minutes.
+  - `evra.speech.spoken` turns digits, money, dates, times, units and ranges into words first, because Pocket misreads them.
+  - A sample stops at once, and always before a recording or the mic check opens the microphone.
+- **Found and fixed on the way:** very short replies ("OK") ran on for 12-20 s in about a third of takes (DECISIONS "Evra's voice: how it is made and played").
+- **Measured** on this laptop (Steam and Brave open, 4 voices, clauses of 7-9 words, 40 takes each way): text to sound 0.49 s median and 0.71 s worst alone, 0.50 s and 0.82 s while gemma4:12b writes; one word 0.16 s; the model writes 39.4 tokens a second beside the voice against 41.8 alone; the voice worker takes 620 MB and loads in 0.8 s.
+- **Checked:** `tools/check.py` passes; the row in Light and Dark and at 720 px, in a browser with stand-in data. Not yet checked: a real speaker (how fast it goes silent, the end of a sentence, unplugging a headset), which is the owner's to hear.
+
 ## 2026-12-29 - Answers from a meeting and a document together (branch `documents-answers`, not merged)
 
 - **Found:** the bake-off now saves each dropped point and why. Points were dropped because the check read only a passage's own words, never its document's name (c02, d09), and because a question's meeting half often found no note, so the model wrote "the documents don't say" and lost that half (c04, c05).
