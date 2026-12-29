@@ -2,6 +2,7 @@
 
 import os
 import signal
+import struct
 import time
 from typing import Any
 
@@ -45,5 +46,17 @@ def fake_asr(**config: Any) -> Any:
                 ],
             }
         ]
+
+    return handle
+
+
+def fake_tts(**config: Any) -> Any:
+    """Answers with three samples: the length of the text, the length of the voice's id, -1."""
+
+    def handle(op: str, payload: Any) -> Any:
+        if op == "ping":
+            return "pong"
+        samples = (len(payload["text"]), len(payload["voice_id"]), -1)
+        return {"pcm": struct.pack("<3h", *samples), "sample_rate": 24_000}
 
     return handle
