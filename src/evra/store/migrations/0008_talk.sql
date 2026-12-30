@@ -7,12 +7,11 @@ ALTER TABLE message ADD COLUMN spoken_ms INTEGER;
 
 -- A chat's folded older turns, once per way of reading it: meetings (My meetings' own answers) and
 -- whole (the whole conversation: typed General and the talk). upto is the position the text runs to;
--- no row = nothing folded. They replace conversation.summary and summary_upto, copied to both.
+-- no row = nothing folded. conversation.summary and summary_upto are copied to both, and stay as they
+-- were but unused: an older version still finds them, so it can open the database and read the chats.
 CREATE TABLE conversation_summary (conversation_id TEXT NOT NULL REFERENCES conversation(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,       -- meetings | whole
   text TEXT NOT NULL, upto INTEGER NOT NULL, PRIMARY KEY (conversation_id, kind));
 INSERT INTO conversation_summary (conversation_id, kind, text, upto)
   SELECT c.id, k.column1, c.summary, c.summary_upto FROM conversation c, (VALUES ('meetings'), ('whole')) k
   WHERE c.summary != '' OR c.summary_upto != -1;
-ALTER TABLE conversation DROP COLUMN summary;
-ALTER TABLE conversation DROP COLUMN summary_upto;

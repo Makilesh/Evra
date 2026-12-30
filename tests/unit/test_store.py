@@ -145,7 +145,7 @@ def test_0008_keeps_every_chat_as_typed(tmp_path: Path) -> None:
     assert after == [{**row, "spoken_ms": None} for row in before]
     assert [tuple(r) for r in conn.execute(others)] == schema  # indexes and triggers too
     columns = {r["name"] for r in conn.execute("PRAGMA table_info(conversation)")}
-    assert columns == {"id", "created_at", "updated_at", "title", "title_set", "mode", "think"}
+    assert columns >= {"summary", "summary_upto"}  # unused, for an older version
     kept = Summary("So far.", 1)
     assert ChatStore(conn).get("c1").summaries == {"meetings": kept, "whole": kept}
     assert ChatStore(conn).get("c2").summaries == {"meetings": Summary(), "whole": Summary()}
@@ -158,7 +158,9 @@ def test_0008_keeps_every_chat_as_typed(tmp_path: Path) -> None:
     assert conn.execute("SELECT COUNT(*) FROM message").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("after", ["INSERT INTO conversation_summary", "DROP COLUMN summary;"])
+@pytest.mark.parametrize(
+    "after", ["CREATE TABLE conversation_summary", "INSERT INTO conversation_summary"]
+)
 def test_0008_failing_half_way_keeps_the_summaries(tmp_path: Path, after: str) -> None:
     conn = connect(tmp_path / "evra.db")
     done = bundled_migrations()
@@ -176,6 +178,64 @@ def test_0008_failing_half_way_keeps_the_summaries(tmp_path: Path, after: str) -
     row = conn.execute("SELECT summary, summary_upto FROM conversation").fetchone()
     assert tuple(row) == ("So far.", 1)
     assert migrate(conn) == 8  # and the next start can still do it
+
+
+def _with_a_folded_chat(path: Path) -> sqlite3.Connection:
+    """A database from before 0008, brought up to it."""
+    conn = connect(path)
+    migrate(conn, bundled_migrations()[:7])
+    conn.execute(
+        "INSERT INTO conversation (id, created_at, updated_at, title, mode, summary, summary_upto)"
+        " VALUES ('c1', 1, 1, 'q', 'general', 'So far.', 1)"
+    )
+    assert migrate(conn) == 8
+    return conn
+
+
+def test_the_version_before_0008_still_reads_and_writes_the_chats(tmp_path: Path) -> None:
+    """The SQL is that version's own (`store/chats.py` at f60f2d7), and the columns it read."""
+    from evra.store.chats import ChatStore
+
+    conn = _with_a_folded_chat(tmp_path / "evra.db")
+    ChatStore(conn).fold("c1", "whole", "Later.", 3)
+    made = ChatStore(conn).create(mode="general", title="Talk").id
+    assert migrate(conn, bundled_migrations()[:7]) == 8  # it finds nothing to do, and starts
+    rows = conn.execute(
+        "SELECT * FROM conversation ORDER BY updated_at DESC, rowid DESC"
+    ).fetchall()
+    read = ("id", "created_at", "updated_at", "title", "title_set", "mode")
+    assert all(row[name] is not None for row in rows for name in read)
+    assert [(r["id"], r["summary"], r["summary_upto"]) for r in rows] == [
+        (made, "", -1),
+        ("c1", "So far.", 1),
+    ]
+    conn.execute(
+        "INSERT INTO message (id, conversation_id, position, created_at, role, mode, kind,"
+        " state, text) VALUES (?, ?, (SELECT COALESCE(MAX(position) + 1, 0) FROM message"
+        " WHERE conversation_id = ?), ?, ?, ?, ?, ?, ?)",
+        ("q1", "c1", "c1", 1, "user", "general", None, "sent", "who?"),
+    )
+    conn.execute(
+        "UPDATE conversation SET summary = ?, summary_upto = ? WHERE id = ?", ("New.", 2, "c1")
+    )
+    conn.execute("DELETE FROM conversation WHERE id = ?", ("c1",))
+
+
+def test_a_database_that_lost_the_old_columns_still_starts(tmp_path: Path) -> None:
+    """0008 dropped them for a day, on a development copy."""
+    from evra.store.chats import ChatStore, Summary
+
+    path = tmp_path / "evra.db"
+    conn = _with_a_folded_chat(path)
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(conversation)")}
+    for column in {"summary", "summary_upto"} & have:
+        conn.execute(f"ALTER TABLE conversation DROP COLUMN {column}")
+    conn.close()
+    conn = connect(path)
+    assert migrate(conn) == 8
+    chats = ChatStore(conn)
+    assert chats.list()[0].summaries["whole"] == Summary("So far.", 1)
+    assert chats.fold("c1", "whole", "Later.", 3) and chats.create(mode="general", title="t")
 
 
 def test_migrate_is_idempotent(tmp_path: Path) -> None:

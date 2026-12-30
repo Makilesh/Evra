@@ -604,7 +604,7 @@ CREATE TABLE instruction (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, text
 ALTER TABLE action_item ADD COLUMN due_on TEXT;     -- ISO date read from `due` against its meeting's day, or NULL
 ```
 
-- `summary` and `summary_upto` held a chat's folded older turns; `0008_talk.sql` moves them to a table of their own (below). An answer's `answer_json` holds its points' text and citation ids, its lists' ids and counts, its ask-back and offers, and its stages; quoted lines are read from the transcript as the view is built. `message_meeting` lists the meetings an answer used, so the trigger can mark those answers `removed` (text and JSON cleared, the question kept) when a meeting is deleted. `instruction` waits for step 2's `/remember`.
+- `summary` and `summary_upto` held a chat's folded older turns; since `0008_talk.sql`, which copies them to a table of their own (below), nothing reads or writes them. They stay so that an older version can still open the database and read the chats. An answer's `answer_json` holds its points' text and citation ids, its lists' ids and counts, its ask-back and offers, and its stages; quoted lines are read from the transcript as the view is built. `message_meeting` lists the meetings an answer used, so the trigger can mark those answers `removed` (text and JSON cleared, the question kept) when a meeting is deleted. `instruction` waits for step 2's `/remember`.
 - `due_on` is `due` read as a date against its meeting's day (`notes/due.py`: "Friday", "by the end of the month", "next week", "November 20"), when the note is saved, and at each start for an item saved before the column existed (`ItemStore.fill_due_dates`); a due date code can't read stays NULL, is never overdue, and is shown in its own words.
 - A chat kept in memory ("Don't save this chat") is never written here.
 
@@ -637,9 +637,7 @@ ALTER TABLE message ADD COLUMN spoken_ms INTEGER;   -- NULL = typed; the owner's
 CREATE TABLE conversation_summary (conversation_id TEXT NOT NULL REFERENCES conversation(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,       -- meetings | whole
   text TEXT NOT NULL, upto INTEGER NOT NULL, PRIMARY KEY (conversation_id, kind));
-INSERT INTO conversation_summary ...;   -- the old summary, copied to both kinds
-ALTER TABLE conversation DROP COLUMN summary;
-ALTER TABLE conversation DROP COLUMN summary_upto;
+INSERT INTO conversation_summary ...;   -- the old summary, copied to both kinds; the old columns stay, unused
 ```
 
 - Two more values of `message.state`: `cut` (Evra was cut off; `text` holds what had started to sound) and `skipped` (cut off before any sound; no text).
