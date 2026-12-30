@@ -1545,6 +1545,21 @@ One entry per decision. Format: context · evidence · decision · consequences.
 
 ## A plain question in a talk gets a note to answer it and stop (2026-12-30)
 - **Context:** A27 says to answer a plain request and stop, but Gemma 4 12B still ended 5 of 6, then 5 of 8, plain requests with a question. Rewording A27 did not help on fresh turns (4 of 8).
-- **Evidence:** a note right after the owner's words did: 18 of 19 replies ended as wanted, and 4 of 4 turns of thinking aloud still got their question. That trial used a simpler rule for when to add it; the built rule is still to be measured.
+- **Evidence:** a note right after the owner's words did: 18 of 19 replies ended as wanted, and 4 of 4 turns of thinking aloud still got their question. That trial used a simpler rule for when to add it; the built rule was then measured on 20 fresh turns: 20 ended as wanted (12 plain, 6 weak reasons, 2 thinking aloud).
 - **Decision:** `asks_for_an_answer` (rules, no model call) tells a plain request from thinking aloud, and `reply` adds the note only then. When unsure there is no note, so the partner may still ask.
 - **Consequences:** the rule reads English word order only. The note is in the last message alone, so Ollama still reuses all before it.
+
+## Talk in General: how a conversation runs (2026-12-30)
+- **Context:** part 2 of Talk, on the design approved on 2026-12-29. These are the choices the design left open, or that building it changed.
+- **Decision:**
+  - One thread owns a talk's state; the microphone, the recogniser, the model, the voice, the window and the clock only send it numbered events, and an event of something dropped is ignored. The rules are plain code without threads (`talk/conversation.py`).
+  - PortAudio takes no lock of its own, so Evra has one for opening, closing and listing devices (`audio/devices_lock.py`). A recording waits at most 5 s for a device that is busy, then says so.
+  - A recording ends a talk before anything else, and lists devices again only once the talk's microphone and voice say they are closed.
+  - A turn ends 0.7 s after the last word, or 1.6 s when the words sound unfinished. A mistake here costs a second, not a sentence: speech before Evra's first sound joins the question.
+  - The microphone is ignored while Evra speaks, and for 0.3 s after.
+  - The clock goes in the last message, not the system message. Measured with gemma4:12b at 40 turns: 0.27 s to the first text, against 2.64 s when a new minute changed the start of the prompt. The chat is read into the model as a talk opens, since an unread one of 40 turns costs 2.4 to 2.8 s.
+  - The strip shows only what Python last said of a talk and what the owner asked of that talk. A talk still running is shown on every page.
+- **Consequences:**
+  - A sentence still being spoken when End talk or Record is pressed is dropped.
+  - Other voices nearby, or a radio, join the question and hold the answer back until the talk is ended.
+  - Evra may state a wrong fact aloud. Web answers in a talk come with part 3.

@@ -310,3 +310,12 @@ The full list (100 features, with links) is in `private/research/reports/`.
 - Stop on a stalled download waits for the connection's own timeout, up to 60 s (first-run setup too).
 - Said oddly, meaning still clear: "5.30pm", "UTC+5:30", "Jan 5-Jan 9", "2-for-1", "1,5 hours". Said wrong but rare: "on 3/4" is three quarters and "6/7 Jan" is six over seven. Talk's instructions should ask for month names and whole words.
 - First-run setup calls two kinds of damaged archive (a broken first block, a cut-short file) "stopped unexpectedly"; the voices' download says damaged.
+
+## Talk, later (2026-12-30)
+
+- Keep a sentence still being spoken when End talk or Record is pressed: the listener would have to hand over the unfinished stretch.
+- Other voices or a radio near the microphone keep joining the question. A limit on how long a question may grow before Evra answers would help.
+- "Uhh", "Ummm", "Err" and "Mm" with a full stop end a turn after 0.7 s, as finished words do.
+- The player adds about a tenth of a second or more between two pieces, since each opens its own stream (`speech/player.py`); not measured yet.
+- `list_mics` is empty when a sound device is busy on both tries: say that it is busy instead.
+- Typed words that land between two spoken stretches of one turn can show twice until the chat is opened again.

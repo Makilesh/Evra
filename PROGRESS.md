@@ -2,6 +2,14 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2026-12-30 - Talk in General, part 2 of Talk (branch `solo-mode`, not merged)
+
+- **Built** (plan `docs/superpowers/plans/2026-12-30-talk-2-general.md`): Talk beside Send opens a strip in the box's place, in the same chat. Evra listens, notices the end of a turn, answers aloud as a thinking partner, and listens again. Esc skips or stops it; what was heard is what the chat keeps. Record always wins. Two silent minutes end a talk. General only, without the web; My meetings is shown and can't be chosen yet.
+- **Also changed for typed chats:** My meetings and General no longer share one summary of a chat, and a summary far behind is caught up in steps (DECISIONS, two entries; migration 0008).
+- **Checked with made-up devices, model and recogniser:** more than 1,700 talks in random orders with coughs, database errors and a window that hung: no words lost, Record never refused, slowest start 0.19 s. The window's side: 1,200 random runs of late, lost and refused messages.
+- **Measured with gemma4:12b:** the partner on 20 fresh made-up turns: 20 ended as wanted, all 6 weak reasons challenged, longest 50 words, none opening with praise. One fact was garbled (six feet in metres).
+- **Still open:** the timing from end to end (end of speech to first sound, turns cut short), which needs the speech recognition model in this copy; and the owner's own check with a real microphone.
+
 ## 2026-12-29 - Evra's voice, part 1 of Talk (branch `solo-mode`, not merged)
 
 - **Built** (plan `docs/superpowers/plans/2026-12-29-talk-1-voice.md`, design approved the same day): Settings has a Talk row that downloads the voices (103 MB, only when asked, never during first-run setup), plays each of the four, keeps the one chosen, and says where a talk will start. Talking itself comes in part 2.
