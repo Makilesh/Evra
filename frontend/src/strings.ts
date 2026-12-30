@@ -452,6 +452,8 @@ export const strings = {
   typeInstead: "Type instead",
   typeInsteadPlaceholder: "Type instead…",
   talkNotSent: "That wasn't sent. Press Enter to try again.",
+  /** A talk that was left and still runs, over whatever else is open. */
+  talkStill: (title: string) => `Still talking in "${title}"`,
   endTalk: "End talk",
   endingTalk: "Ending…",
   skip: "Skip",

@@ -111,13 +111,21 @@ function anew(answer: ChatMessage): ChatMessage {
   };
 }
 
-/** What follows `words` in `text`, where they stand as whole words; null when they don't. */
-function after(text: string, words: string): string | null {
-  for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) {
-    const end = at + words.length;
-    if ((at === 0 || /\s/.test(text[at - 1])) && (end === text.length || /\s/.test(text[end]))) return text.slice(end);
+/** The typed words that a turn's question holds: the first of them, in a row, that it begins or
+ *  ends with. In its middle they may be anyone's: "no" is in "There is no time". */
+function heldIn(text: string, typed: ChatMessage[]): ChatMessage[] {
+  const question = ` ${text.trim()} `;
+  for (let from = 0; from < typed.length; from++) {
+    for (let to = typed.length; to > from; to--) {
+      const run = typed.slice(from, to);
+      const words = ` ${run.map((m) => m.text).join(" ")} `;
+      const first = question.startsWith(words);
+      if (!first && !question.endsWith(words)) continue;
+      // and what stands at its end, when they began it
+      return first ? [...run, ...heldIn(question.slice(words.length), typed.slice(to))] : run;
+    }
   }
-  return null;
+  return [];
 }
 
 /** Words typed in a talk, as the question they become once stored. */
@@ -224,15 +232,11 @@ export function useAssistant() {
     (question: ChatMessage): boolean => {
       if (question.role !== "user" || typing.current.length === 0) return false;
       const known = copies.current.get(question.id)?.text ?? "";
-      let added = question.text.startsWith(known) ? question.text.slice(known.length) : question.text;
+      const added = question.text.startsWith(known) ? question.text.slice(known.length) : question.text;
       if (question.spoken && !known && typing.current.some((m) => m.text === added)) return false;
-      const left = typing.current.filter((m) => {
-        const rest = after(added, m.text);
-        added = rest ?? added;
-        return rest === null;
-      });
-      if (left.length === typing.current.length) return false;
-      setTypedNow(left);
+      const held = heldIn(added, typing.current);
+      if (held.length === 0) return false;
+      setTypedNow(typing.current.filter((m) => !held.includes(m)));
       return true;
     },
     [setTypedNow],

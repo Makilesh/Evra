@@ -45,6 +45,8 @@ interface AssistantBoxProps {
   talkStarting: boolean;
   /** It waits for the last talk to close: pressing again gives it up. */
   talkWaiting: boolean;
+  /** One runs in another chat, and only one can. */
+  talkElsewhere: boolean;
   /** How the chat's last talk ended; null once that is old news. */
   talkEnded: string | null;
   /** True once the question is taken: the field empties. */
@@ -72,10 +74,12 @@ export function AssistantBox({
   talkButton,
   talkStarting,
   talkWaiting,
+  talkElsewhere,
   talkEnded,
   onSend,
   onStop,
 }: AssistantBoxProps) {
+  const talkOff = talkElsewhere || (talkStarting && !talkWaiting);
   const ids = useId();
   const [active, setActive] = useState(0);
   const [closedOn, setClosedOn] = useState<string | null>(null); // the draft Escape closed the picker on
@@ -167,13 +171,13 @@ export function AssistantBox({
           ref={talkButton}
           type="button"
           disabled={writing}
-          aria-disabled={(talkStarting && !talkWaiting) || undefined} // not `disabled`, which would drop the focus
+          aria-disabled={talkOff || undefined} // not `disabled`, which would drop the focus
           onKeyDown={(event) => {
             if (event.repeat && event.key === "Enter") event.preventDefault(); // held, it presses once
           }}
           onClick={(event) => {
             // the second half of a double click on End talk, which stood here, is no press on Talk
-            if (event.detail <= 1 && (!talkStarting || talkWaiting)) onTalk();
+            if (event.detail <= 1 && !talkOff) onTalk();
           }}
           className={TALK}
         >

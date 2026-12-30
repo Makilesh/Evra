@@ -731,6 +731,11 @@
     --strip-line: var(--pad);
   }
 
+  /* A talk in another chat: its mark, its words and End talk in one row at any width. */
+  .talk-strip.talk-elsewhere {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
   .talk-strip :focus-visible {
     outline-color: var(--strip-line);
   }

@@ -20,7 +20,14 @@ const python: { state: TalkState | null } = { state: null };
 beforeEach(() => {
   python.state = null;
 });
-const withTalk = (overrides: Partial<EvraApi> = {}): Partial<EvraApi> => ({ talk_state: vi.fn(async () => python.state), ...overrides });
+const withTalk = (overrides: Partial<EvraApi> = {}): Partial<EvraApi> => ({
+  talk_state: vi.fn(async () => python.state),
+  talk_start: vi.fn(async (chatId: string | null) => {
+    python.state = talkState({ state: "opening", chat_id: chatId ?? "", mic: "" });
+    return { ok: true, chat: { ...CHAT, id: chatId ?? "c9" } };
+  }),
+  ...overrides,
+});
 
 /** Python's state changes, and it says so. */
 const tell = (fields: Partial<TalkState>) =>
@@ -393,6 +400,82 @@ it("Talk pressed while the last one closes says Starting, and a second press giv
   await tell({ state: "ended", ended: "owner" });
   await waitFor(() => expect(api.talk_start).toHaveBeenCalledWith("c2", true));
   expect(api.talk_start).toHaveBeenCalledTimes(1);
+});
+
+/** The strip of a talk that is not in the chat that is open. */
+const elsewhere = () => screen.getByRole("region", { name: `Still talking in "${CHAT.title}"` });
+
+/** A talk in c1, left by `leave`, that Python will not end. */
+async function stillTalking(leave: () => Promise<void>) {
+  const api = await talking({ ...two, talk_end: vi.fn(async () => ({ ok: false })) });
+  await leave();
+  await waitFor(() => expect(elsewhere()).toHaveTextContent(`Still talking in "${CHAT.title}"`));
+  return api;
+}
+
+it("a left talk that still runs shows over the chat that is open, and the page stays", async () => {
+  const api = await stillTalking(LEAVING[0][1]);
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Launch plan");
+  expect(elsewhere()).toHaveTextContent("Listening");
+  expect(elsewhere()).toHaveTextContent("Microphone on: Headset (Jabra)");
+  expect(elsewhere()).toHaveAttribute("data-state", "listening");
+  expect(within(elsewhere()).queryByRole("textbox")).toBeNull();
+  expect(region()).toHaveTextContent(`Still talking in "${CHAT.title}". Listening`);
+  expect(talkButton()).toHaveAttribute("aria-disabled", "true"); // one talk at a time
+
+  await userEvent.type(field(), "Half a thought");
+  await tell({ state: "thinking" });
+  expect(elsewhere()).toHaveTextContent("Thinking");
+  expect(field()).toHaveValue("Half a thought");
+  expect(field()).toHaveFocus();
+  expect(vi.mocked(api.open_chat).mock.lastCall).toEqual(["c2"]);
+
+  vi.mocked(api.talk_end).mockClear().mockResolvedValue({ ok: true });
+  await userEvent.click(within(elsewhere()).getByRole("button", { name: "End talk" }));
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+  expect(elsewhere()).toHaveTextContent("Turning the microphone off");
+  await tell({ state: "ended", ended: "owner" });
+  noStrip();
+  expect(field()).toHaveValue("Half a thought");
+});
+
+it("its own chat, opened again, has the whole strip back", async () => {
+  const api = await stillTalking(LEAVING[1][1]);
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("New chat");
+  vi.mocked(api.talk_end).mockClear();
+  await userEvent.click(await chatRow(CHAT.title));
+  await waitFor(() => expect(typeInstead()).toBeInTheDocument());
+  expect(strip()).not.toHaveTextContent("Still talking");
+  expect(api.talk_end).not.toHaveBeenCalled();
+});
+
+it.each(LEAVING.slice(3))("a talk left for %s that still runs shows there, and the page stays", async (_what, leave) => {
+  const api = await stillTalking(leave);
+  expect(document.querySelector(".assistant")).toBeNull();
+  expect(within(elsewhere()).getByRole("status")).toHaveTextContent(`Still talking in "${CHAT.title}". Listening`);
+  vi.mocked(api.talk_end).mockClear();
+  await userEvent.click(within(elsewhere()).getByRole("button", { name: "End talk" }));
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+});
+
+it("a talk found late never takes the page from the owner", async () => {
+  const api = await openChat({ ...SETTLED, chat: OTHER, messages: [] }, withTalk({ list_chats: two.list_chats }));
+  vi.mocked(api.open_chat).mockClear();
+  await tell({}); // in c1, and never asked for here
+  expect(elsewhere()).toHaveTextContent(`Still talking in "${CHAT.title}"`);
+  expect(api.open_chat).not.toHaveBeenCalled();
+});
+
+it("nor from a new chat, or another page", async () => {
+  const api = await openAssistant(withTalk({ list_chats: two.list_chats }));
+  await tell({});
+  expect(elsewhere()).toBeInTheDocument();
+  await tell({ state: "ended", ended: "owner" });
+  await userEvent.click(screen.getByRole("button", { name: /^Documents/ }));
+  await tell({});
+  expect(elsewhere()).toBeInTheDocument();
+  expect(document.querySelector(".assistant")).toBeNull();
+  expect(api.open_chat).not.toHaveBeenCalled();
 });
 
 it("the talk's own chat, and minimising the window, leave it be", async () => {

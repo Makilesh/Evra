@@ -4,7 +4,7 @@ import { MAX_QUESTION } from "@/components/AssistantBox";
 import { CheckIcon } from "@/components/icons";
 import { VoicesDownload } from "@/components/TalkSettings";
 import { cn } from "@/lib/utils";
-import { strings, talkWord } from "@/strings";
+import { strings, talkStateText, talkWord } from "@/strings";
 import type { Talk } from "@/useTalk";
 import { useVoices } from "@/useVoices";
 
@@ -126,22 +126,67 @@ export function TalkStrip({ talk, state, field, draft, onDraft, onSay, fromMeeti
               </kbd>
             </button>
           )}
-          <button
-            key="end"
-            type="button"
-            aria-disabled={ending || undefined} // not `disabled`, which would drop the focus
-            onClick={(event) => {
-              // the second half of a double click on Talk, which stood here, ends nothing
-              if (event.detail <= 1) end();
-            }}
-            className={cn(BUTTON, interruptible ? "talk-soft" : "talk-main")}
-          >
-            {ending ? strings.endingTalk : strings.endTalk}
-          </button>
+          <EndTalk key="end" ending={ending} onEnd={end} main={!interruptible} />
         </div>
         {notSent && (
           <p role="alert" className="col-span-full -mt-1 text-[13px] leading-5">
             {strings.talkNotSent}
+          </p>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function EndTalk({ ending, onEnd, main }: { ending: boolean; onEnd: () => void; main: boolean }) {
+  return (
+    <button
+      type="button"
+      aria-disabled={ending || undefined} // not `disabled`, which would drop the focus
+      onClick={(event) => {
+        // the second half of a double click on Talk, which stood here, ends nothing
+        if (event.detail <= 1) onEnd();
+      }}
+      className={cn(BUTTON, main ? "talk-main" : "talk-soft")}
+    >
+      {ending ? strings.endingTalk : strings.endTalk}
+    </button>
+  );
+}
+
+interface TalkElsewhereProps {
+  talk: Talk;
+  state: TalkState;
+  /** Its chat's. */
+  title: string;
+  /** The page has no live region that says how it goes. */
+  announce?: boolean;
+  className?: string;
+}
+
+// A talk that is not in the chat that is open (it was left, and Python has not ended it): whose it
+// is, what the microphone does, and End talk. The page's own box, and what is typed in it, stay.
+export function TalkElsewhere({ talk, state, title, announce = false, className }: TalkElsewhereProps) {
+  const { ending, end } = talk;
+  const listening = state.state === "listening" && !ending;
+  const still = strings.talkStill(title);
+  return (
+    <div className={cn("shrink-0 px-[var(--gutter)] pt-3", className)}>
+      <section aria-label={still} data-state={ending ? "ending" : state.state} className="talk-strip talk-elsewhere">
+        <Mark key={listening ? "level" : "own"} level={listening} />
+        <div className="min-w-0">
+          <p title={title} className="truncate text-[13px] leading-5 font-semibold">
+            {still}
+          </p>
+          <p className="caps text-[28px] leading-[30px]">{talkWord(state, ending)}</p>
+          <p title={state.mic || undefined} className="line-clamp-2 text-[13px] leading-5 text-[var(--strip-muted)]">
+            {micLine(state, ending)}
+          </p>
+        </div>
+        <EndTalk ending={ending} onEnd={end} main />
+        {announce && (
+          <p role="status" className="sr-only">
+            {`${still}. ${talkStateText(state, ending)}`}
           </p>
         )}
       </section>

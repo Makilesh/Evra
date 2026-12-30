@@ -8,7 +8,7 @@ import { Banner } from "@/components/Banner";
 import { ChatList } from "@/components/ChatList";
 import { ChatIcon, PencilIcon, PlusIcon } from "@/components/icons";
 import { DISPLAY_TITLE, InlineRefusal, RENAME_PENCIL, TITLE_INPUT } from "@/components/InlineEdit";
-import { TalkNeedsVoice, TalkStrip } from "@/components/TalkStrip";
+import { TalkElsewhere, TalkNeedsVoice, TalkStrip } from "@/components/TalkStrip";
 import { chatTime } from "@/format";
 import { cn } from "@/lib/utils";
 import { assistantRefusalText, strings, talkRefusalText, talkStateText } from "@/strings";
@@ -21,6 +21,8 @@ import type { Talk } from "@/useTalk";
 interface AssistantViewProps {
   assistant: Assistant;
   talk: Talk;
+  /** The title of the chat the talk is in, when that is not the one open here. */
+  talkElsewhere?: string | null;
   /** The window's one list of promises, for list answers; null until listed. */
   promises: ShownPromises | null;
   promisesUnread: boolean;
@@ -49,6 +51,7 @@ const QUIET_LINK = "rounded-sm underline decoration-transparent underline-offset
 export function AssistantView({
   assistant,
   talk,
+  talkElsewhere = null,
   promises,
   promisesUnread,
   onStatus,
@@ -79,7 +82,8 @@ export function AssistantView({
     setRefused(null);
   }
   const mode = picked ?? chat?.mode ?? "meetings";
-  const talking = talk.state !== null;
+  const elsewhere = talk.state !== null && talkElsewhere !== null;
+  const talking = talk.state !== null && !elsewhere;
   const talkRefused = noTalk && noTalk.chatId === chatId ? noTalk.reply : null;
   const needsVoice = !talking && talkRefused?.reason === "no_voice";
   const talkEnded = talk.over && talk.over.chat_id === chatId ? strings.talkEnded[talk.over.ended || "owner"] : null;
@@ -235,7 +239,7 @@ export function AssistantView({
           answers={answers}
           talkSays={
             talk.state
-              ? talkStateText(talk.state, talk.ending)
+              ? `${elsewhere ? `${strings.talkStill(talkElsewhere)}. ` : ""}${talkStateText(talk.state, talk.ending)}`
               : talk.closing
                 ? strings.talkMicClosing
                 : needsVoice
@@ -257,6 +261,7 @@ export function AssistantView({
             {strings.startingOllama}
           </p>
         )}
+        {talk.state && elsewhere && <TalkElsewhere talk={talk} state={talk.state} title={talkElsewhere} />}
         {talk.closing && <p className="shrink-0 px-[var(--gutter)] pt-2 text-[13px] leading-5 text-muted">{strings.talkMicClosing}</p>}
         {talkRefused?.reason === "mic" && !talking && (
           <div className="shrink-0 px-[var(--gutter)] pt-3">
@@ -268,7 +273,7 @@ export function AssistantView({
             stands in its place: a question would only fail. */}
         <Drafted>
           {(draft, setDraft) =>
-            talk.state ? (
+            talk.state && !elsewhere ? (
               <TalkStrip
                 talk={talk}
                 state={talk.state}
@@ -310,6 +315,7 @@ export function AssistantView({
                 talkButton={talkButton}
                 talkStarting={talk.starting}
                 talkWaiting={talk.waiting}
+                talkElsewhere={elsewhere}
                 talkEnded={talkEnded}
                 slow={writing?.cpu === true}
                 onSend={(text) => ask(text, { mode })}
@@ -327,7 +333,7 @@ export function AssistantView({
         onOpen={(id) => {
           closePanel();
           if (id === chatId) return; // it is kept current already
-          talk.leave();
+          if (id !== talk.state?.chat_id) talk.leave(); // else back to a talk that still runs
           void assistant.openChat(id);
         }}
         onNew={newChat}

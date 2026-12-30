@@ -1,5 +1,5 @@
 // A few hundred random orders of what the owner does and what reaches the page, against a small
-// model of Python's talk. Calls are answered whenever, events come late, twice or not at all.
+// model of Python's talk. Calls are answered whenever or never, events come late, twice or not at all.
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emit, setApiForTests, type TalkReply, type TalkState } from "@/bridge";
@@ -45,6 +45,7 @@ async function play(seed: number, steps: number) {
   };
   const answered = <T,>(value: T): Promise<T> =>
     new Promise((resolve, reject) => {
+      if (!prompt && next() < 0.05) return; // never
       const fails = !prompt && next() < 0.05;
       const answer = () => (fails ? reject(new Error("bridge")) : resolve(value));
       if (prompt) answer();
@@ -129,7 +130,7 @@ async function play(seed: number, steps: number) {
     prompt = true;
     await act(async () => {
       answers.splice(0).forEach((answer) => answer());
-      await vi.advanceTimersByTimeAsync(9_000);
+      await vi.advanceTimersByTimeAsync(20_000); // longer than it waits for any answer
     });
     // a talk asked for and still opening opens; one told to end does
     if (truth.state === "opening" || closing) await act(async () => doings.goesOn());

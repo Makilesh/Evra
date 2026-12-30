@@ -348,3 +348,135 @@ it("a state that was lost on the way is found while the talk runs", async () => 
   await act(() => vi.advanceTimersByTimeAsync(3_000));
   expect(result.current.state?.state).toBe("listening");
 });
+
+// --- Calls that never answer ---
+
+const never = <T,>() => new Promise<T>(() => {});
+
+it("an end that Python never answers can be pressed again", async () => {
+  vi.useFakeTimers();
+  const first = held<{ ok: boolean }>();
+  const talk_end = vi.fn(() => never<{ ok: boolean }>()).mockImplementationOnce(() => first.promise);
+  const { result, tell } = mounted({ talk_end });
+  await tell(talkState());
+  await act(async () => result.current.end());
+  await act(() => vi.advanceTimersByTimeAsync(8_000));
+  expect(result.current.ending).toBe(false);
+  expect(result.current.state?.state).toBe("listening");
+  await act(async () => first.answer({ ok: true })); // of an end given up
+  await act(async () => result.current.end());
+  expect(talk_end).toHaveBeenCalledTimes(2);
+  expect(result.current.ending).toBe(true);
+});
+
+it("a talk that came and went is over, though talk_start never answers", async () => {
+  const talk_start = vi.fn(() => never<TalkReply>());
+  const { result, tell } = mounted({ talk_start });
+  let said: unknown = "nothing yet";
+  act(() => void result.current.start("c1", true).then((reply) => (said = reply)));
+  await tell(OPENING);
+  await tell(talkState());
+  await tell(OVER);
+  expect(result.current.starting).toBe(false);
+  expect(result.current.over).toEqual(OVER);
+  await waitFor(() => expect(said).toBeNull()); // it did start
+  await act(async () => void result.current.start("c1", true));
+  expect(talk_start).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["ended as it opened", 6_000, true],
+  ["was never told of", 20_000, false],
+])("a start that never answers, of a talk that %s, is given up", async (_what, ms, opens) => {
+  vi.useFakeTimers();
+  const { result, python, tell } = mounted({ talk_start: vi.fn(() => never<TalkReply>()) });
+  python.state = OVER;
+  let said: unknown = "nothing yet";
+  act(() => void result.current.start("c1", true).then((reply) => (said = reply)));
+  if (opens) {
+    await tell(OPENING);
+    await tell(OVER);
+  }
+  await act(() => vi.advanceTimersByTimeAsync(ms));
+  expect(result.current.starting).toBe(false);
+  expect(said).toEqual({ ok: false });
+});
+
+it("a talk that opens after its start was given up keeps what was asked of it", async () => {
+  vi.useFakeTimers();
+  const { api, result, python, tell } = mounted({ talk_start: vi.fn(() => never<TalkReply>()) });
+  python.state = OVER;
+  act(() => void result.current.start("c1", true));
+  await act(async () => result.current.leave());
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  vi.mocked(api.talk_end).mockClear();
+  await tell(OPENING);
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+  expect(result.current.closing).toBe(true);
+});
+
+it("a talk that ran is not said to have failed to start", async () => {
+  const reply = held<TalkReply>();
+  const { result, tell } = mounted({ talk_start: vi.fn(() => reply.promise.then(() => Promise.reject(new Error("bridge")))) });
+  let said: unknown = "nothing yet";
+  act(() => void result.current.start("c1", true).then((r) => (said = r)));
+  await tell(talkState());
+  await act(async () => reply.answer({ ok: true }));
+  await tell(OVER);
+  expect(said).toBeNull();
+});
+
+it("a first look that fails is tried again until it answers", async () => {
+  vi.useFakeTimers();
+  const talk_state = vi.fn(async (): Promise<TalkState | null> => talkState({ state: "speaking" }));
+  talk_state.mockRejectedValueOnce(new Error("bridge")).mockRejectedValueOnce(new Error("bridge"));
+  const { result } = mounted({ talk_state });
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(result.current.state).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(result.current.state?.state).toBe("speaking");
+});
+
+it("looks go one at a time, and one that never answers is given up", async () => {
+  vi.useFakeTimers();
+  const { result, api, tell } = mounted();
+  await tell(talkState());
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  const looks = vi.mocked(api.talk_state).mockClear();
+  looks.mockImplementationOnce(() => never());
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(looks).toHaveBeenCalledTimes(1);
+  looks.mockImplementation(async () => talkState({ state: "thinking" }));
+  await act(() => vi.advanceTimersByTimeAsync(8_000));
+  expect(result.current.state?.state).toBe("thinking");
+});
+
+it("a look that finds nothing new draws nothing", async () => {
+  vi.useFakeTimers();
+  let seconds = 1;
+  setApiForTests(makeFakeApi({ talk_state: vi.fn(async () => talkState({ seconds: seconds++ })) }));
+  let draws = 0;
+  renderHook(() => {
+    draws++;
+    return useTalk();
+  });
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  const before = draws;
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(draws).toBe(before);
+});
+
+it("why a talk didn't open is still said when its end is told first", async () => {
+  vi.useFakeTimers();
+  const reply = held<TalkReply>();
+  const { result, tell } = mounted({ talk_start: vi.fn(() => reply.promise) });
+  let said: unknown = "nothing yet";
+  act(() => void result.current.start("c1", true).then((r) => (said = r)));
+  await tell(OPENING);
+  await act(() => vi.advanceTimersByTimeAsync(1_900));
+  await tell({ ...OVER, ended: "mic" });
+  await act(() => vi.advanceTimersByTimeAsync(1_500)); // as long as Python may take
+  const refusal: TalkReply = { ok: false, reason: "mic", error: "not found", hint: "" };
+  await act(async () => reply.answer(refusal));
+  expect(said).toEqual(refusal);
+});

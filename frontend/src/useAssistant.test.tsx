@@ -569,8 +569,12 @@ it("typed words that Python joined to another turn are not shown twice", async (
   });
   act(() => turn({ id: "q2", text: "I know." }, { id: "a2" })); // holds no typed words
   expect(result.current.typed).toHaveLength(3);
+  act(() => turn({ id: "q4", text: "There is no time." }, { id: "a4" })); // nor these: "no" is said within
+  expect(result.current.typed).toHaveLength(3);
   act(() => turn({ id: "q3", text: "no What now? I mean today." }, { id: "a3" })); // two, and more said
   expect(result.current.typed.map((m) => m.text)).toEqual(["And then?"]);
+  act(() => turn({ id: "q5", text: "One more thing. And then?" }, { id: "a5" })); // said before it
+  expect(result.current.typed).toEqual([]);
 });
 
 it("typed words that are not taken go again", async () => {
