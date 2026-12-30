@@ -420,3 +420,20 @@ def test_a_talk_shares_the_slot_the_microphone_and_the_unsaved_chats(
     monkeypatch.setattr(voices_module, "is_ready", lambda spec, models_dir: True)
     monkeypatch.setattr(TalkService, "running", property(lambda self: True))
     assert app.api.play_voice("voice-1") == {"ok": False, "reason": "recording"}
+
+
+def test_a_running_talk_holds_the_reader_up_and_keeps_the_voice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from evra.services.documents import DocumentService
+    from evra.services.talk import TalkService
+
+    asked: list[bool] = []
+    monkeypatch.setattr(  # it may ask at once, so all it asks must be there
+        DocumentService, "start", lambda self: asked.append(self.reader._busy())
+    )
+    app = build_app(AppPaths.under(tmp_path), debug=False)
+    assert asked == [False]
+    assert (app.documents.reader._busy(), app.voices._talking()) == (False, False)
+    monkeypatch.setattr(TalkService, "running", True)
+    assert (app.documents.reader._busy(), app.voices._talking()) == (True, True)

@@ -46,7 +46,7 @@ def test_a_turn_from_the_microphone_to_the_speaker(rig: Rig) -> None:
     question, answer = rig.rows()
     assert (question.spoken_ms, answer.model, answer.tokens_out) == (1000, "fake:1b", 20)
     assert answer.prompt_version
-    assert (rig.ears.warmed, rig.warmed) == (1, 1)
+    assert (len(rig.ears.load_limits), rig.warmed) == (1, 1)
     assert [call.name for call in rig.mind.helped] == [False, True]
 
 
@@ -406,3 +406,57 @@ def test_the_end_is_told_before_the_next_talk_can_begin(rig: Rig) -> None:
     rig.until(lambda: rig.count("next"))
     told = [payload.get("state", name) for name, payload in rig.events]
     assert told.index("ended") < told.index("next")
+
+
+# --- what loads as it begins ---------------------------------------------------------------------
+
+
+def test_the_first_turn_does_not_cancel_the_models_load(rig: Rig) -> None:
+    rig.mind.loaded.clear()
+    rig.open()
+    assert rig.mind.helped == []  # nothing is read ahead before it
+    rig.ask("What now?")
+    rig.player.wait_playing(FIRST)
+    assert rig.mind.loading is not None and not rig.mind.loading.is_set()
+
+
+def test_the_chat_is_read_ahead_after_the_load(rig: Rig) -> None:
+    rig.mind.loaded.clear()
+    rig.open()
+    rig.mind.loaded.set()
+    rig.until(lambda: rig.mind.helped == [m.Background(1)])
+
+
+def test_the_end_stops_the_models_load(rig: Rig) -> None:
+    rig.mind.loaded.clear()
+    rig.open()
+    rig.session.end("recording")
+    rig.until(lambda: rig.mind.loading is not None and rig.mind.loading.is_set())
+
+
+def test_words_said_while_the_recogniser_loads_are_answered(rig: Rig) -> None:
+    rig.ears.loaded.clear()
+    rig.open()
+    rig.speak("What now?")
+    for _ in range(3):
+        rig.pass_time(60.0)
+    assert rig.ears.tries == 0 and rig.told("talk.state")[-1]["state"] == "listening"
+    rig.ears.loaded.set()
+    rig.player.wait_playing(FIRST)
+    assert rig.rows()[0].text == "What now?"
+
+
+@pytest.mark.parametrize("error", [WorkerCrashed("died"), TimeoutError("hung")])
+def test_a_recogniser_that_does_not_load_ends_the_talk_and_says_why(
+    rig: Rig, error: Exception
+) -> None:
+    rig.ears.loaded.clear()
+    rig.ears.load_error = error
+    rig.open()
+    rig.speak("What now?")
+    rig.ears.loaded.set()
+    rig.wait_state("ended")
+    assert rig.told("talk.state")[-1]["ended"] == "recogniser"
+    assert rig.session.done.wait(WAIT_S)
+    assert rig.ears.load_limits == [60.0]
+    assert rig.ears.tries == 0  # what can't load is not asked again and again

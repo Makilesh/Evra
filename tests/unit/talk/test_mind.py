@@ -6,11 +6,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog
 
 from evra.assistant.compose import due_fold
 from evra.config import LlmSettings
 from evra.llm.cancel import Cancel
 from evra.llm.provider import ChatChunk, ChatMessage, LlmCancelled, LlmUnavailable
+from evra.logging_setup import CONTENT_KEYS
 from evra.store.chats import ChatStore
 from evra.store.db import connect
 from evra.store.migrate import migrate
@@ -190,3 +192,28 @@ def test_a_chat_that_is_gone_ends_the_background_call(rig: Rig) -> None:
     with closing(connect(rig.db)) as conn:
         ChatStore(conn).delete(rig.chat)
     assert rig.help(name=True) is True
+
+
+def test_the_load_is_as_a_reply_is_and_begins_as_one_does(rig: Rig) -> None:
+    rig.mind.load(Cancel())
+    rig.add("First?", None)
+    rig.mind.answer(rig.chat, "First?", lambda text: None, Cancel())
+    (kind, loaded), (_, asked) = rig.model.calls
+    assert kind == "read" and loaded[:-1] == asked[:-1]
+
+
+def test_a_long_chat_is_named_from_its_newest_turns(rig: Rig) -> None:
+    for n in range(8):
+        rig.add(f"Question {n}?", LONG)
+    rig.help(name=True, question="The newest?")
+    [(kind, messages)] = rig.model.calls
+    asked = " ".join(message.content for message in messages)
+    assert kind == "title" and "The newest?" in asked and "Question 0?" not in asked
+
+
+def test_the_log_says_which_call_ended(rig: Rig) -> None:
+    rig.model.error = LlmUnavailable("down")
+    with structlog.testing.capture_logs() as logs:
+        rig.help(name=True)
+    [ended] = [entry for entry in logs if entry["event"] == "talk_help_ended"]
+    assert ended["naming"] is True and not CONTENT_KEYS & ended.keys()

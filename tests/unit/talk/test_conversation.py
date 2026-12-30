@@ -9,6 +9,7 @@ import pytest
 
 from evra.audio.vad import SpeechSegment
 from evra.talk import messages as m
+from evra.talk.conversation import Conversation
 from evra.talk.listen import Level, MicLost, SpeechEnded, SpeechStarted
 from evra.talk.speak import PieceStarted, Spoken
 from tests.unit.talk.world import RESULT, World
@@ -529,6 +530,54 @@ def test_a_microphone_that_goes_away_ends_the_talk() -> None:
     w.closed()
 
 
+def test_a_reply_that_fails_part_way_keeps_what_was_heard(w: World) -> None:
+    w.ask("What now?")
+    w.model(REPLY[:25])
+    w.sound()
+    w.model(fails="llm_error")
+    assert w.table() == [("What now?", "cut", "First things first.")]
+    assert w.rows[1].reason == "llm_error"
+
+
+def test_a_reply_that_ran_out_of_room_says_so(w: World) -> None:
+    w.ask("What now?")
+    w.model(REPLY, done=True, full=True)
+    while w.sound():
+        pass
+    assert (w.rows[1].state, w.rows[1].reason) == ("answered", "cut_off")
+    w.wait(1.0)
+    w.ask("And now?")
+    w.answer()
+    assert w.rows[2].reason is None
+
+
+# --- the recogniser still loads ------------------------------------------------------------------
+
+
+def test_the_silence_is_counted_from_when_words_can_be_heard() -> None:
+    w = World(loaded=False)
+    w.wait(300.0)
+    assert w.talk.state == "listening"
+    w.send(m.EarsReady(True))
+    w.wait(119.0)
+    assert w.talk.state == "listening"
+    w.wait(1.1)
+    assert w.talk.ended == "silence"
+    w.closed()
+
+
+@pytest.mark.parametrize("opened", [True, False])
+def test_a_recogniser_that_does_not_load_ends_the_talk(opened: bool) -> None:
+    w = World(loaded=False) if opened else None
+    talk = Conversation() if w is None else w.talk
+    if w is None:
+        talk.handle(m.EarsReady(False), 1.0)
+    else:
+        w.send(m.EarsReady(False))
+        w.closed()
+    assert talk.ended == "recogniser"
+
+
 # --- silence -------------------------------------------------------------------------------------
 
 
@@ -580,6 +629,23 @@ def test_levels_are_told_only_while_it_listens(w: World) -> None:
 
 
 # --- in the background ---------------------------------------------------------------------------
+
+
+def test_the_chat_is_read_ahead_only_once_the_model_is_loaded() -> None:
+    w = World(loaded=False)
+    assert w.helping is None
+    w.send(m.ModelLoaded())
+    assert w.helping == m.Background(1)
+    w.closed()
+    w = World(loaded=False)
+    w.send(m.EarsReady(True))
+    w.ask("What now?")
+    w.send(m.ModelLoaded())
+    assert w.helping is None  # the first reply reads it itself
+    w.closed()
+    talk = Conversation()  # loaded before the microphone opened
+    assert talk.handle(m.ModelLoaded(), 0.0) == []
+    assert m.Background(1) in talk.handle(m.Opened(False), 1.0)
 
 
 def test_the_chat_is_read_ahead_as_the_talk_opens_and_gives_way(w: World) -> None:
@@ -707,14 +773,19 @@ def test_no_order_of_events_breaks_the_rules() -> None:
     """The world checks as it goes: one voice, one call, one answer under way at a time."""
     for seed in range(300):
         order = random.Random(seed)
-        w = World(limit=order.choice([60, 8000]), unnamed=order.random() < 0.5)
+        w = World(
+            limit=order.choice([60, 8000]),
+            unnamed=order.random() < 0.5,
+            loaded=order.random() < 0.6,
+        )
+        deaf = w.helping is None
         hearing = False
         for n in range(order.randint(5, 60)):
             if w.talk.state == "ended":
                 break
             does = order.choice(
                 "speech speech speech back back back model model sound sound wait wait "  # noqa: SIM905
-                "skip say voice help store end".split()
+                "skip say voice help store end load".split()
             )
             if does == "speech" and not w.muted:
                 if hearing:
@@ -751,6 +822,10 @@ def test_no_order_of_events_breaks_the_rules() -> None:
             elif does == "help" and w.helping is not None:
                 number, w.helping = w.helping.number, None
                 w.send(m.BackgroundDone(number, order.random() < 0.5))
+            elif does == "load" and deaf:
+                deaf = False
+                w.send(m.ModelLoaded())
+                w.send(m.EarsReady(order.random() < 0.8))
             elif does == "store":
                 w.store_result = "ok" if order.random() < 0.8 else "failed"
             elif does == "end" and order.random() < 0.2:

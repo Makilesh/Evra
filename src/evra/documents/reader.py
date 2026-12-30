@@ -1,8 +1,8 @@
 """The reading job (BUILD.md §8.2): one background thread reads one document at a time, cuts it
 into passages, stores them and embeds them in batches. It gives way while Evra is busy (a
-recording or a note being made) and lets go of a document as soon as it is cancelled, before its
-next page, batch or write. When idle it fills in vectors that are missing or were made by another
-embedding model.
+recording, a talk or a note being made) and lets go of a document as soon as it is
+cancelled, before its next page, batch or write. When idle it fills in vectors that are missing or
+were made by another embedding model.
 
 Logs carry `document_read` (id, pages, skipped, passages, seconds), `document_failed` (id,
 reason, and the exception type when it was not a reading problem), `document_words_only` (id),

@@ -16,6 +16,7 @@ from evra.talk.pieces import Piece
 from evra.talk.speak import PieceStarted, Spoken, VoiceFailed
 
 RESULT = PartnerResult("", 100, 20, 1.0, False)
+FULL = PartnerResult("", 100, 160, 5.0, True)  # it ran out of room
 LIVE = "asking"
 
 
@@ -40,7 +41,7 @@ class Voice:
 
 
 class World:
-    def __init__(self, *, limit: int = 8000, unnamed: bool = False) -> None:
+    def __init__(self, *, limit: int = 8000, unnamed: bool = False, loaded: bool = True) -> None:
         self.talk = Conversation(limit)
         self.now = 0.0
         self.actions: list[m.Action] = []
@@ -62,6 +63,9 @@ class World:
         self.wordless = 0.0  # seconds of stretches without words, with no quiet between
         self.forced_at = -1.0  # when speech was last cut for running too long
         self.send(m.Opened(unnamed))
+        if loaded:
+            self.send(m.ModelLoaded())
+            self.send(m.EarsReady(True))
         self.settle()
 
     # --- events --------------------------------------------------------------------------------
@@ -123,14 +127,20 @@ class World:
         self.wait(2.0)
         assert self.thinking is not None
 
-    def model(self, text: str = "", *, done: bool = False, fails: str = "") -> None:
+    def model(
+        self, text: str = "", *, done: bool = False, fails: str = "", full: bool = False
+    ) -> None:
         reply = self.thinking
         assert reply is not None
         if text:
             self.send(m.ReplyText(reply, text))
         if fails or done:
             self.thinking = None
-            self.send(m.ReplyFailed(reply, fails) if fails else m.ReplyDone(reply, RESULT))
+            self.send(
+                m.ReplyFailed(reply, fails)
+                if fails
+                else m.ReplyDone(reply, FULL if full else RESULT)
+            )
         self.settle()
 
     def sound(self) -> bool:

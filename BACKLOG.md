@@ -319,3 +319,6 @@ The full list (100 features, with links) is in `private/research/reports/`.
 - The player adds about a tenth of a second or more between two pieces, since each opens its own stream (`speech/player.py`); not measured yet.
 - `list_mics` is empty when a sound device is busy on both tries: say that it is busy instead.
 - Typed words that land between two spoken stretches of one turn can show twice until the chat is opened again.
+- Two unlikely orders in `useTalk.ts` when a call goes unanswered for 18 s: a "couldn't start" line that is wrong, and a late `busy` that ends a running talk.
+- `talk_end` names no talk, so a late one could end the talk after it.
+- Refuse a database newer than the code, saying so, instead of opening it.

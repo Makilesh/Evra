@@ -55,7 +55,7 @@ log = structlog.get_logger(__name__)
 # "ended": the owner ended the talk while it was still opening, so there is nothing to say
 TalkRefusal = Literal[
     "invalid", "recording", "note", "busy", "unknown",
-    "no_model", "no_voice", "no_speech_model", "mic", "ended",
+    "no_model", "no_voice", "no_speech_model", "mic", "recogniser", "ended",
 ]  # fmt: skip
 MAX_SAY: Final = 2000  # characters typed at once, as in the box
 QUIET_S: Final = 2.0  # the longest a recording waits for a talk to go quiet
@@ -299,7 +299,8 @@ class TalkService:
         """Open the microphone, then the chat. From here on the session frees the slot."""
         refused = self._open_mic(session, chat_id, mic_name)
         if session.ended:  # why it did not open, or as its chat was opened
-            refused = _refused("recording" if session.ended == "recording" else "ended")
+            told: dict[str, TalkRefusal] = {"recording": "recording", "recogniser": "recogniser"}
+            refused = _refused(told.get(session.ended, "ended"))
         if isinstance(refused, Chat):
             return {"ok": True, "chat": chat_summary(refused, replying=False)}
         reason = refused["reason"]

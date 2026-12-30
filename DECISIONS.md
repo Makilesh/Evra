@@ -1558,6 +1558,9 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A turn ends 0.7 s after the last word, or 1.6 s when the words sound unfinished. A mistake here costs a second, not a sentence: speech before Evra's first sound joins the question.
   - The microphone is ignored while Evra speaks, and for 0.3 s after.
   - The clock goes in the last message, not the system message. Measured with gemma4:12b at 40 turns: 0.27 s to the first text, against 2.64 s when a new minute changed the start of the prompt. The chat is read into the model as a talk opens, since an unread one of 40 turns costs 2.4 to 2.8 s.
+  - A talk never moves the chat's General / My meetings switch: its turns are General ones, and the box is afterwards as the owner left it.
+  - The AI model loads on a thread of its own as a talk starts, and the chat is read ahead after that. Before, the only warm-up was a background call that the first turn cancelled, so its load could start twice.
+  - A recogniser that can't be loaded within 60 s ends the talk and says so. Words said while it loads wait, and are answered.
   - The strip shows only what Python last said of a talk and what the owner asked of that talk. A talk still running is shown on every page.
 - **Consequences:**
   - A sentence still being spoken when End talk or Record is pressed is dropped.

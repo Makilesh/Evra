@@ -446,7 +446,7 @@ export const strings = {
     voice: `${APP} couldn't speak, so its answer is only shown.`,
     not_caught: `${APP} didn't catch that. Say it again, or type it.`,
   } as Record<Exclude<TalkState["problem"], "">, string>,
-  /** On the strip's My meetings, and as a line when the box was on it. */
+  /** On the strip's My meetings, in Settings, and as a line when the box was on it. */
   talkNotMeetings: "A talk can't use your meetings yet.",
   talkInGeneral: "This talk is in General: it can't use your meetings yet.",
   typeInstead: "Type instead",
@@ -467,6 +467,7 @@ export const strings = {
     recording: "Talk ended: a recording started.",
     mic: "Talk ended: the microphone went away.",
     model: "Talk ended: the AI model stopped answering.",
+    recogniser: "Talk ended: speech recognition didn't start. Press Talk to try again.",
     closing: "Talk ended.",
   } as Record<TalkEnding, string>,
   /** An answer the owner cut off while it was said, or before any of it was. */
@@ -821,6 +822,8 @@ export function talkRefusalText(reason: TalkRefusal | undefined, busyChat?: { ti
       return strings.assistantNoModel;
     case "no_speech_model":
       return `${APP} can't hear you yet: its speech models aren't downloaded. Get them with Change setup in Settings.`;
+    case "recogniser":
+      return "The talk couldn't start: speech recognition didn't load. Try again.";
     default:
       return "The talk couldn't start. Try again.";
   }

@@ -204,6 +204,7 @@ const ENDINGS: [TalkEnding, string][] = [
   ["recording", "Talk ended: a recording started."],
   ["mic", "Talk ended: the microphone went away."],
   ["model", "Talk ended: the AI model stopped answering."],
+  ["recogniser", "Talk ended: speech recognition didn't start. Press Talk to try again."],
 ];
 
 it.each(ENDINGS)("a talk that ended (%s) says so until the next question", async (ended, line) => {
@@ -225,6 +226,7 @@ const REFUSALS: [TalkReply, string][] = [
   [{ ok: false, reason: "unknown" }, "That chat is gone."],
   [{ ok: false, reason: "no_model" }, "The Assistant needs an AI model, and none is set up."],
   [{ ok: false, reason: "no_speech_model" }, "Evra can't hear you yet: its speech models aren't downloaded. Get them with Change setup in Settings."],
+  [{ ok: false, reason: "recogniser" }, "The talk couldn't start: speech recognition didn't load. Try again."],
   [{ ok: false, reason: "invalid" }, "The talk couldn't start. Try again."],
 ];
 

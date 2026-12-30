@@ -30,6 +30,8 @@ log = structlog.get_logger(__name__)
 
 
 class Mind(Protocol):
+    def load(self, cancel: Cancel) -> None: ...
+
     def answer(
         self, chat_id: str, said: str, on_text: Callable[[str], None], cancel: Cancel
     ) -> PartnerResult: ...
@@ -54,6 +56,12 @@ class PartnerMind:
         self._provider_factory = provider_factory
         self._now = now
         self._renamed = renamed
+
+    def load(self, cancel: Cancel) -> None:
+        """Have the model in memory, with the instructions a new chat's replies begin with. By a
+        call like a reply's, since the provider's own `load` can't be cancelled."""
+        settings = assistant_settings(self._llm())
+        self._read_in(self._provider_factory(settings), settings.model, "", [], cancel)
 
     def answer(
         self, chat_id: str, said: str, on_text: Callable[[str], None], cancel: Cancel
@@ -89,7 +97,7 @@ class PartnerMind:
                 if changed or not call.question:
                     self._read_ahead(chats, chat_id, provider, settings.model, cancel)
         except LlmError as exc:  # a reply reports its own errors
-            log.info("talk_help_ended", name=call.name, reason=failure_reason(exc))
+            log.info("talk_help_ended", naming=call.name, reason=failure_reason(exc))
             return call.name and not cancel.is_set()
         except KeyError:  # the chat was deleted
             return True
@@ -148,9 +156,19 @@ class PartnerMind:
     def _read_ahead(
         self, chats: Chats, chat_id: str, provider: LlmProvider, model: str, cancel: Cancel
     ) -> None:
-        """Have the model read what the next reply begins with. One word is asked for, and
-        thrown away."""
+        """Have the model read what the next reply begins with."""
         summary, turns = self._read(chats, chat_id)
+        self._read_in(provider, model, summary, turns, cancel)
+
+    def _read_in(
+        self,
+        provider: LlmProvider,
+        model: str,
+        summary: str,
+        turns: Sequence[Turn],
+        cancel: Cancel,
+    ) -> None:
+        """One word is asked for, and thrown away."""
         last = general_user(as_data(""), self._now())
         stream = provider.chat_stream(
             model,

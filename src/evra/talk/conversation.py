@@ -20,6 +20,7 @@ from typing import Final, Literal
 
 from evra.audio.frames import SAMPLE_RATE
 from evra.audio.vad import MAX_SPEECH_S, SpeechSegment
+from evra.store.chats import MessageState
 from evra.talk.listen import Level, MicLost, SpeechEnded, SpeechStarted
 from evra.talk.messages import (
     Action,
@@ -30,6 +31,7 @@ from evra.talk.messages import (
     CloseMic,
     Cut,
     Done,
+    EarsReady,
     End,
     EndReason,
     Event,
@@ -38,6 +40,7 @@ from evra.talk.messages import (
     Heard,
     Hold,
     MicClosed,
+    ModelLoaded,
     Mute,
     Opened,
     Over,
@@ -146,6 +149,7 @@ class Conversation:
         self._failures = 0
         self._unnamed = False
         self._background: int | None = None
+        self._loaded = self._can_hear = False  # the AI model is in memory; the recogniser is
 
         self._muted = False
         self._unmute_at: float | None = None
@@ -224,7 +228,14 @@ class Conversation:
                 if self.state == "opening":
                     self._unnamed = unnamed
                     self._listen()
-                    self._help(Background(0))
+                    self._read_ahead()
+            case ModelLoaded():
+                self._loaded = True
+                self._read_ahead()
+            case EarsReady(ok):
+                self._can_hear, self._quiet_since = ok, self._now
+                if not ok:
+                    self._end("recogniser")
             case MicClosed():
                 self._mic_closed = True
             case Say(text):
@@ -432,7 +443,8 @@ class Conversation:
     def _answered(self, reply: _Reply) -> None:
         """Heard to its end, or shown whole."""
         turn, spoken_ms = reply.turn.number, reply.spoken_ms(self._now)
-        self._do(Finish(turn, "answered", reply.text, spoken_ms, result=reply.done))
+        reason = "cut_off" if reply.done and reply.done.cut else None  # the page says so
+        self._do(Finish(turn, "answered", reply.text, spoken_ms, reason, reply.done))
         self._turn = self._reply = None
         self._show_due = False
         self._listen()
@@ -464,8 +476,9 @@ class Conversation:
             return
         self._turn = None
         spoken_ms = reply.spoken_ms(self._now)
-        if reply.outcome == "failed":
-            self._do(Finish(turn.number, "failed", heard, spoken_ms, reply.reason))
+        if reply.outcome == "failed":  # what was heard stays, as when the owner cuts Evra off
+            state: MessageState = "cut" if heard else "failed"
+            self._do(Finish(turn.number, state, heard, spoken_ms, reply.reason))
         elif heard:
             self._do(Finish(turn.number, "cut", heard, spoken_ms, result=reply.done))
         else:
@@ -551,7 +564,10 @@ class Conversation:
             self._end("silence")
 
     def _silent_at(self) -> float | None:
-        """When the talk ends if no words come; a noise only puts it off for a while."""
+        """When the talk ends if no words come; a noise only puts it off for a while. Not while
+        the recogniser loads: words may have been said."""
+        if not self._can_hear:
+            return None
         busy = self._hearing or bool(self._due)
         if self._typed or (self._taker.text and not busy):  # answered soon
             return None
@@ -566,6 +582,11 @@ class Conversation:
         self._tell()
 
     # --- in the background ---------------------------------------------------------------------
+
+    def _read_ahead(self) -> None:
+        """Once the model is loaded and the chat known, unless a reply has read it already."""
+        if self._loaded and self.state == "listening" and not self.replies:
+            self._help(Background(0))
 
     def _help_while(self, reply: _Reply) -> None:
         """One call while the owner listens or reads, once the model is free: a reply's."""

@@ -145,8 +145,7 @@ class Keeper:
             if not self.chat_id:
                 self.new_chat()
             with writing(conn) if self._memory is None else nullcontext():  # both or neither
-                if chats.get(self.chat_id).mode != "general":
-                    chats.set_mode(self.chat_id, "general")
+                # the chat's own switch stays: only these messages are General ones
                 if self.untitled:
                     chats.rename(self.chat_id, first_title(kept.text), by_owner=False)
                 question = chats.add(

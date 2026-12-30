@@ -84,11 +84,18 @@ class FakeEars:
         self.heard: list[str | Exception] = []
         self.go_on = threading.Event()  # a transcript waits for it
         self.go_on.set()
-        self.tries = self.warmed = self.drops = 0
+        self.tries = self.drops = 0
+        self.loaded = threading.Event()  # a load waits for it, then fails with `load_error`
+        self.loaded.set()
+        self.load_error: Exception | None = None
+        self.load_limits: list[float] = []
         self.limits: list[float] = []  # how long each try may take
 
-    def warm_up(self) -> None:
-        self.warmed += 1
+    def warm_up(self, timeout_s: float) -> None:
+        self.load_limits.append(timeout_s)
+        assert self.loaded.wait(WAIT_S)
+        if self.load_error is not None:
+            raise self.load_error
 
     def transcribe(self, pcm: Int16Array, *, timeout_s: float) -> list[Segment]:
         self.tries += 1
@@ -114,6 +121,16 @@ class FakeMind:
         self.asked: list[str] = []
         self.helped: list[m.Background] = []
         self.cancelled = 0
+        self.loaded = threading.Event()  # a load waits for it, or for its Cancel
+        self.loaded.set()
+        self.loading: Cancel | None = None
+
+    def load(self, cancel: Cancel) -> None:
+        self.loading = cancel
+        cancel.attach(self.loaded.set)
+        assert self.loaded.wait(WAIT_S)
+        cancel.detach()
+        stop_if_set(cancel)
 
     def answer(
         self, chat_id: str, said: str, on_text: Callable[[str], None], cancel: Cancel
@@ -281,6 +298,7 @@ class Rig:
     def close(self) -> None:
         """What every talk comes to: the microphone closed, the slot free once, all stored."""
         self.ears.go_on.set()
+        self.ears.loaded.set()
         self.answers.set()
         self.failing = 0
         self.session.end("owner")

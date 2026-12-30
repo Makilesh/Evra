@@ -5,7 +5,8 @@ its queue and never waits for anything else. What can take time is done by other
 order it was asked, and comes back as an event:
 
     talk-ears    the recogniser: load it, then one stretch of speech after another
-    talk-mind    the AI model: replies, and what runs in the background
+    talk-mind    the AI model: replies, and what runs in the background. Its load as the talk
+                 begins has a thread of its own, which only the talk's end stops
     talk-pen     the chat's store, and what the window is told, in that order. Telling only puts
                  it in a queue (`evra.talk.teller`), so a window that hangs holds nothing up
     talk-mouth   the speaking queue's `begin`, `add` and `cut`, which may wait for quiet
@@ -49,7 +50,7 @@ log = structlog.get_logger(__name__)
 
 OPENING_S: Final = 0.8  # how long a closing microphone waits for one still opening
 WORDS_S: Final = 15.0  # for one stretch, 20 s at most, which takes well under a second
-RELOAD_S: Final = 60.0  # and for its second try, by a new worker that loads the model first
+RELOAD_S: Final = 60.0  # to load the recogniser, and for a second try, by a new worker
 
 
 class Microphone(Protocol):
@@ -85,7 +86,7 @@ class Voice(Protocol):
 class Recogniser(Protocol):
     """A talk's own speech-to-text worker (`evra.workers.asr.AsrClient`)."""
 
-    def warm_up(self) -> None: ...
+    def warm_up(self, timeout_s: float) -> None: ...
 
     def transcribe(self, pcm: Int16Array, *, timeout_s: float) -> list[Segment]: ...
 
@@ -150,6 +151,8 @@ class TalkSession:
         self._state: dict[str, Any] = {}
         self._reply_cancel = Cancel()
         self._help_cancel = Cancel()
+        self._load_cancel = Cancel()  # set by the talk's end only
+        self._deaf = False  # the recogniser could not be loaded
         self._voicing = 0  # the reply that the speaking queue was last given
         self._opening = threading.Event()  # clear while a microphone is being opened
         self._opening.set()
@@ -185,7 +188,8 @@ class TalkSession:
     def start(self) -> None:
         """Begin, with the microphone still to be opened."""
         self._tell("opening", "")
-        self._ears.do(self._parts.recogniser.warm_up)
+        self._ask(self._ears, self._load_ears, c.EarsReady(False))
+        self._load_model()
         self._warm_voice()
         threading.Thread(target=self._run, name="talk-session", daemon=True).start()
 
@@ -402,8 +406,32 @@ class TalkSession:
 
     # --- what the others do --------------------------------------------------------------------
 
+    def _load_ears(self) -> c.Event:
+        """What is said meanwhile waits its turn. One that can't be loaded is not tried again for
+        each stretch: that could take a minute every time."""
+        self._deaf = True
+        self._parts.recogniser.warm_up(RELOAD_S)
+        self._deaf = False
+        return c.EarsReady(True)
+
+    def _load_model(self) -> None:
+        """Load the AI model on a thread of its own: a turn that ends meanwhile cancels what runs
+        in the background, and a load that is cancelled starts over."""
+
+        def load() -> None:
+            try:
+                self._parts.mind.load(self._load_cancel)
+            except Exception as exc:  # the first reply tries again, and says why
+                log.info("talk_model_not_loaded", error=type(exc).__name__)
+            else:
+                self._post(c.ModelLoaded())
+
+        threading.Thread(target=load, name="talk-model-load", daemon=True).start()
+
     def _words(self, segment: SpeechSegment) -> str | None:
         """What was said, "" for no words, None when the recogniser failed on it."""
+        if self._deaf:
+            return None
         for last_try in (False, True):  # one that crashed or hung was replaced by a new one
             limit = RELOAD_S if last_try else WORDS_S
             try:
@@ -464,7 +492,9 @@ class TalkSession:
         threading.Thread(target=warm, name="talk-voice-warmup", daemon=True).start()
 
     def _go_quiet(self) -> None:
-        """Close the microphone and the voice, for good, neither waiting for the other."""
+        """Close the microphone and the voice, for good, neither waiting for the other. A load of
+        the AI model stops too: a recording may want the PC."""
+        self._load_cancel.set("talk")
         with self._gate:
             self._ending = True
 

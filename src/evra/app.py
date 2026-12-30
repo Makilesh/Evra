@@ -146,13 +146,12 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         paths=paths,
         emit=bus.emit,
         llm=lambda: service.settings.llm,
-        recording_busy=recording_busy,
+        recording_busy=lambda: recording_busy() or talk.running,  # made below
         note_busy=note_busy,
         provider_factory=engine.provider,
         start_reader=False,
     )
-    documents.recover()  # a document a closed app left Reading waits again...
-    documents.start()  # ...before the reader can pick anything up
+    documents.recover()  # a document a closed app left Reading waits again
     voice_catalog = load_voices()
     voice_worker = TtsClient.for_models(paths.models_dir, voice_catalog)
     voices = VoiceService(
@@ -180,6 +179,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         voice=voice_worker,
         provider_factory=engine.provider,
     )
+    documents.start()  # the reader asks whether a talk runs, so only now
     setup = SetupService(
         paths=paths,
         catalog=catalog,

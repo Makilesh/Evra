@@ -15,7 +15,7 @@ from evra.talk.pieces import Piece
 from evra.talk.speak import SpeechEvent
 
 State = Literal["opening", "listening", "thinking", "speaking", "ended"]
-EndReason = Literal["owner", "silence", "recording", "mic", "model", "closing"]
+EndReason = Literal["owner", "silence", "recording", "mic", "model", "recogniser", "closing"]
 Problem = Literal["", "no_speaker", "voice", "not_caught"]
 StoreResult = Literal["ok", "failed", "gone"]  # gone: the chat was deleted
 
@@ -28,6 +28,18 @@ class Opened:
     """The microphone is open, and the chat known. `unnamed`: no answer has named it yet."""
 
     unnamed: bool
+
+
+@dataclass(frozen=True)
+class ModelLoaded:
+    """The AI model is in memory. Never told when it could not be loaded: a reply says why."""
+
+
+@dataclass(frozen=True)
+class EarsReady:
+    """The recogniser is loaded, or (`ok` False) could not be."""
+
+    ok: bool
 
 
 @dataclass(frozen=True)
@@ -104,8 +116,9 @@ class Tick:
 
 
 Event = (
-    ListenEvent | SpeechEvent | Opened | Heard | Stored | Began | ReplyText | ReplyDone
-    | ReplyFailed | Quiet | MicClosed | BackgroundDone | Say | Skip | End | Tick
+    ListenEvent | SpeechEvent | Opened | ModelLoaded | EarsReady | Heard | Stored | Began
+    | ReplyText | ReplyDone | ReplyFailed | Quiet | MicClosed | BackgroundDone | Say | Skip
+    | End | Tick
 )  # fmt: skip
 
 

@@ -709,7 +709,7 @@ export interface VoiceReply {
 // --- Talk (evra.services.talk): a hands-free conversation in a chat, one at a time ---
 
 export type TalkPhase = "opening" | "listening" | "thinking" | "speaking" | "ended";
-export type TalkEnding = "owner" | "silence" | "recording" | "mic" | "model" | "closing";
+export type TalkEnding = "owner" | "silence" | "recording" | "mic" | "model" | "recogniser" | "closing";
 
 /** How the talk goes, as `talk_state` gives it and `talk.state` sends it on every change. */
 export interface TalkState {
@@ -735,7 +735,7 @@ export interface TalkTurn {
 }
 
 /** Why a talk did not start. "ended": the owner ended it before it had opened. */
-export type TalkRefusal = AssistantRefusal | "no_model" | "no_voice" | "no_speech_model" | "mic" | "ended";
+export type TalkRefusal = AssistantRefusal | "no_model" | "no_voice" | "no_speech_model" | "mic" | "recogniser" | "ended";
 
 export interface TalkReply {
   ok: boolean;

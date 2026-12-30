@@ -188,6 +188,7 @@ function VoicePicker({ state, voices }: { state: VoiceState; voices: Voices }) {
 
 function StartPicker({ startsIn, onChoose }: { startsIn: TalkStart; onChoose: (where: TalkStart) => void }) {
   const id = useId();
+  const why = useId();
   return (
     <div>
       <h3 id={id} className="caps text-[13px] leading-4 text-muted">
@@ -201,23 +202,49 @@ function StartPicker({ startsIn, onChoose }: { startsIn: TalkStart; onChoose: (w
             name={start.name}
             chosen={start.id === startsIn}
             onChoose={() => onChoose(start.id)}
+            whyNot={start.id === "meetings" ? why : undefined} // a talk is in General for now
           />
         ))}
       </div>
+      <p id={why} className="mt-1 text-[13px] leading-5 text-muted">
+        {strings.talkNotMeetings}
+      </p>
     </div>
   );
 }
 
 // A radio drawn as the themes are: the chosen one fills band-deep and has the check.
-function Choice({ group, name, chosen, onChoose }: { group: string; name: string; chosen: boolean; onChoose: () => void }) {
+// `whyNot`, the id of the reason, turns it off.
+function Choice({
+  group,
+  name,
+  chosen,
+  onChoose,
+  whyNot,
+}: {
+  group: string;
+  name: string;
+  chosen: boolean;
+  onChoose: () => void;
+  whyNot?: string;
+}) {
   return (
     <label
       className={cn(
-        "relative flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 font-semibold transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-rule",
-        chosen ? "bg-band-deep" : "hover:bg-band",
+        "relative flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2.5 font-semibold transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-rule",
+        whyNot ? "cursor-not-allowed text-muted" : "cursor-pointer",
+        chosen ? "bg-band-deep" : !whyNot && "hover:bg-band",
       )}
     >
-      <input type="radio" name={group} checked={chosen} onChange={onChoose} className="sr-only" />
+      <input
+        type="radio"
+        name={group}
+        checked={chosen}
+        onChange={onChoose}
+        disabled={whyNot !== undefined}
+        aria-describedby={whyNot}
+        className="sr-only"
+      />
       {chosen ? <CheckIcon /> : <span aria-hidden="true" className="size-4" />}
       {name}
     </label>

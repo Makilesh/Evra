@@ -32,6 +32,7 @@ from evra.talk.listen import ListenEvent, SpeechEnded, SpeechStarted
 from evra.talk.messages import Event, Tick
 from evra.talk.session import Parts, TalkSession
 from evra.transcribe.cli import SPEECH_MODELS
+from evra.workers.protocol import WorkerCrashed
 from tests.unit.services.assistant_harness import A19, LLM, NOW
 from tests.unit.services.test_meeting_service import Events, FakeMicCheck, make
 from tests.unit.services.test_voices import put_on_disk
@@ -334,7 +335,7 @@ def test_a_chat_that_is_not_saved_is_shared_with_the_assistant(app: App) -> None
     assert app.ok(chat_id) == chat_id
 
 
-def test_a_talk_goes_on_in_a_my_meetings_chat_as_general(app: App) -> None:
+def test_a_talk_in_a_my_meetings_chat_is_general_and_leaves_the_switch(app: App) -> None:
     with closing(connect(app.paths.db_path)) as conn:
         chat_id = ChatStore(conn).create(mode="meetings", title="Meetings").id
     app.ok(chat_id)
@@ -342,7 +343,7 @@ def test_a_talk_goes_on_in_a_my_meetings_chat_as_general(app: App) -> None:
     app.player.wait_playing("First things first.")
     with closing(connect(app.paths.db_path)) as conn:
         chats = ChatStore(conn)
-        assert chats.get(chat_id).mode == "general"
+        assert chats.get(chat_id).mode == "meetings"
         assert {m.mode for m in chats.messages(chat_id)} == {"general"}
 
 
@@ -774,3 +775,17 @@ def test_an_end_that_is_still_on_its_way_counts_as_the_talk_opens(
     go_on.set()
     assert reply == {"ok": False, "reason": "ended"}
     assert app.ended()["ended"] == "owner"
+
+
+def test_a_recogniser_that_does_not_load_refuses_the_talk_that_opens(app: App) -> None:
+    held = FakeMic()
+    held.go_on.clear()
+    app.next_mic = lambda: held
+    app.ears.load_error = WorkerCrashed("died")
+    replies: list[Any] = []
+    starting = threading.Thread(target=lambda: replies.append(refusal(app)), daemon=True)
+    starting.start()
+    app.until(lambda: held.stops)
+    held.go_on.set()
+    starting.join(WAIT_S)
+    assert replies == ["recogniser"]

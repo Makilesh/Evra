@@ -222,14 +222,22 @@ describe("choosing a voice", () => {
     expect(names).toEqual(["Play Voice 1", "Play Voice 2", "Play Voice 3", "Play Voice 4"]);
   });
 
-  it("chooses where Talk starts", async () => {
+  it("starts Talk in General for now, and says why not in My meetings", async () => {
     const { api, row } = await open(VOICES);
     const group = within(row.getByRole("radiogroup", { name: "Talk starts in" }));
-    expect(group.getAllByRole("radio")).toHaveLength(2);
+    const meetings = group.getByRole("radio", { name: "My meetings" });
     expect(group.getByRole("radio", { name: "General" })).toBeChecked();
-    await userEvent.click(group.getByRole("radio", { name: "My meetings" }));
-    expect(group.getByRole("radio", { name: "My meetings" })).toBeChecked();
-    expect(api.set_talk_starts_in).toHaveBeenCalledWith("meetings");
+    expect(meetings).toBeDisabled();
+    expect(meetings).toHaveAccessibleDescription("A talk can't use your meetings yet.");
+    expect(row.getByText("A talk can't use your meetings yet.")).toBeVisible();
+    await userEvent.click(meetings);
+    expect(api.set_talk_starts_in).not.toHaveBeenCalled();
+  });
+
+  it("goes back to General when My meetings was chosen before", async () => {
+    const { api, row } = await open({ ...VOICES, starts_in: "meetings" });
+    await userEvent.click(row.getByRole("radio", { name: "General" }));
+    expect(api.set_talk_starts_in).toHaveBeenCalledWith("general");
   });
 });
 
