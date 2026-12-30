@@ -321,4 +321,5 @@ The full list (100 features, with links) is in `private/research/reports/`.
 - Typed words that land between two spoken stretches of one turn can show twice until the chat is opened again.
 - Two unlikely orders in `useTalk.ts` when a call goes unanswered for 18 s: a "couldn't start" line that is wrong, and a late `busy` that ends a running talk.
 - `talk_end` names no talk, so a late one could end the talk after it.
-- Refuse a database newer than the code, saying so, instead of opening it.
+- Refuse a database newer than the code, saying so, instead of opening it. A version from before Talk shows a chat holding a cut or skipped answer as if it were still being written.
+- Talk pressed in a new chat leaves the switch on General, also when it stood on My meetings.
