@@ -8,7 +8,8 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
 - **Also changed for typed chats:** My meetings and General no longer share one summary of a chat, and a summary far behind is caught up in steps (DECISIONS, two entries; migration 0008).
 - **Checked with made-up devices, model and recogniser:** more than 1,700 talks in random orders with coughs, database errors and a window that hung: no words lost, Record never refused, slowest start 0.19 s. The window's side: 1,200 random runs of late, lost and refused messages.
 - **Measured with gemma4:12b:** the partner on 20 fresh made-up turns: 20 ended as wanted, all 6 weak reasons challenged, longest 50 words, none opening with praise. One fact was garbled (six feet in metres).
-- **Still open:** the timing from end to end (end of speech to first sound, turns cut short), which needs the speech recognition model in this copy; replies in a talk of 40 turns or more, and after a fold; and the owner's own check with a real microphone.
+- **Replies in a long talk** (gemma4:12b, the model's part only): first text after 0.29-0.31 s at 44 turns; after a fold 1.46 s if the chat isn't read ahead yet, 0.18 s once it is.
+- **Still open:** the timing from end to end (end of speech to first sound, turns cut short), which needs the speech recognition model in this copy; and the owner's own check with a real microphone.
 
 ## 2026-12-29 - Evra's voice, part 1 of Talk (branch `solo-mode`, not merged)
 
