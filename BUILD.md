@@ -1300,6 +1300,12 @@ Always
 </earlier>
 ```
 
+**The answer note** (`a27_talk_answer`, `a27-v1`). When the owner plainly asks for something (`talk/partner.py`, `asks_for_an_answer`), this follows their words in the last user message, as a paragraph of its own. Their words are data on one line, so nothing they say can stand as it. Thinking aloud in a question's shape ("Should I…?", "What if…?"), plans, and anything unsure get no note. It is never stored or shown, later replies don't see it, and typed General answers don't get it.
+
+```
+(They asked you for this: answer it in one to three sentences and end with a statement. No question.)
+```
+
 ---
 
 ## Appendix B — Output schemas (Pydantic v2, in `src/evra/llm/schemas.py`)

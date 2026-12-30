@@ -4,6 +4,7 @@ counts and seconds, never a word said."""
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -24,6 +25,40 @@ from evra.store.chats import Message
 log = structlog.get_logger(__name__)
 
 TALK_TOKENS: Final = 160
+
+# What tells a plain question or request from thinking aloud (`asks_for_an_answer`). The words come
+# from a recogniser, so a question may have no "?" and is then told by its word order: "how does
+# it", but not "how it does".
+_LEAD = (
+    rf"(?:(?:okay|ok|so|well|right|alright|yes|yeah|no|oh|um|uh|hmm|hey|{re.escape(APP_NAME)}"
+    r"|and|but|or|then|now|anyway|actually|honestly|please|just"
+    r"|(?:could|can|would|will) you|i(?: want|'d like) you to)\b[\s,.]*)*"
+)
+_BE_DO = r"(?:is|are|do|does|did|can|could|should|would|will)"
+_REQUEST = (
+    r"(?:(?:give|tell) (?:me|us)|give an example|explain|remind|sum up|summari[sz]e|send|set"
+    r"|put(?! off)|add|write|draft|name|list|pick|choose|suggest|recommend|define|translate"
+    r"|find|check)"
+)
+_QUESTION = (
+    rf"(?:(?:what|who|when|where|why|how)(?:'s(?! more)|'re| {_BE_DO})"
+    rf"|which (?:one|{_BE_DO})(?! why)"
+    rf"|how (?:much|many|long|far|often|old|big) {_BE_DO}"
+    r"|(?:is|are|does|will|would|can|could) (?:it|this|that|there|the|he|she|they|you)"
+    r"|(?:do|did) (?:you|they|we|i))"
+)
+_SAID_TOO = (
+    r"(?!(?:and |but )?(?:so|now) (?:is|are|do|does|did|can|could|would|will)\b)"  # "so is she"
+)
+_ASKS = re.compile(rf"{_SAID_TOO}{_LEAD}(?:{_REQUEST}|{_QUESTION})(?![\w'-])", re.IGNORECASE)
+_THINKS = re.compile(
+    rf"{_LEAD}(?:what if|(?:should|shall) (?:i|we)|am i|are we|(?:would|will) i"
+    r"|why (?:am|do|don't|can't) i|do i (?:really|even)|maybe|perhaps|i wonder"
+    r"|i(?:'m| am) not sure|i don't know)\b"
+    r"|.*\b(?:ask me|you know\?|help me (?:think|decide|work|figure))",
+    re.IGNORECASE,
+)
+_SENTENCE_END = re.compile(r"(?<=[.?!])\s+")
 
 
 @dataclass(frozen=True)
@@ -49,6 +84,29 @@ def partner_system(summary: str) -> str:
     return load_part("a27_talk").render(name=APP_NAME, summary=summary_data(summary))
 
 
+def asks_for_an_answer(said: str) -> bool:
+    """Whether the owner plainly asks for something in one of their last two sentences. False when
+    the last one is thinking aloud in a question's shape ("Should I...?", "What if...?"), for a
+    plan ("Do that."), and when unsure: a question back is then the partner's job."""
+    sentences = _SENTENCE_END.split(said.replace("\u2019", "'").strip())[-2:]
+    if _THINKS.match(sentences[-1]):
+        return False
+    return any(
+        not _THINKS.match(sentence) and (sentence.endswith("?") or bool(_ASKS.match(sentence)))
+        for sentence in sentences
+    )
+
+
+def _last_message(said: str, now: datetime) -> str:
+    """The clock, the owner's words as data on one line, and, when they plainly ask, the answer
+    note as a paragraph of its own: nothing they say can stand as it. The note is only ever
+    here: the chat and later replies have the words alone."""
+    message = general_user(as_data(" ".join(said.split())), now)
+    if asks_for_an_answer(said):
+        message += "\n\n" + load_part("a27_talk_answer").text
+    return message
+
+
 def reply(
     provider: LlmProvider,
     *,
@@ -63,9 +121,10 @@ def reply(
     """Stream the reply to `said`, calling `on_delta(text)` for each piece of text. `summary` is
     the chat's `whole` one and `turns` those after it, of which the newest that fit go in
     (`newest_turns`): the caller folds old ones, a step at a time (`compose.due_fold`).
+    A plain question gets a note to answer it and stop (`asks_for_an_answer`).
     LlmCancelled and other LlmErrors pass through."""
     messages = compose(
-        partner_system(summary), newest_turns(turns), general_user(as_data(said), now)
+        partner_system(summary), newest_turns(turns), _last_message(said, now)
     ).messages
     started = time.perf_counter()
     written: list[str] = []

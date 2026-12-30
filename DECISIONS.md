@@ -1542,3 +1542,9 @@ One entry per decision. Format: context · evidence · decision · consequences.
 - **Decision:** one fold takes in at most 8,000 tokens of turns, and each step is kept. A summary one step can bring up to date is folded before the answer, as before. One further behind is not waited for: the answer reads the summary there is and the newest turns that fit 6,000 tokens, and the steps run after it. A question, a recording or a delete ends the step under way; a note waits for that step only. A later reply carries on from the last step kept.
 - **"Continue in a new chat"** carries each summary with the newest turns that fit, 5,000 tokens in all. Folding first would lose less, but the owner would wait for many model calls; the older chat stays as it was.
 - **Consequences:** the first General answer after a long backlog does not see the turns between the summary and the newest ones. A fold that ends below what is already kept changes nothing (`Chats.fold` says so). Only the newest turns reach any prompt, dropped 3,000 tokens at a time so that Ollama can reuse what it has read.
+
+## A plain question in a talk gets a note to answer it and stop (2026-12-30)
+- **Context:** A27 says to answer a plain request and stop, but Gemma 4 12B still ended 5 of 6, then 5 of 8, plain requests with a question. Rewording A27 did not help on fresh turns (4 of 8).
+- **Evidence:** a note right after the owner's words did: 18 of 19 replies ended as wanted, and 4 of 4 turns of thinking aloud still got their question. That trial used a simpler rule for when to add it; the built rule is still to be measured.
+- **Decision:** `asks_for_an_answer` (rules, no model call) tells a plain request from thinking aloud, and `reply` adds the note only then. When unsure there is no note, so the partner may still ask.
+- **Consequences:** the rule reads English word order only. The note is in the last message alone, so Ollama still reuses all before it.
