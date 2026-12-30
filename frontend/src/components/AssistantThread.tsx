@@ -65,14 +65,21 @@ export function AssistantThread({ messages, chatId, empty, answers, talkSays = n
   const live = liveIds(messages);
   const liveKey = live.join(" ");
   const [heard, setHeard] = useState({ key: liveKey, ids: live });
-  const [announced, setAnnounced] = useState("");
+  // The latest of the answers' news and the talk's word, each said once: both when they come together.
+  const [says, setSays] = useState({ talk: talkSays, text: talkSays ?? "" });
+  let news: string | null = null;
   if (heard.key !== liveKey) {
     setHeard({ key: liveKey, ids: live });
     const ended = heard.ids.map((id) => messages.find((m) => m.id === id)).find((m) => m !== undefined && isFinal(m));
-    if (ended) setAnnounced(outcome(ended));
+    if (ended) news = outcome(ended);
     else if (live.some((id) => !heard.ids.includes(id))) {
-      setAnnounced(messages.some((m) => m.spoken && live.includes(m.id)) ? "" : strings.writing);
+      news = messages.some((m) => m.spoken && live.includes(m.id)) ? "" : strings.writing;
     }
+  }
+  const talkSaid = talkSays !== says.talk;
+  if (talkSaid || (news !== null && (news || talkSays === null))) {
+    const parts = [news, talkSaid ? talkSays : null].filter((part) => part);
+    setSays({ talk: talkSays, text: parts.map((part, n) => (n < parts.length - 1 ? part?.replace(/\.$/, "") : part)).join(". ") });
   }
 
   // To the foot as the answer grows, as a talk's strip takes the box's place, and for a new question or another chat. A My meetings answer
@@ -146,7 +153,7 @@ export function AssistantThread({ messages, chatId, empty, answers, talkSays = n
       </div>
       {offFoot && talked && <JumpToLatest onJump={jump} />}
       <p role="status" className="sr-only">
-        {talkSays && announced ? `${announced.replace(/\.$/, "")}. ${talkSays}` : (talkSays ?? announced)}
+        {says.text}
       </p>
     </div>
   );

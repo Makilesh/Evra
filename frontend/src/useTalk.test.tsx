@@ -4,7 +4,10 @@ import { emit, setApiForTests, type EvraApi, type TalkReply, type TalkState } fr
 import { CHAT, makeFakeApi, talkState } from "@/test/fakeApi";
 import { useTalk } from "@/useTalk";
 
-afterEach(() => setApiForTests(null));
+afterEach(() => {
+  vi.useRealTimers();
+  setApiForTests(null);
+});
 
 const OVER = talkState({ state: "ended", ended: "owner" });
 
@@ -49,7 +52,7 @@ it("a talk that was over before the window opened is not news", async () => {
 
 it("an answer to talk_state older than an event is dropped", async () => {
   const reading = held<TalkState | null>();
-  const { result, event } = mounted({ talk_state: vi.fn(() => reading.promise) });
+  const { result, event } = mounted({ talk_state: vi.fn(async () => talkState({ state: "thinking" })).mockImplementationOnce(() => reading.promise as Promise<TalkState>) });
   await event(talkState({ state: "thinking" }));
   await act(async () => reading.answer(talkState({ state: "listening" })));
   expect(result.current.state?.state).toBe("thinking");
@@ -233,4 +236,115 @@ it("asks again as the window comes back", async () => {
   await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
   await waitFor(() => expect(result.current.over?.ended).toBe("silence"));
   expect(result.current.state).toBeNull();
+});
+
+// --- The rule: while Python says a talk runs, the page shows it and can end it ---
+
+const OPENING = talkState({ state: "opening", mic: "" });
+
+it.each(["leave", "end"] as const)("a talk that ended before a late ok (%s) leaves nothing on the next one", async (how) => {
+  const late = held<TalkReply>();
+  const talk_start = vi.fn(async (): Promise<TalkReply> => ({ ok: true, chat: CHAT }));
+  talk_start.mockImplementationOnce(() => late.promise);
+  const { api, result, tell } = mounted({ talk_start });
+  act(() => void result.current.start("c1", true));
+  await tell(OPENING);
+  await act(async () => result.current[how]());
+  await tell(OVER);
+  await act(async () => late.answer({ ok: true, chat: CHAT }));
+  expect(result.current.state).toBeNull();
+
+  await act(async () => void result.current.start("c1", true));
+  await tell(talkState());
+  expect(result.current.state?.state).toBe("listening");
+  expect(result.current.ending).toBe(false);
+  vi.mocked(api.talk_end).mockClear();
+  await act(async () => result.current.end());
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+});
+
+/** A talk left, and still closing. */
+async function closing(overrides: Partial<EvraApi> = {}) {
+  const page = mounted(overrides);
+  await page.tell(talkState());
+  await act(async () => page.result.current.leave());
+  return page;
+}
+
+it("Talk pressed while the last talk closes is held, and starts once that is over", async () => {
+  const { api, result, tell } = await closing();
+  act(() => void result.current.start("c2", false));
+  expect(result.current.starting).toBe(true);
+  expect(api.talk_start).not.toHaveBeenCalled();
+  await tell(OVER);
+  await waitFor(() => expect(api.talk_start).toHaveBeenCalledWith("c2", false));
+});
+
+it.each(["start", "leave", "end"] as const)("a held press is given up by %s", async (how) => {
+  const { api, result, tell } = await closing();
+  act(() => void result.current.start("c2", false));
+  await act(async () => void result.current[how]("c2" as never, false as never));
+  expect(result.current.starting).toBe(false);
+  await tell(OVER);
+  expect(api.talk_start).not.toHaveBeenCalled();
+});
+
+it("a talk asked for as the last one lets go of its place is asked for again", async () => {
+  const talk_start = vi.fn(async (): Promise<TalkReply> => ({ ok: true, chat: CHAT }));
+  talk_start.mockResolvedValueOnce({ ok: false, reason: "busy" });
+  const { result, tell } = await closing({ talk_start });
+  let said: unknown = "nothing yet";
+  act(() => void result.current.start("c1", true).then((reply) => (said = reply)));
+  await tell(OVER);
+  await waitFor(() => expect(said).toBeNull());
+  expect(talk_start).toHaveBeenCalledTimes(2);
+});
+
+it("a lost end is found by asking, and then nothing more is asked", async () => {
+  vi.useFakeTimers();
+  const { api, result, python, tell } = mounted();
+  await tell(talkState());
+  await act(async () => result.current.end());
+  python.state = OVER; // told to nobody
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(result.current.state).toBeNull();
+  expect(result.current.over).toEqual(OVER);
+  const asked = vi.mocked(api.talk_state).mock.calls.length;
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(api.talk_state).toHaveBeenCalledTimes(asked);
+});
+
+it("an end that was taken and never came can be pressed again", async () => {
+  vi.useFakeTimers();
+  const { api, result, tell } = mounted();
+  await tell(talkState());
+  await act(async () => result.current.end());
+  await act(() => vi.advanceTimersByTimeAsync(8_000));
+  expect(result.current.state?.state).toBe("listening");
+  expect(result.current.ending).toBe(false);
+  await act(async () => result.current.end());
+  expect(api.talk_end).toHaveBeenCalledTimes(2);
+});
+
+it("a talk that was left is told of until its microphone is off", async () => {
+  const { result, tell } = await closing();
+  expect(result.current.state).toBeNull();
+  expect(result.current.closing).toBe(true);
+  await tell(OVER);
+  expect(result.current.closing).toBe(false);
+});
+
+it("a started talk whose state can't be read shows by its answer", async () => {
+  const { result } = mounted({ talk_state: vi.fn(async () => Promise.reject(new Error("bridge"))) });
+  await act(async () => void (await result.current.start("c1", true)));
+  expect(result.current.state).toMatchObject({ state: "listening", chat_id: "c1" });
+});
+
+it("a state that was lost on the way is found while the talk runs", async () => {
+  vi.useFakeTimers();
+  const { result, python, tell } = mounted();
+  await tell(talkState({ state: "speaking" }));
+  python.state = talkState();
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(result.current.state?.state).toBe("listening");
 });

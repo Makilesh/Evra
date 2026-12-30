@@ -367,6 +367,34 @@ it.each(LEAVING)("%s ends the talk", async (_what, leave) => {
   noStrip();
 });
 
+it("a talk that was left says so, in any chat, until its microphone is off", async () => {
+  const line = () => screen.queryByText("Turning the microphone off", { selector: "p:not([role])" });
+  await talking(two);
+  await userEvent.click(await chatRow("Launch plan"));
+  await screen.findByRole("heading", { level: 1, name: "Launch plan" });
+  expect(line()).toBeInTheDocument();
+  expect(region()).toHaveTextContent("Turning the microphone off");
+  await tell({ state: "ended", ended: "owner" });
+  expect(line()).toBeNull();
+});
+
+it("Talk pressed while the last one closes says Starting, and a second press gives it up", async () => {
+  const api = await talking(two);
+  await userEvent.click(await chatRow("Launch plan"));
+  await screen.findByRole("heading", { level: 1, name: "Launch plan" });
+  vi.mocked(api.talk_start).mockClear();
+  await userEvent.click(talkButton());
+  const starting = screen.getByRole("button", { name: "Starting…" });
+  expect(starting).not.toHaveAttribute("aria-disabled");
+  fireEvent.keyDown(starting, { key: "Enter", repeat: true });
+  await userEvent.click(starting);
+  expect(talkButton()).toBeInTheDocument();
+  await userEvent.click(talkButton());
+  await tell({ state: "ended", ended: "owner" });
+  await waitFor(() => expect(api.talk_start).toHaveBeenCalledWith("c2", true));
+  expect(api.talk_start).toHaveBeenCalledTimes(1);
+});
+
 it("the talk's own chat, and minimising the window, leave it be", async () => {
   const api = await talking(two);
   await userEvent.click(await chatRow(CHAT.title));
@@ -434,7 +462,7 @@ it("a held Enter sends nothing", async () => {
   expect(api.talk_say).not.toHaveBeenCalled();
 });
 
-it("a failed turn is read out beside the state", async () => {
+it("a failed turn is read out once", async () => {
   await talking();
   await act(async () =>
     emit("talk.turn", {
@@ -445,5 +473,9 @@ it("a failed turn is read out beside the state", async () => {
   );
   expect(region()).toHaveTextContent(/^Listening$/);
   updated(chatMessage({ id: "a2", state: "failed", reason: "timeout", spoken: true }));
-  expect(region()).toHaveTextContent("The model took too long to answer. Listening");
+  expect(region()).toHaveTextContent(/^The model took too long to answer\.$/);
+  await tell({ state: "thinking" });
+  expect(region()).toHaveTextContent(/^Thinking$/); // said once
+  await tell({ state: "listening" });
+  expect(region()).toHaveTextContent(/^Listening$/);
 });

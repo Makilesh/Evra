@@ -43,6 +43,8 @@ interface AssistantBoxProps {
   talkButton: RefObject<HTMLButtonElement | null>;
   /** Talk was pressed, and whether it starts isn't known yet. */
   talkStarting: boolean;
+  /** It waits for the last talk to close: pressing again gives it up. */
+  talkWaiting: boolean;
   /** How the chat's last talk ended; null once that is old news. */
   talkEnded: string | null;
   /** True once the question is taken: the field empties. */
@@ -69,6 +71,7 @@ export function AssistantBox({
   onTalk,
   talkButton,
   talkStarting,
+  talkWaiting,
   talkEnded,
   onSend,
   onStop,
@@ -164,10 +167,13 @@ export function AssistantBox({
           ref={talkButton}
           type="button"
           disabled={writing}
-          aria-disabled={talkStarting || undefined} // not `disabled`, which would drop the focus
+          aria-disabled={(talkStarting && !talkWaiting) || undefined} // not `disabled`, which would drop the focus
+          onKeyDown={(event) => {
+            if (event.repeat && event.key === "Enter") event.preventDefault(); // held, it presses once
+          }}
           onClick={(event) => {
             // the second half of a double click on End talk, which stood here, is no press on Talk
-            if (event.detail <= 1 && !talkStarting) onTalk();
+            if (event.detail <= 1 && (!talkStarting || talkWaiting)) onTalk();
           }}
           className={TALK}
         >

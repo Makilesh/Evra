@@ -560,6 +560,19 @@ it("typed words show at once, until their own turn takes their place", async () 
   expect(result.current.typed).toHaveLength(1);
 });
 
+it("typed words that Python joined to another turn are not shown twice", async () => {
+  const { result } = await opened({ open_chat: vi.fn(async () => EMPTY) });
+  act(() => {
+    result.current.type("no");
+    result.current.type("What now?");
+    result.current.type("And then?");
+  });
+  act(() => turn({ id: "q2", text: "I know." }, { id: "a2" })); // holds no typed words
+  expect(result.current.typed).toHaveLength(3);
+  act(() => turn({ id: "q3", text: "no What now? I mean today." }, { id: "a3" })); // two, and more said
+  expect(result.current.typed.map((m) => m.text)).toEqual(["And then?"]);
+});
+
 it("typed words that are not taken go again", async () => {
   const { result } = await opened();
   let takeBack = () => {};

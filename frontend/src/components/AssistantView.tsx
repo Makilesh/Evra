@@ -233,7 +233,15 @@ export function AssistantView({
           messages={messages}
           chatId={chatId}
           answers={answers}
-          talkSays={talk.state ? talkStateText(talk.state, talk.ending) : needsVoice ? strings.talkNeedsVoice : talkEnded}
+          talkSays={
+            talk.state
+              ? talkStateText(talk.state, talk.ending)
+              : talk.closing
+                ? strings.talkMicClosing
+                : needsVoice
+                  ? strings.talkNeedsVoice
+                  : talkEnded
+          }
           onJumped={() => field.current?.focus()}
           empty={
             onSetUp || talking ? null : (
@@ -249,6 +257,7 @@ export function AssistantView({
             {strings.startingOllama}
           </p>
         )}
+        {talk.closing && <p className="shrink-0 px-[var(--gutter)] pt-2 text-[13px] leading-5 text-muted">{strings.talkMicClosing}</p>}
         {talkRefused?.reason === "mic" && !talking && (
           <div className="shrink-0 px-[var(--gutter)] pt-3">
             <Banner message={talkRefused.error ?? ""} hint={talkRefused.hint} onDismiss={() => setNoTalk(null)} />
@@ -300,6 +309,7 @@ export function AssistantView({
                 onTalk={() => void startTalk()}
                 talkButton={talkButton}
                 talkStarting={talk.starting}
+                talkWaiting={talk.waiting}
                 talkEnded={talkEnded}
                 slow={writing?.cpu === true}
                 onSend={(text) => ask(text, { mode })}

@@ -111,6 +111,15 @@ function anew(answer: ChatMessage): ChatMessage {
   };
 }
 
+/** What follows `words` in `text`, where they stand as whole words; null when they don't. */
+function after(text: string, words: string): string | null {
+  for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) {
+    const end = at + words.length;
+    if ((at === 0 || /\s/.test(text[at - 1])) && (end === text.length || /\s/.test(text[end]))) return text.slice(end);
+  }
+  return null;
+}
+
 /** Words typed in a talk, as the question they become once stored. */
 function typedMessage(id: string, text: string): ChatMessage {
   return {
@@ -209,13 +218,22 @@ export function useAssistant() {
     setTyped(next);
   }, []);
 
-  /** A question heard of for the first time: the typed words it stores are not shown twice. */
+  /** The typed words a question stores are not shown twice. Python joins them to what else was said
+   *  in the turn, in order; said aloud, the very same words are another turn's. */
   const taken = useCallback(
     (question: ChatMessage): boolean => {
-      if (question.role !== "user" || question.spoken || copies.current.has(question.id)) return false;
-      const words = typing.current.find((m) => m.text === question.text);
-      if (words) setTypedNow(typing.current.filter((m) => m !== words));
-      return words !== undefined;
+      if (question.role !== "user" || typing.current.length === 0) return false;
+      const known = copies.current.get(question.id)?.text ?? "";
+      let added = question.text.startsWith(known) ? question.text.slice(known.length) : question.text;
+      if (question.spoken && !known && typing.current.some((m) => m.text === added)) return false;
+      const left = typing.current.filter((m) => {
+        const rest = after(added, m.text);
+        added = rest ?? added;
+        return rest === null;
+      });
+      if (left.length === typing.current.length) return false;
+      setTypedNow(left);
+      return true;
     },
     [setTypedNow],
   );
