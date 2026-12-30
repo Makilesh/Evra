@@ -27,11 +27,17 @@ const AGAIN_MS = 250;
 
 /** One talk, from the press on Talk, or from the first word of one that runs, until it is over. */
 interface Run {
+  /** The chat Talk was pressed in; null for a new one, or a talk that was found. */
+  chatId: string | null;
   /** Python's last word on it while it runs; null before it opens. */
   talk: TalkState | null;
   /** `talk_start` has not answered. Until it does, or the talk has been and gone, an end may be the
    *  talk's before. */
   pending: boolean;
+  /** One pressed before this, given up and not answered: the talk that opens may be its. */
+  older: Run | null;
+  /** No answer came, so far or ever: it may still open. */
+  unanswered: boolean;
   /** Ends the wait for that answer. */
   giveUp: () => void;
   /** The page goes where it is: Talk was pressed here, or it ran as the window opened. Never again
@@ -42,10 +48,16 @@ interface Run {
   wish: "" | "end" | "leave";
   /** Python and the end: not asked; about to be, by something else first; asked; taken. */
   asked: "" | "waiting" | "asking" | "taken";
+  /** It ran on after an end was asked for: it is shown until it is over, left or not. */
+  ignored: boolean;
   /** Which time of asking this is: the answer to one given up says nothing. */
   asking: number;
   /** Looks since that found it still running. */
   looks: number;
+  /** Its press is held while the talk of the one before ends. */
+  madeWay: boolean;
+  /** Whether a new chat is to be kept. */
+  save: boolean;
   /** Looks that found none, while `talk_start` has not answered. */
   blanks: number;
   /** It has been told of. */
@@ -60,10 +72,14 @@ interface Press {
   chatId: string | null;
   save: boolean;
   answer: (reply: Promise<TalkReply | null> | null) => void;
+  answered: Promise<TalkReply | null>;
 }
 
 interface View {
   run: Pick<Run, "talk" | "pending" | "wish" | "skipping" | "follow"> | null;
+  /** The talk runs, and shows. */
+  shown: boolean;
+  goes: boolean;
   waiting: boolean;
   over: TalkState | null;
   endings: number;
@@ -76,10 +92,13 @@ const same = (a: unknown, b: unknown) => {
   return plain(a) === plain(b);
 };
 
+/** Whether the owner sees it: one that was left hides while it closes, unless it ignored that. */
+const shows = (run: Run | null) => run !== null && run.talk !== null && (run.wish !== "leave" || run.ignored);
+
 /** Follows the talks, one after another, and draws each change. */
 function following(draw: (view: View) => void) {
   let run: Run | null = null;
-  /** The last one, when its `talk_start` was given up: a talk found next is that one, late. */
+  /** The last one whose `talk_start` was given up, or failed: a talk found next is that one, late. */
   let late: Run | null = null;
   let press: Press | null = null;
   let over: TalkState | null = null;
@@ -97,23 +116,32 @@ function following(draw: (view: View) => void) {
 
   function changed() {
     const { talk = null, pending = false, wish = "", skipping = false, follow = false } = run ?? {};
-    const view: View = { run: run && { talk, pending, wish, skipping, follow }, waiting: press !== null, over, endings };
+    const view: View = {
+      run: run && { talk, pending, wish, skipping, follow },
+      shown: shows(run),
+      goes: follow && wish === "" && !run?.ignored && !(pending && run?.older), // whose talk it is may not be known yet
+      waiting: press !== null,
+      over,
+      endings,
+    };
     if (same(view, drawn)) return;
     drawn = view;
     draw(view);
   }
 
-  function begun(pending: boolean): Run {
+  function begun(pending: boolean, chatId: string | null = null, save = true): Run {
+    const older = pending ? late : null;
     late = null;
     run = {
-      talk: null, pending, giveUp: () => {}, follow: pending || !looked, once: false, wish: "", asked: "",
-      asking: 0, looks: 0, blanks: 0, opened: false, listened: false, skipping: false,
+      chatId, older, talk: null, pending, unanswered: pending, giveUp: () => {}, follow: pending || !looked, once: false, wish: "", asked: "",
+      ignored: false, madeWay: false, save, asking: 0, looks: 0, blanks: 0, opened: false, listened: false, skipping: false,
     };
     lookLater();
     return run;
   }
 
-  /** The talk whose start was given up opens after all, with what was asked of it since. */
+  /** The talk whose start was given up opens after all, with what was asked of it since: to end, if
+   *  the owner was told that it couldn't start. */
   function revived(): Run | null {
     if (!late) return null;
     run = late;
@@ -130,9 +158,51 @@ function following(draw: (view: View) => void) {
     press = null;
   }
 
+  /** Holds a press on Talk until the talk that runs is over. */
+  function hold(chatId: string | null, save: boolean): Promise<TalkReply | null> {
+    let answer: Press["answer"] = () => {};
+    const answered = new Promise<TalkReply | null>((resolve) => {
+      answer = resolve;
+    });
+    press = { chatId, save, answer, answered };
+    return answered;
+  }
+
+  /** What became of a talk that couldn't start, as the owner is told: it is not to open later. */
+  function unwanted(of: Run) {
+    of.wish = "leave";
+    of.follow = false;
+  }
+
+  /** While one press waits for its answer, the talk of the one before opens: it ends, and this press
+   *  is held until it has. */
+  function makeWay(now: Run) {
+    if (now.wish) return;
+    unwanted(now);
+    now.madeWay = true;
+    if (!press) void hold(now.chatId, now.save);
+    void askEnd(now);
+  }
+
+  /** The one before was over in time, and this talk is the one the held press asked for. */
+  function itsOwn(now: Run) {
+    if (!now.madeWay || !press) return; // or the owner gave it up meanwhile
+    giveUpPress();
+    now.madeWay = false;
+    now.wish = now.asked = "";
+    now.follow = true;
+  }
+
+  /** Whether a talk in this chat can be the one of this press, and not of the one before. */
+  function canBe(now: Run, chatId: string): boolean {
+    if (!now.pending || !now.older) return true;
+    return now.chatId === null ? chatId === "" || chatId !== now.older.chatId : chatId === now.chatId;
+  }
+
   /** The run is over once Python has answered the press, and says that no talk runs. */
   function closeIfOver() {
     if (!run || run.pending || run.talk) return;
+    late = run.unanswered ? run : run.older?.unanswered ? run.older : null;
     run = null;
     lookLater();
     const next = press;
@@ -143,14 +213,17 @@ function following(draw: (view: View) => void) {
   /** Wait no longer for `talk_start`. */
   function giveUpStart(of: Run) {
     of.pending = false;
+    if (!of.listened && !of.wish) unwanted(of);
     of.giveUp();
     closeIfOver();
-    if (run === null) late = of; // no press was waiting
   }
 
   function settle(next: TalkState | null) {
     if (next && next.state !== "ended") {
       const now = run ?? revived() ?? begun(false);
+      if (!now.talk && now.chatId !== null && next.chat_id === now.chatId && now.chatId !== now.older?.chatId) itsOwn(now);
+      // an end asked for before it opened may have been taken by another talk
+      if (!now.talk && now.asked !== "waiting") now.asked = "";
       if (!same(now.talk, next)) {
         now.talk = next;
         now.skipping = false;
@@ -159,6 +232,7 @@ function following(draw: (view: View) => void) {
       now.blanks = 0;
       if (next.state !== "opening") now.listened = true;
       if (now.wish) void askEnd(now);
+      else if (!canBe(now, next.chat_id)) makeWay(now);
     } else if (run) {
       const now = run;
       if (now.talk) {
@@ -212,7 +286,7 @@ function following(draw: (view: View) => void) {
 
   function lookLater() {
     clearTimeout(timer);
-    if (!watching || (!run && answered)) return;
+    if (!watching || (!run && !late && answered)) return;
     const asked = run?.asked === "asking" || run?.asked === "taken";
     timer = window.setTimeout(() => {
       if (run) counted(run);
@@ -236,6 +310,7 @@ function following(draw: (view: View) => void) {
   }
 
   function dropWish(of: Run) {
+    of.ignored = true;
     of.wish = of.asked = "";
     of.looks = 0;
     giveUpPress(); // the talk is there again, in the box's place
@@ -285,7 +360,7 @@ function following(draw: (view: View) => void) {
   }
 
   async function begin(chatId: string | null, save: boolean): Promise<TalkReply | null> {
-    const now = begun(true);
+    const now = begun(true, chatId, save);
     over = null;
     changed();
     const givenUp = new Promise<undefined>((resolve) => {
@@ -298,10 +373,17 @@ function following(draw: (view: View) => void) {
         .catch(() => null);
       const came = await Promise.race([asked, givenUp]);
       if (came === undefined) {
-        void asked.then(look); // it may start after all
+        void asked.then(async (answer) => {
+          // it may have started after all; once Python has answered and been looked at, it can't
+          if (!(await look()) || !answer) return;
+          now.unanswered = false;
+          if (late === now) late = null;
+        });
+        if (press && now.madeWay) return press.answered;
         return now.listened ? null : { ok: false };
       }
       reply = came;
+      if (now.madeWay) break;
       const taken = reply?.reason === "busy" && Date.now() - endedAt < LETS_GO_MS;
       if (!taken || now.wish || now.once) break;
       await wait(AGAIN_MS);
@@ -310,18 +392,24 @@ function following(draw: (view: View) => void) {
         break;
       }
     }
+    if (now === run && reply?.ok) itsOwn(now);
     let read = await look();
     for (let tries = 0; reply === null && !read && !now.talk && tries < 5; tries++) {
       await wait(AGAIN_MS);
       read = await look();
     }
     now.pending = false;
+    if (now === run && reply && !reply.ok && now.older && now.talk) makeWay(now);
     if (now === run && reply?.ok && !read && !now.talk) {
       const id = reply.chat?.id ?? chatId ?? "";
       settle({ state: "listening", chat_id: id, mic: "", ended: "", problem: "", seconds: 0 });
     }
+    const held = now.madeWay ? (press?.answered ?? Promise.resolve(null)) : null;
+    if (reply) now.unanswered = false;
+    else if (!now.talk && !now.listened) unwanted(now);
     closeIfOver();
     changed();
+    if (held) return held;
     if (reply === null) return now.listened ? null : { ok: false };
     return reply.ok ? null : reply;
   }
@@ -336,20 +424,20 @@ function following(draw: (view: View) => void) {
       return null;
     }
     if (!run) return begin(chatId, save);
-    if (run.talk && run.wish !== "leave") return null; // it shows
+    if (shows(run)) return null;
     if (!run.wish) {
       run.once = true;
       return null;
     }
-    return new Promise((answer) => {
-      press = { chatId, save, answer };
-      changed();
-    });
+    const answered = hold(chatId, save);
+    changed();
+    return answered;
   }
 
   function end() {
     giveUpPress();
-    if (run && !run.wish) {
+    if (late) unwanted(late);
+    if (run && (!run.wish || shows(run))) {
       run.wish = "end";
       void askEnd(run);
     }
@@ -360,6 +448,7 @@ function following(draw: (view: View) => void) {
    *  itself, waited for first. */
   function leave(after?: Promise<unknown>) {
     giveUpPress();
+    if (late) unwanted(late);
     const now = run;
     if (now) {
       now.wish = "leave";
@@ -430,25 +519,34 @@ function following(draw: (view: View) => void) {
 }
 
 export function useTalk() {
-  const [{ run, waiting, over, endings }, draw] = useState<View>({ run: null, waiting: false, over: null, endings: 0 });
+  const [{ run, shown, goes, waiting, over, endings }, draw] = useState<View>({
+    run: null,
+    shown: false,
+    goes: false,
+    waiting: false,
+    over: null,
+    endings: 0,
+  });
   const [{ watch, ...asks }] = useState(() => following(draw));
   useEffect(() => watch(), [watch]);
   const talk = run?.talk ?? null;
   return {
     /** The talk the page shows; null for none, and for one that was left and is `closing`. */
-    state: run?.wish === "leave" ? null : talk,
+    state: shown ? talk : null,
     /** Talk was pressed, and it is not known yet whether it starts. */
-    starting: waiting || (run !== null && run.pending && !run.wish),
+    starting: waiting || (run !== null && run.pending && !run.wish && !run.talk),
     /** That press waits for the last talk to close: pressing again gives it up. */
     waiting,
     /** End talk was pressed, and it has not ended yet. */
     ending: run?.wish === "end" && talk !== null,
     /** A talk was left, and its microphone is not off yet. */
-    closing: run?.wish === "leave" && talk !== null,
+    closing: talk !== null && !shown,
     skipping: run?.skipping ?? false,
-    /** The page may go to the talk's chat: it was started here, or ran as the window opened, and
-     *  was not left. Any other shows over whatever is open. */
+    /** It is this page's: it was started here, or ran as the window opened, and was not left. Any
+     *  other shows over whatever is open. */
     follow: run?.follow ?? false,
+    /** And the page may go to its chat now. */
+    goes,
     /** How the last talk ended, once it had listened; until the next one, or `forget`. */
     over,
     /** How many have ended here: each may have left more in its chat than was told. */

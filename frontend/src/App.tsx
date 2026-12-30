@@ -12,7 +12,7 @@ import { SetupPage } from "@/components/SetupView";
 import { TalkElsewhere } from "@/components/TalkStrip";
 import { WelcomeCard } from "@/components/WelcomeCard";
 import { padLines } from "@/notepad";
-import { strings } from "@/strings";
+import { strings, talkStateText } from "@/strings";
 import { initialTheme } from "@/theme";
 import { useDocuments } from "@/useDocuments";
 import { useEvra } from "@/useEvra";
@@ -112,12 +112,13 @@ export default function App() {
   const talkChat = talk.state?.chat_id ?? "";
   const { showTalk, reread } = assistant;
   const openChatId = assistant.open?.chat.id ?? null;
-  const goTo = talk.follow && talkChat !== "" && openChatId === null ? talkChat : null;
+  const goTo = talk.goes && talkChat !== "" && openChatId === null ? talkChat : null;
   if (goTo && page !== "assistant") setPage("assistant");
   useEffect(() => {
     if (goTo) void showTalk(goTo);
   }, [goTo, showTalk]);
   const talkHere = page === "assistant" && (openChatId === null ? talk.follow : openChatId === talkChat || (talk.follow && !talkChat));
+  const main = useRef<HTMLElement>(null);
   const talkElsewhere = talk.state && !talkHere ? (assistant.chats?.find((c) => c.id === talkChat)?.title ?? strings.newChat) : null;
   // Some of a talk may not have been told to a window that was slow or hidden: its chat has it all.
   useEffect(() => {
@@ -237,7 +238,7 @@ export default function App() {
             }}
           />
         </Rail>
-        <main className="flex min-h-0 min-w-0 flex-col">
+        <main ref={main} className="flex min-h-0 min-w-0 flex-col">
           <div className="min-h-0 flex-1">
             {page === "assistant" ? (
               <AssistantView
@@ -321,8 +322,12 @@ export default function App() {
             ) : null}
           </div>
           {talk.state && talkElsewhere !== null && page !== "assistant" && (
-            <TalkElsewhere talk={talk} state={talk.state} title={talkElsewhere} announce className="measure-pad w-full pb-6 short:pb-3" />
+            <TalkElsewhere talk={talk} state={talk.state} title={talkElsewhere} next={() => main.current?.querySelector<HTMLElement>("h1")} className="measure-pad w-full pb-6 short:pb-3" />
           )}
+          {/* always there, so that its first words are read out; the Assistant has its own */}
+          <p aria-live="polite" data-talk-says className="sr-only">
+            {talk.state && talkElsewhere !== null && page !== "assistant" && `${strings.talkStill(talkElsewhere)}. ${talkStateText(talk.state, talk.ending)}`}
+          </p>
         </main>
       </div>
       {welcome && (

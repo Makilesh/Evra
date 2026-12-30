@@ -480,3 +480,157 @@ it("why a talk didn't open is still said when its end is told first", async () =
   await act(async () => reply.answer(refusal));
   expect(said).toEqual(refusal);
 });
+
+// --- A talk that opens after all, once the owner was told it couldn't start ---
+
+/** Talk pressed in `chatId`, and given up: its `talk_start` never answered, or failed. */
+async function gaveUp(how: "unanswered" | "failed", chatId: string | null = "c1") {
+  vi.useFakeTimers();
+  const talk_start = vi.fn(() => never<TalkReply>());
+  if (how === "failed") talk_start.mockImplementationOnce(() => Promise.reject(new Error("bridge")));
+  const page = mounted({ talk_start }, OVER);
+  let said: unknown = "nothing yet";
+  act(() => void page.result.current.start(chatId, true).then((reply) => (said = reply)));
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(said).toEqual({ ok: false });
+  return { ...page, talk_start };
+}
+
+it.each(["unanswered", "failed"] as const)("a talk that couldn't start (%s) and opens later is ended at once", async (how) => {
+  const { api, result, tell } = await gaveUp(how);
+  await tell(OPENING);
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+  expect(result.current.state).toBeNull();
+  expect(result.current.closing).toBe(true);
+  expect(result.current.follow).toBe(false);
+  await tell(talkState());
+  await act(() => vi.advanceTimersByTimeAsync(10_000)); // it won't end
+  expect(result.current.state?.state).toBe("listening");
+  expect(result.current.follow).toBe(false);
+});
+
+it("it is found and ended though nothing tells of it", async () => {
+  const { api, python } = await gaveUp("unanswered");
+  python.state = talkState();
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+});
+
+it.each(["leave", "end"] as const)("a talk that came and went, unanswered, and comes back after %s is ended", async (how) => {
+  const { api, result, tell } = mounted({ talk_start: vi.fn(() => never<TalkReply>()) });
+  act(() => void result.current.start("c1", true));
+  await tell(talkState());
+  await tell(OVER);
+  await act(async () => result.current[how]());
+  expect(api.talk_end).not.toHaveBeenCalled();
+  await tell(talkState());
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+  expect(result.current.closing).toBe(true);
+  expect(result.current.follow).toBe(false);
+});
+
+const BUSY: TalkReply = { ok: false, reason: "busy" };
+
+it.each([
+  ["another chat", "c2", "told first"],
+  ["another chat", "c2", "answered first"],
+  ["the same chat", "c1", "told first"],
+  ["the same chat", "c1", "answered first"],
+] as const)("Talk pressed again in %s (%s, %s): the late talk is ended, and then this one starts", async (_what, chatId, order) => {
+  const { api, result, python, tell, talk_start } = await gaveUp("unanswered");
+  const second = held<TalkReply>();
+  talk_start.mockImplementationOnce(() => second.promise).mockImplementationOnce(async () => {
+    python.state = talkState({ state: "opening", chat_id: chatId, mic: "" });
+    return { ok: true, chat: CHAT };
+  });
+  let said: unknown = "nothing yet";
+  act(() => void result.current.start(chatId, true).then((reply) => (said = reply)));
+  if (order === "told first") {
+    await tell(OPENING);
+    expect(result.current.follow && result.current.state?.chat_id !== chatId).toBe(false);
+  } else python.state = OPENING;
+  await act(async () => second.answer(BUSY));
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+  expect(result.current.closing).toBe(true);
+  expect(result.current.waiting).toBe(true);
+  expect(said).toBe("nothing yet");
+  await tell(OVER);
+  expect(talk_start).toHaveBeenCalledTimes(3);
+  expect(talk_start).toHaveBeenLastCalledWith(chatId, true);
+  await tell(talkState({ chat_id: chatId }));
+  expect(said).toBeNull();
+  expect(result.current.state?.chat_id).toBe(chatId);
+  expect(result.current.follow).toBe(true);
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+});
+
+it("a late talk that opens after the next press was refused is ended too", async () => {
+  const { api, result, tell, talk_start } = await gaveUp("unanswered");
+  talk_start.mockImplementationOnce(async () => BUSY);
+  await act(async () => expect(await result.current.start("c2", true)).toEqual(BUSY));
+  await tell(OPENING);
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+  expect(result.current.closing).toBe(true);
+});
+
+it("the page follows no new chat until it is known whose talk it is", async () => {
+  const { api, result, tell, talk_start } = await gaveUp("unanswered", null);
+  const second = held<TalkReply>();
+  talk_start.mockImplementationOnce(() => second.promise);
+  act(() => void result.current.start(null, true));
+  await tell(talkState({ chat_id: "c9" }));
+  expect(result.current.goes).toBe(false);
+  await act(async () => second.answer({ ok: true, chat: { ...CHAT, id: "c9" } })); // its own
+  expect(result.current.goes).toBe(true);
+  expect(api.talk_end).not.toHaveBeenCalled();
+});
+
+it("a talk that is told of isn't starting, though talk_start hasn't answered", async () => {
+  const { result, tell } = mounted({ talk_start: vi.fn(() => never<TalkReply>()) });
+  act(() => void result.current.start("c1", true));
+  expect(result.current.starting).toBe(true);
+  await tell(talkState());
+  expect(result.current.starting).toBe(false);
+});
+
+it("a talk that ignored one end stays shown when it is left again", async () => {
+  const talk_end = vi.fn(async () => ({ ok: false }));
+  const { result, tell } = mounted({ talk_end });
+  await tell(talkState());
+  await act(async () => result.current.leave());
+  expect(result.current.state?.state).toBe("listening");
+  talk_end.mockResolvedValue({ ok: true });
+  await act(async () => result.current.leave());
+  expect(talk_end).toHaveBeenCalledTimes(2);
+  expect(result.current.state?.state).toBe("listening");
+  expect(result.current.closing).toBe(false);
+  await act(async () => result.current.end());
+  expect(result.current.ending).toBe(true);
+});
+
+it.each([true, false])("a press whose talk starts after all, the late one being over in time, is kept (told first: %s)", async (toldFirst) => {
+  const { api, result, python, tell, talk_start } = await gaveUp("unanswered");
+  const second = held<TalkReply>();
+  talk_start.mockImplementationOnce(() => second.promise);
+  act(() => void result.current.start("c2", true));
+  await tell(OPENING); // the late one, in c1
+  expect(result.current.waiting).toBe(true);
+  await tell(OVER);
+  python.state = talkState({ chat_id: "c2" });
+  if (toldFirst) await tell(python.state);
+  await act(async () => second.answer({ ok: true, chat: { ...CHAT, id: "c2" } }));
+  expect(result.current.state?.chat_id).toBe("c2");
+  expect(result.current.follow).toBe(true);
+  expect(result.current.waiting).toBe(false);
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+  expect(talk_start).toHaveBeenCalledTimes(2);
+});
+
+it("an end taken before the talk was told of is asked again as it opens", async () => {
+  const { api, result, tell } = mounted({ talk_start: vi.fn(() => never<TalkReply>()) });
+  act(() => void result.current.start("c1", true));
+  await act(async () => result.current.leave());
+  expect(api.talk_end).toHaveBeenCalledTimes(1);
+  await tell(OPENING);
+  expect(api.talk_end).toHaveBeenCalledTimes(2);
+});

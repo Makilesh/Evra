@@ -4,7 +4,7 @@ import { MAX_QUESTION } from "@/components/AssistantBox";
 import { CheckIcon } from "@/components/icons";
 import { VoicesDownload } from "@/components/TalkSettings";
 import { cn } from "@/lib/utils";
-import { strings, talkStateText, talkWord } from "@/strings";
+import { strings, talkWord } from "@/strings";
 import type { Talk } from "@/useTalk";
 import { useVoices } from "@/useVoices";
 
@@ -159,20 +159,35 @@ interface TalkElsewhereProps {
   state: TalkState;
   /** Its chat's. */
   title: string;
-  /** The page has no live region that says how it goes. */
-  announce?: boolean;
+  /** What takes the focus when the strip goes and had it. */
+  next: () => HTMLElement | null | undefined;
   className?: string;
 }
 
 // A talk that is not in the chat that is open (it was left, and Python has not ended it): whose it
 // is, what the microphone does, and End talk. The page's own box, and what is typed in it, stay.
-export function TalkElsewhere({ talk, state, title, announce = false, className }: TalkElsewhereProps) {
+export function TalkElsewhere({ talk, state, title, next, className }: TalkElsewhereProps) {
   const { ending, end } = talk;
   const listening = state.state === "listening" && !ending;
   const still = strings.talkStill(title);
+  const strip = useRef<HTMLElement>(null);
+  const goesOn = useRef(next);
+  useLayoutEffect(() => {
+    goesOn.current = next;
+  });
+  useLayoutEffect(() => {
+    const here = strip.current;
+    return () => {
+      if (!here?.contains(document.activeElement)) return;
+      // once it is off the page, and only if nothing else took the focus
+      queueMicrotask(() => {
+        if (document.activeElement === document.body || here.contains(document.activeElement)) goesOn.current()?.focus();
+      });
+    };
+  }, []);
   return (
     <div className={cn("shrink-0 px-[var(--gutter)] pt-3", className)}>
-      <section aria-label={still} data-state={ending ? "ending" : state.state} className="talk-strip talk-elsewhere">
+      <section ref={strip} aria-label={still} data-state={ending ? "ending" : state.state} className="talk-strip talk-elsewhere">
         <Mark key={listening ? "level" : "own"} level={listening} />
         <div className="min-w-0">
           <p title={title} className="truncate text-[13px] leading-5 font-semibold">
@@ -184,11 +199,6 @@ export function TalkElsewhere({ talk, state, title, announce = false, className 
           </p>
         </div>
         <EndTalk ending={ending} onEnd={end} main />
-        {announce && (
-          <p role="status" className="sr-only">
-            {`${still}. ${talkStateText(state, ending)}`}
-          </p>
-        )}
       </section>
     </div>
   );

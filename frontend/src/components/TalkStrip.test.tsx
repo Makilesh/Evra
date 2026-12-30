@@ -259,11 +259,12 @@ it("with no voice on the PC, Talk offers the download and turns nothing on", asy
   const api = await openChat(SETTLED, withTalk({ talk_start }));
   await userEvent.type(field(), "Kept");
   await userEvent.click(talkButton());
-  expect(await screen.findByText("Evra needs its voice first.", { selector: "p:not([role])" })).toBeInTheDocument();
+  const download = await screen.findByRole("button", { name: "Download voices (103 MB)" }); // the row is drawn anew with it
+  expect(screen.getByText("Evra needs its voice first.", { selector: "p:not([role])" })).toBeInTheDocument();
   expect(region()).toHaveTextContent("Evra needs its voice first.");
   noStrip();
   expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
-  await userEvent.click(await screen.findByRole("button", { name: "Download voices (103 MB)" }));
+  await userEvent.click(download);
   expect(api.download_voices).toHaveBeenCalledTimes(1);
   act(() => emit("voice.state", { ...VOICES_MISSING, download: { state: "running", done: 1, total: 10, reason: "" } }));
   expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
@@ -452,7 +453,7 @@ it("its own chat, opened again, has the whole strip back", async () => {
 it.each(LEAVING.slice(3))("a talk left for %s that still runs shows there, and the page stays", async (_what, leave) => {
   const api = await stillTalking(leave);
   expect(document.querySelector(".assistant")).toBeNull();
-  expect(within(elsewhere()).getByRole("status")).toHaveTextContent(`Still talking in "${CHAT.title}". Listening`);
+  expect(document.querySelector("[data-talk-says]")).toHaveTextContent(`Still talking in "${CHAT.title}". Listening`);
   vi.mocked(api.talk_end).mockClear();
   await userEvent.click(within(elsewhere()).getByRole("button", { name: "End talk" }));
   expect(api.talk_end).toHaveBeenCalledTimes(1);
@@ -464,6 +465,35 @@ it("a talk found late never takes the page from the owner", async () => {
   await tell({}); // in c1, and never asked for here
   expect(elsewhere()).toHaveTextContent(`Still talking in "${CHAT.title}"`);
   expect(api.open_chat).not.toHaveBeenCalled();
+});
+
+it("a talk elsewhere that ends takes the focus to the box, or to the page's title", async () => {
+  const api = await stillTalking(LEAVING[0][1]);
+  vi.mocked(api.talk_end).mockResolvedValue({ ok: true });
+  await userEvent.click(within(elsewhere()).getByRole("button", { name: "End talk" }));
+  await tell({ state: "ended", ended: "owner" });
+  expect(field()).toHaveFocus();
+
+  await userEvent.click(screen.getByRole("button", { name: /^Documents/ }));
+  const says = () => document.querySelector("[data-talk-says]");
+  expect(says()).toBeEmptyDOMElement(); // there before its first words
+  const region = says();
+  await tell({});
+  expect(says()).toBe(region);
+  expect(region).toHaveTextContent("Listening");
+  await userEvent.click(within(elsewhere()).getByRole("button", { name: "End talk" }));
+  await tell({ state: "ended", ended: "owner" });
+  expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+
+  await tell({});
+  const add = screen.getByRole("button", { name: /^Add files/ });
+  act(() => add.focus());
+  await tell({ state: "ended", ended: "owner" });
+  expect(add).toHaveFocus(); // the owner was somewhere else
+  await tell({});
+  act(() => add.blur());
+  await tell({ state: "ended", ended: "owner" });
+  expect(document.body).toHaveFocus(); // or nowhere
 });
 
 it("nor from a new chat, or another page", async () => {

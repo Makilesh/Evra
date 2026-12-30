@@ -316,7 +316,7 @@ function Title({ title, onRename }: { title: string; onRename: (title: string) =
   if (!editing) {
     return (
       <div className="flex items-start gap-2">
-        <h1 className={DISPLAY_TITLE}>{keepNumbersWhole(title)}</h1>
+        <h1 tabIndex={-1} className={DISPLAY_TITLE}>{keepNumbersWhole(title)}</h1>
         <button type="button" aria-label={strings.renameMeeting} {...opener} className={RENAME_PENCIL}>
           <PencilIcon />
         </button>

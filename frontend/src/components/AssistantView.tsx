@@ -261,7 +261,7 @@ export function AssistantView({
             {strings.startingOllama}
           </p>
         )}
-        {talk.state && elsewhere && <TalkElsewhere talk={talk} state={talk.state} title={talkElsewhere} />}
+        {talk.state && elsewhere && <TalkElsewhere talk={talk} state={talk.state} title={talkElsewhere} next={() => field.current} />}
         {talk.closing && <p className="shrink-0 px-[var(--gutter)] pt-2 text-[13px] leading-5 text-muted">{strings.talkMicClosing}</p>}
         {talkRefused?.reason === "mic" && !talking && (
           <div className="shrink-0 px-[var(--gutter)] pt-3">

@@ -38,6 +38,9 @@ async function play(seed: number, steps: number) {
   let told: TalkState[] = []; // events that came: one may come again
   let answers: (() => void)[] = [];
   let wanted = false; // the owner's last word on talking
+  let given = false; // since the last press, the owner left or ended it, or was told it couldn't start
+  let presses = 0;
+  let opensLate: (() => void) | null = null; // Python was asked, has its place, and tells nothing yet
   let prompt = false; // calls are answered at once
   const python = (state: TalkState) => {
     truth = state;
@@ -66,8 +69,10 @@ async function play(seed: number, steps: number) {
     }),
     talk_start: vi.fn((chatId: string | null) => {
       expect(wanted, "a microphone nobody asked for").toBe(true);
-      if (truth.state !== "ended") return answered<TalkReply>({ ok: false, reason: "busy" });
-      python(talkState({ state: "opening", chat_id: chatId ?? "", mic: "" }));
+      if (truth.state !== "ended" || opensLate) return answered<TalkReply>({ ok: false, reason: "busy" });
+      const opens = () => python(talkState({ state: "opening", chat_id: chatId ?? "", mic: "" }));
+      if (next() < 0.8) opens();
+      else opensLate = opens;
       return new Promise<TalkReply>((resolve) => {
         start = (reply) => void answered(reply).then(resolve, () => resolve(reply));
       });
@@ -86,15 +91,27 @@ async function play(seed: number, steps: number) {
     start: () => {
       const gives = page().starting;
       if (!page().state) wanted = !gives;
-      void page().start(pick(["c1", "c2", null]), true);
+      if (wanted) given = false;
+      const press = ++presses;
+      void page()
+        .start(pick(["c1", "c2", null]), true)
+        .then((reply) => {
+          if (reply && !reply.reason && press === presses) [wanted, given] = [false, true];
+        });
     },
     end: () => {
       if (page().state || page().starting) wanted = false;
+      given = true;
       page().end();
     },
     leave: () => {
       wanted = false;
+      given = true;
       page().leave();
+    },
+    opens: () => {
+      opensLate?.();
+      opensLate = null;
     },
     goesOn: () => {
       if (truth.state === "ended") return;
@@ -132,6 +149,15 @@ async function play(seed: number, steps: number) {
       answers.splice(0).forEach((answer) => answer());
       await vi.advanceTimersByTimeAsync(20_000); // longer than it waits for any answer
     });
+    // the slowest opens too, after all that was given up
+    await act(async () => doings.opens());
+    if (next() < 0.5) events = []; // and nothing tells of it
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    if (given && truth.state !== "ended") {
+      // or its strip is there again, when the end got lost: the talk "won't end"
+      expect(closing || page().state !== null, "one given up is told to end").toBe(true);
+      expect(page().goes, "and the page stays").toBe(false);
+    }
     // a talk asked for and still opening opens; one told to end does
     if (truth.state === "opening" || closing) await act(async () => doings.goesOn());
     events = []; // lost, all of them
@@ -148,7 +174,7 @@ async function play(seed: number, steps: number) {
       await act(() => vi.advanceTimersByTimeAsync(9_000));
       expect(shown()).toBe(false);
     }
-    expect(page().starting).toBe(false);
+    if (!start) expect(page().starting).toBe(false); // else a held press has just begun
     prompt = false;
     told = [];
   };
@@ -166,7 +192,7 @@ async function play(seed: number, steps: number) {
         if (page().state) expect(page().state?.state).toBe(event.state);
       }
       // nothing of an earlier talk on this one: it is only ending if Python was told so
-      if (truth.state !== "ended" && !closing && wanted) expect(page().closing || page().ending, "ending").toBe(false);
+      if (truth.state !== "ended" && !closing && wanted && !page().waiting) expect(page().closing || page().ending, "ending").toBe(false);
       if (n % 25 === 24) await settle();
     }
   } catch (error) {
