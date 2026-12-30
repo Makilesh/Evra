@@ -58,6 +58,8 @@ class World:
         self.store_result: m.StoreResult = "ok"
         self.limit = limit
         self.hearing = self.carries_on = False  # the owner speaks; straight on from a forced cut
+        self.due: dict[int, float] = {}  # stretches the recogniser has, and their seconds
+        self.wordless = 0.0  # seconds of stretches without words, with no quiet between
         self.forced_at = -1.0  # when speech was last cut for running too long
         self.send(m.Opened(unnamed))
         self.settle()
@@ -70,10 +72,15 @@ class World:
         elif isinstance(event, SpeechEnded):
             self.hearing = False
             self.forced_at = event.at if len(event.segment.pcm) >= 20 * SAMPLE_RATE else -1.0
+        elif isinstance(event, m.Heard):
+            seconds = self.due.pop(event.stretch)
+            self.wordless = self.wordless + seconds if event.text == "" else 0.0
         actions = self.talk.handle(event, self.now)
         self.actions += actions
         for action in actions:
             self._apply(action)
+        if not self.hearing and not self.due:
+            self.wordless = 0.0
         return actions
 
     def settle(self) -> None:
@@ -164,6 +171,7 @@ class World:
                 self.mic_open = self.hearing = False
                 self.back.append(m.MicClosed())
             case m.Transcribe(stretch, segment):
+                self.due[stretch] = len(segment.pcm) / SAMPLE_RATE
                 self.back.append(m.Heard(stretch, self.texts[segment.start_index]))
             case m.Store(turn, text, spoken_ms):
                 assert not self.live(), "two answers under way"
@@ -200,7 +208,8 @@ class World:
                     self.voice.held = True
             case m.Release():
                 full = len(self.rows[max(self.rows)].question) >= self.limit if self.rows else False
-                assert not self.hearing or self.carries_on or full, "let speak over the owner"
+                noise = self.carries_on or self.wordless >= 20.0
+                assert not self.hearing or noise or full, "let speak over the owner"
                 if self.voice is not None:
                     self.voice.held = False
             case m.Cut(reply):

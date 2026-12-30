@@ -26,10 +26,10 @@ from evra.services.assistant import AssistantService
 from evra.services.meetings import MeetingService
 from evra.services.slot import JobSlot
 from evra.services.talk import TalkService
-from evra.store.chats import ChatStore, MemoryChats
+from evra.store.chats import Chat, ChatStore, MemoryChats
 from evra.store.db import connect
 from evra.talk.listen import ListenEvent, SpeechEnded, SpeechStarted
-from evra.talk.messages import Tick
+from evra.talk.messages import Event, Tick
 from evra.talk.session import Parts, TalkSession
 from evra.transcribe.cli import SPEECH_MODELS
 from tests.unit.services.assistant_harness import A19, LLM, NOW
@@ -355,7 +355,7 @@ def ended_with_words_to_come(app: App) -> TalkSession:
     session = app.talk._session
     assert session is not None
     app.talk.end()
-    app.until(lambda: session.ended)
+    app.until(lambda: session._rules.ended)
     app.pass_time(1.6)
     app.until(lambda: not app.talk.running)
     return session
@@ -706,3 +706,71 @@ def test_the_app_makes_its_own_listener_queue_and_recogniser(app: App) -> None:
     assert queue.cut() is True
     queue.shutdown()
     assert talk_module.VAD_ID == "silero-vad"
+
+
+def test_an_unused_chat_that_could_not_be_deleted_is_tried_again(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app.ok()
+    app.talk.end()
+    app.ended()
+    app.until(lambda: app.talk._past[0].done.is_set())
+    refusing = [True]
+
+    def flaky(path: Path) -> sqlite3.Connection:
+        if refusing:
+            refusing.pop()
+            raise sqlite3.OperationalError("database is locked")
+        return connect(path)
+
+    monkeypatch.setattr(talk_module, "connect", flaky)
+    app.ok()
+    assert refusing == []
+    assert len(app.chats()) == 2
+    app.talk.shutdown()
+    assert app.chats() == []
+
+
+@pytest.mark.parametrize("by, reason", [("owner", "ended"), ("recording", "recording")])
+def test_a_talk_that_ended_as_its_chat_was_opened_says_so(
+    app: App, monkeypatch: pytest.MonkeyPatch, by: str, reason: str
+) -> None:
+    chat_for = app.talk._chat_for
+
+    def ended_meanwhile(session: TalkSession, chat_id: str | None) -> tuple[Chat, bool, bool]:
+        found = chat_for(session, chat_id)
+        if by == "recording":
+            assert app.talk.end_for_recording() is True
+        else:
+            assert app.talk.end() == {"ok": True}
+        app.until(lambda: session._rules.ended)
+        return found
+
+    monkeypatch.setattr(app.talk, "_chat_for", ended_meanwhile)
+    assert refusal(app) == reason
+    assert app.ended()["ended"] == by
+    assert not app.mics[0].open
+
+
+def test_an_end_that_is_still_on_its_way_counts_as_the_talk_opens(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(talk_module, "QUIET_S", 0.05)
+    chat_for, go_on = app.talk._chat_for, threading.Event()
+
+    def ending(session: TalkSession, chat_id: str | None) -> tuple[Chat, bool, bool]:
+        step = session._step
+
+        def later(event: Event) -> None:
+            assert go_on.wait(WAIT_S)
+            step(event)
+
+        monkeypatch.setattr(session, "_step", later)
+        assert app.talk.end() == {"ok": True}
+        return chat_for(session, chat_id)
+
+    monkeypatch.setattr(app.talk, "_chat_for", ending)
+    reply = app.talk.start(None, True, "")
+    go_on.set()
+    assert reply == {"ok": False, "reason": "ended"}
+    assert app.ended()["ended"] == "owner"

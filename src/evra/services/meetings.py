@@ -141,7 +141,7 @@ class MeetingService:
         self._slot = slot  # asking's and the Assistant's: a note job waits for it to be free
         self._level_interval = level_interval_s
         self._list_mics = mic_lister
-        self._mics = MicList("", ())  # as last listed
+        self._mics: MicList | None = None  # as last listed
         self._refresh_devices = device_refresher
         # Evra's own voice is quiet while this is held: always taken before the lock below,
         # since it waits for a sample to end. It says whether the voice did go quiet
@@ -221,19 +221,27 @@ class MeetingService:
             return self._payload()
 
     def list_mics(self) -> MicList:
-        """The mics as they are now. Devices are enumerated again only while nothing records, no
-        mic is being checked and no talk has one: re-enumerating closes open streams, so
-        `_mic_opening` keeps the mic of a check, a talk and a Record from opening meanwhile, and
-        the hush keeps Evra's voice from sounding. Should the voice sound on, the list may be a
-        little old: better than freeing its stream. While Windows is busy with a device, it is
-        the list as it last was."""
+        """The mics as they are now. While Windows is busy with a device, the list as it last
+        was; before there is one, they are asked for once more, since an empty list would read as
+        a PC without a microphone."""
+        mics = self._mics_now()
+        if mics is None and self._mics is None:
+            mics = self._mics_now()
+        return mics or self._mics or MicList("", ())
+
+    def _mics_now(self) -> MicList | None:
+        """None while Windows is busy with a device. Devices are enumerated again only while
+        nothing records, no mic is being checked and no talk has one: re-enumerating closes open
+        streams, so `_mic_opening` keeps the mic of a check, a talk and a Record from opening
+        meanwhile, and the hush keeps Evra's voice from sounding. Should the voice sound on, the
+        list may be a little old: better than freeing its stream."""
         with self._hush() as quiet, held_within(self._mic_opening, LIST_WAIT_S) as still:
             # asked before the devices are held: closing a talk's stream needs them
             unused = still and not self._mic_check.running and self._talk().devices_free()
             with held_within(SOUND_DEVICES, LIST_WAIT_S if still else 0) as free:
                 if not (still and free):
                     log.warning("mics_not_listed", error="devices_busy")
-                    return self._mics
+                    return None
                 if unused and not self._check_refused():
                     self._list_devices_again(quiet)
                 self._mics = self._list_mics()

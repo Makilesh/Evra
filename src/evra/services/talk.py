@@ -298,10 +298,10 @@ class TalkService:
     def _open(self, session: TalkSession, chat_id: str | None, mic_name: str) -> dict[str, Any]:
         """Open the microphone, then the chat. From here on the session frees the slot."""
         refused = self._open_mic(session, chat_id, mic_name)
+        if session.ended:  # why it did not open, or as its chat was opened
+            refused = _refused("recording" if session.ended == "recording" else "ended")
         if isinstance(refused, Chat):
             return {"ok": True, "chat": chat_summary(refused, replying=False)}
-        if session.ended:  # that is why it did not open
-            refused = _refused("recording" if session.ended == "recording" else "ended")
         reason = refused["reason"]
         session.end(reason if reason in ("mic", "recording") else "owner")
         session.done.wait(QUIET_S)
@@ -376,7 +376,9 @@ class TalkService:
             in_use = {each.chat_id for each in past if not each.done.is_set()} | {chat_id}
             unused = [each for each in past if each.done.is_set() and each.made not in in_use]
             self._past = [each for each in past if each not in unused]
-        for made in [each.made for each in unused if each.made]:
+        for each in unused:
+            if not (made := each.made):
+                continue
             try:
                 with closing(self._connect()) as conn:
                     found = self._find(conn, made)
@@ -386,6 +388,8 @@ class TalkService:
                             chats.delete(made)
             except sqlite3.Error as exc:
                 log.warning("talk_chat_not_dropped", error=type(exc).__name__)
+                with self._lock:
+                    self._past.append(each)  # tried again at the next start, or the end
 
     def _connect(self) -> sqlite3.Connection:
         return connect(self._paths.db_path)

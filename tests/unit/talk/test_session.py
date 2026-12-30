@@ -390,3 +390,19 @@ def test_no_order_of_events_locks_it_up_or_loses_a_word(tmp_path: Path) -> None:
         asked = " ".join(row.text for row in rig.rows() if row.role == "user")
         assert [words for words in said if words not in asked] == [], f"lost, seed {seed}"
     assert time.monotonic() - started < 20
+
+
+def test_the_end_is_told_before_the_next_talk_can_begin(rig: Rig) -> None:
+    """The next one tells the window through the same teller, as soon as the slot is free."""
+    free = rig.session._on_over
+
+    def over() -> None:
+        rig.teller("next", {})
+        free()
+
+    rig.session._on_over = over
+    rig.open()
+    rig.close()
+    rig.until(lambda: rig.count("next"))
+    told = [payload.get("state", name) for name, payload in rig.events]
+    assert told.index("ended") < told.index("next")

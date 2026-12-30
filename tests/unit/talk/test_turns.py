@@ -61,6 +61,73 @@ def test_every_joining_word_and_filler(word: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        "I think so.",
+        "I don't think so.",
+        "Yes, I hope so.",
+        "I guess so!",
+        "Do that.",
+        "Okay, let's do that.",
+        "I like that.",
+        "I'd love that.",
+        "What is it for?",
+        "What\u2019s this for?",
+        "What's it like?",
+        "Can you turn it on?",
+        "Could you please switch that on?",
+        "Yeah, I am.",
+        "I'll do it then.",
+        "Let's do that then.",
+        "Do you know?",
+        "Do you know what I mean?",
+        "It is late. Do that.",
+    ],
+)
+def test_a_short_sentence_that_is_whole_waits_0_7_s(text: str) -> None:
+    turns = TurnTaker()
+    said(turns, text, 1.0, 3.0)
+    assert turns.ready_at() == pytest.approx(3.7)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I think so",  # no mark: the recogniser itself heard no end
+        "I think so...",
+        "I think so,",
+        "I think that.",
+        "I know that.",
+        "I was hoping to do that.",
+        "When we ship I think so.",
+        "The reason they do that.",
+        "The thing I like that.",
+        "What is the budget for?",
+        "What is it for.",
+        "Can you put it on?",
+        "Can you turn it on.",
+        "Can you send it to?",
+        "I am.",
+        "Yeah, it was.",
+        "Yeah I am.",
+        "And then.",
+        "If it rains then.",
+        "You know.",
+        "Do you know.",
+        "Did you know that?",
+        "I mean?",
+        "Umm.",
+        "Uhm",
+        "We could, erm.",
+    ],
+)
+def test_one_that_may_go_on_still_waits_1_6_s(text: str) -> None:
+    turns = TurnTaker()
+    said(turns, text, 1.0, 3.0)
+    assert turns.ready_at() == pytest.approx(4.6)
+
+
+@pytest.mark.parametrize(
     "text", ["", "I know.", "You mean it.", "Send it to Sam.", "Is it sand?", "That's the plan."]
 )
 def test_a_finished_one(text: str) -> None:

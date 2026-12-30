@@ -77,6 +77,7 @@ SHOW_EVERY_S: Final = 0.1
 # Measured with Silero: speech cut for running too long starts again 0.04 s later, and after a
 # pause 0.7 s later at the soonest
 CARRIES_ON_S: Final = 0.5
+BURSTS_S: Final = 20.0  # of stretches without words, one after another, hold a reply no longer
 OVER_S: Final = 1.5  # an ended talk is over by then, though words may still be stored after it
 FAILURES: Final = 2  # replies in a row
 
@@ -97,6 +98,8 @@ class _Reply:
     turn: _Turn
     held: bool
     begun: bool = False
+    noise_ms: int = 0  # of the stretches without words since the last quiet moment
+    bursts: int = 0  # how many
     asked: bool = False
     text: str = ""
     pieces: Pieces = field(default_factory=Pieces)
@@ -107,6 +110,11 @@ class _Reply:
     helped: bool = False  # its background call was started
     outcome: Outcome = "skipped"  # once it is leaving
     reason: str = ""
+
+    @property
+    def noisy(self) -> bool:
+        """Only a noise goes on like this. One long stretch may still have the owner after it."""
+        return self.bursts > 1 and self.noise_ms >= BURSTS_S * 1000
 
     def spoken_ms(self, now: float) -> int:
         return 0 if self.sounded_at is None else round((now - self.sounded_at) * 1000)
@@ -240,7 +248,7 @@ class Conversation:
         self._carries_on = self._cut_at is not None and at - self._cut_at < CARRIES_ON_S
         self._taker.speech_started(at)
         reply = self._reply
-        if reply is not None and self._may_grow(reply):
+        if reply is not None and self._may_grow(reply) and not reply.noisy:
             reply.held = True
             if reply.begun:  # it may be too late: then its PieceStarted is on the way
                 self._do(Hold())
@@ -269,7 +277,7 @@ class Conversation:
             self._quiet_since = self._now
             self._tell()
         self._words[stretch] = text or ""
-        any_words = False
+        any_words, reply = False, self._reply
         while self._due and self._due[0][0] in self._words:  # the oldest first
             number, spoken_ms = self._due.popleft()
             words = self._words.pop(number).strip()
@@ -277,15 +285,19 @@ class Conversation:
             if words:
                 any_words = True
                 self._spoken_ms += spoken_ms
+            elif reply is not None and text is not None:
+                reply.noise_ms += spoken_ms
+                reply.bursts += 1
         if not any_words:
-            # a noise that runs on and on must not hold the reply back for good
-            noise = text == "" and not self._due and self._hearing and self._carries_on
-            if noise and self._reply is not None:
-                self._let_speak(self._reply)
+            # a noise that runs on and on, or comes in bursts, must not hold the reply for good
+            noise = text == "" and not self._due and self._hearing
+            if noise and reply is not None and (self._carries_on or reply.noisy):
+                self._let_speak(reply)
             return
         self._quiet_since = self._now
-        if self._reply is not None:
-            if self._may_grow(self._reply):
+        if reply is not None:
+            reply.noise_ms = reply.bursts = 0
+            if self._may_grow(reply):
                 self._leave("grown")
         elif self._leaving is None and self._turn is not None:
             self._grow(self._turn)
@@ -519,6 +531,7 @@ class Conversation:
             if self._show_due and now >= self._shown_at + SHOW_EVERY_S:
                 self._show(reply)
             if not self._hearing and not self._due:
+                reply.noise_ms = reply.bursts = 0
                 self._let_speak(reply)
             return
         if self._leaving is not None:

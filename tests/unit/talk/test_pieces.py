@@ -32,6 +32,10 @@ REPLIES = [
     LONG_COMMAS,
     LONG_WORDS,
     UNBROKEN,
+    "Read J. K. Rowling, fig. 2 on p. 14, by Jan. 5 (No. 1, etc.) and Dec. 9. Etc. Yes.",
+    "Open Monday - Friday, 5 - 10 people - maybe - on 3 - and Mon - Tue -- so. 5 -",
+    "Do this now: 1. Call Sam. 2. Email Raj. **Then rest.** 3. Go home 4. Sleep. It is 5. Bye.",
+    "   \n ",
     "**Note.** This is *important*. `code.` Done.",
     "",
 ]
@@ -65,6 +69,16 @@ def test_the_first_piece_is_a_clause_and_then_sentences(reply: str, expected: li
         "Come at 10:30 sharp",
         "We ship v2.0 soon",
         "Sales in the U.S. rose",
+        "It is by J. K. Rowling",
+        "Ask George W. Bush",
+        "Come on Jan. 5 at noon",
+        "We met in Sept. last year",
+        "You are No. 1 here",
+        "Bring cups, plates, etc. and some food",
+        "Bring food (cups, etc.) and drinks",
+        "Look at fig. 2 now",
+        "Read p. 14 first",
+        "Read pp. 3 to 5 first",
         "Well then... who knows",
         "Well then\u2026 who knows",
     ],
@@ -72,6 +86,60 @@ def test_the_first_piece_is_a_clause_and_then_sentences(reply: str, expected: li
 def test_never_cut_inside_these(reply: str) -> None:
     lead = "Right you are."
     assert texts(f"{lead} {reply}.")[1:] == [f" {reply}."]
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ("Say no. Then go.", [" Say no.", " Then go."]),
+        ("It ends in Jan. We wait.", [" It ends in Jan.", " We wait."]),
+        ("Bring cups, etc. Then go.", [" Bring cups, etc.", " Then go."]),
+        ("So do I. Then go.", [" So do I.", " Then go."]),
+        ("It is on page 14. Turn to it.", [" It is on page 14.", " Turn to it."]),
+        ("Look at fig. 2. It shows why.", [" Look at fig. 2.", " It shows why."]),
+        ("We need 2. Then go.", [" We need 2.", " Then go."]),
+        ("It was Jan.\n5 came.", [" It was Jan.", "\n5 came."]),
+    ],
+)
+def test_still_cut_where_a_sentence_ends(reply: str, expected: list[str]) -> None:
+    assert texts(f"Right you are. {reply}")[1:] == expected
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ("Open Monday - Friday, all day. Good.", ["Open Monday - Friday,", " all day.", " Good."]),
+        ("From **May** - June it rains. Good.", ["From **May** - June it rains.", " Good."]),
+        ("It takes 5 - 10 days. Good.", ["It takes 5 - 10 days.", " Good."]),
+        ("It takes 5 \u2013 10 days. Good.", ["It takes 5 \u2013 10 days.", " Good."]),
+        ("It costs $5 - $10 now. Good.", ["It costs $5 - $10 now.", " Good."]),
+        ("We need 10 - that is all. Good.", ["We need 10 -", " that is all.", " Good."]),
+        ("We ship Monday - that is all.", ["We ship Monday -", " that is all."]),
+        ("We ship Monday -- Sam agrees.", ["We ship Monday --", " Sam agrees."]),
+        ("Ask for Sam - Friday is late.", ["Ask for Sam -", " Friday is late."]),
+    ],
+)
+def test_a_spaced_dash_may_be_a_range(reply: str, expected: list[str]) -> None:
+    assert texts(reply) == expected
+
+
+def test_the_numbers_of_a_list_within_a_line_stay_with_their_items() -> None:
+    assert texts("Do this now: 1. Call Sam. 2. Email Raj. 3. Rest.") == [
+        "Do this now:",
+        " 1. Call Sam.",
+        " 2. Email Raj.",
+        " 3. Rest.",
+    ]
+    assert texts("Right you are. Steps: 1. Call Sam 2. Email Raj. Bye.") == [
+        "Right you are.",
+        " Steps: 1. Call Sam 2. Email Raj.",
+        " Bye.",
+    ]
+
+
+@pytest.mark.parametrize("reply", ["", " ", "  \n\n "])
+def test_a_reply_of_only_spaces_gives_no_piece(reply: str) -> None:
+    assert cut(reply) == cut(*reply) == []
 
 
 def test_a_list_and_a_heading_are_cut_at_line_ends() -> None:
@@ -107,7 +175,7 @@ def test_a_cut_waits_for_the_next_word() -> None:
     assert pieces.end() == []
 
 
-@pytest.mark.parametrize("reply", REPLIES)
+@pytest.mark.parametrize("reply", [reply for reply in REPLIES if reply.strip()])
 def test_the_pieces_cover_the_reply(reply: str) -> None:
     pieces = cut(reply)
     assert "".join(piece.text for piece in pieces) == reply

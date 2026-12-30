@@ -6,6 +6,7 @@ speech itself started or ended. A transcript comes later than its speech, in the
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from typing import Final
 
@@ -15,19 +16,41 @@ UNFINISHED_S: Final = 1.6
 _TRAILING_OFF: Final = (",", "-", "\u2013", "\u2014", "...", "\u2026")
 _JOINING: Final = frozenset(
     "and but or so because if when that which with to of for the a an my your in on at is are am "  # noqa: SIM905
-    "was like then um uh er hmm well".split()
+    "was like then um umm uh uhm er erm hmm well".split()
 )
 _FILLER_PHRASES: Final = (["you", "know"], ["i", "mean"])
+# Whole sentences that end in one of those all the same. Only what is clearly finished is here: to
+# answer 0.9 s late is better than to cut the owner off.
+_LEAD: Final = r"(?:(?:yes|yeah|yep|no|okay|ok|right|sure|oh),?\ )?"
+_WHOLE: Final = re.compile(
+    _LEAD
+    + r"""(?:
+      i\ (?:don't\ )?(?:think|hope|guess|believe|suppose)\ so[.!]
+    | (?:please\ |just\ |let's\ )?do\ that[.!]
+    | i(?:'d)?\ (?:really\ )?(?:like|love)\ that[.!]
+    | what(?:'s|\ is|\ are|\ was|\ were)\ (?:it|this|that|these|those|they)\ (?:for|like)\?
+    | (?:can|could|will|would|did)\ you\ (?:please\ )?(?:turn|switch)\ (?:it|this|that|them)\ on\?
+    | (?:yes|yeah|yep),\ i\ am[.!]
+    | (?:i'll|we'll|let's)\ do\ (?:it|this|that)\ then[.!]
+    | do\ you\ know(?:\ what\ i\ mean)?\?
+    )""",
+    re.VERBOSE,
+)
+_SENTENCE_END: Final = re.compile(r"[.!?]\s+")
 _MARKS: Final = ".,;:!?\"'\u201d\u2019)]"
-_TAIL: Final = 40  # characters: more than the last two words need
+_TAIL: Final = 80  # characters: more than the last two words, or a sentence in _WHOLE, need
 
 
 def sounds_unfinished(text: str) -> bool:
     """Whether `text` stops as if more is coming. The recogniser often ends a stretch with a full
-    stop at a mere pause, so the last words count with or without one."""
+    stop at a mere pause, so the last words count with or without one, but for a few short
+    sentences that are whole."""
     tail = text.rstrip()[-_TAIL:]
     if tail.rstrip("\"'\u201d\u2019)] ").endswith(_TRAILING_OFF):
         return True
+    sentence = _SENTENCE_END.split(tail.lower().replace("\u2019", "'"))[-1]
+    if _WHOLE.fullmatch(sentence):
+        return False
     words = [word.strip(_MARKS) for word in tail.lower().split()[-2:]]
     return bool(words) and (words[-1] in _JOINING or words in _FILLER_PHRASES)
 

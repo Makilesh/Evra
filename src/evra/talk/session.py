@@ -143,6 +143,7 @@ class TalkSession:
         self._events: queue.SimpleQueue[c.Event] = queue.SimpleQueue()
         self._gate = threading.Lock()
         self._shut = False  # nothing more is taken from the queue
+        self._end_asked = ""  # why, though the rules may not have it yet
         self._ending = False  # no microphone opens any more
         self._mic_name = ""
         self._began = self._clock()
@@ -172,7 +173,7 @@ class TalkSession:
     @property
     def ended(self) -> str:
         """Why the talk ended, or is ending; "" while it runs."""
-        return self._rules.ended
+        return self._rules.ended or self._end_asked
 
     def state(self) -> dict[str, Any]:
         """The last `talk.state` that was sent, or is on its way."""
@@ -237,6 +238,7 @@ class TalkSession:
         return self._post(c.Skip())
 
     def end(self, reason: c.EndReason) -> bool:
+        self._end_asked = self._end_asked or reason
         return self._post(c.End(reason))
 
     def quiet(self, within_s: float) -> bool:
@@ -510,6 +512,6 @@ class TalkSession:
             return
         self._is_over = True
         payload = self._payload("ended", self._rules.ended or "closing", self._rules.problem)
+        self._parts.emit("talk.state", payload)  # before the next talk can begin, and tell its own
         self._on_over()
-        self._parts.emit("talk.state", payload)
         self._parts.emit("chats.changed", {})

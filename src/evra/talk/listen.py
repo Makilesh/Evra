@@ -149,6 +149,8 @@ class _Listening:
         self._stream = threading.Lock()  # held while the source is opened or closed
         self._source: AudioSource | None = None
         self._thread: threading.Thread | None = None
+        self._closer: threading.Thread | None = None
+        self._halting = threading.Lock()  # guards _closer, for moments
 
     def start(self) -> str:
         vad = self._vad()  # one that can't be made is found out before the microphone opens
@@ -176,11 +178,16 @@ class _Listening:
     def halt(self) -> threading.Thread:
         """Begin to stop. The stream is closed on a thread of its own, given back: Windows may
         still be opening it, or the listener's thread be busy in `on_event`, and neither may
-        hold the caller up."""
+        hold the caller up. One thread is enough however often this is asked: once halted,
+        nothing opens and stays open."""
         self._halt.set()
-        closing = threading.Thread(target=self._close, name="talk-mic-closer", daemon=True)
-        closing.start()
-        return closing
+        with self._halting:
+            if self._closer is None:
+                self._closer = threading.Thread(
+                    target=self._close, name="talk-mic-closer", daemon=True
+                )
+                self._closer.start()
+            return self._closer
 
     def halted(self, closing: threading.Thread, until: float) -> bool:
         """Wait, `until` then at most, and say whether the stream is closed."""

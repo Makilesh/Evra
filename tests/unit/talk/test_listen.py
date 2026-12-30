@@ -778,3 +778,20 @@ def test_the_name_told_is_the_whole_one() -> None:
         )
     finally:
         listener.stop()
+
+
+def test_stops_against_a_close_that_hangs_share_one_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(listen, "STOP_S", 0.02)
+    rig = Rig()
+    closed = threading.Event()
+    before = set(threading.enumerate())
+    rig.mics[0].stop = lambda: closed.wait(WAIT)  # type: ignore[method-assign, return-value, assignment]
+    rig.listener.start("")
+    assert [rig.listener.stop() for _ in range(5)] == [False] * 5
+    waiting = [t for t in set(threading.enumerate()) - before if t.name == "talk-mic-closer"]
+    monkeypatch.setattr(listen, "STOP_S", WAIT)
+    closed.set()
+    assert rig.listener.stop() is True
+    assert len(waiting) == 1

@@ -862,6 +862,30 @@ def _hold_devices(held: threading.Event, let_go: threading.Event) -> None:
         let_go.wait(10)
 
 
+def test_mics_never_listed_are_asked_for_once_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty list would read as a PC without a microphone."""
+    monkeypatch.setattr(meetings, "LIST_WAIT_S", 0.05)
+    found = MicList("Array", ("Array",))
+    held, let_go = threading.Event(), threading.Event()
+    holder = threading.Thread(target=_hold_devices, args=(held, let_go), daemon=True)
+    service, *_ = make(tmp_path, mic_lister=lambda: found, device_refresher=lambda: None)
+    warned: list[str] = []
+
+    def busy(event: str, **_: object) -> None:  # the first try has failed: the device is free
+        if event == "mics_not_listed":
+            warned.append(event)
+            let_go.set()
+            holder.join(10)
+
+    monkeypatch.setattr(meetings.log, "warning", busy, raising=False)
+    holder.start()
+    assert held.wait(10)
+    assert service.list_mics() == found
+    assert warned == ["mics_not_listed"]
+
+
 def test_a_busy_sound_device_keeps_no_one_waiting_for_the_mic_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

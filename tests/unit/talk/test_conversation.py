@@ -128,6 +128,55 @@ def test_a_noise_without_words_does_not_hold_the_reply_for_good(w: World) -> Non
     assert w.sound() is True
 
 
+def noise(w: World, bursts: int) -> None:
+    """Bursts of a second, each told to be empty once the next one has begun."""
+    for _ in range(bursts):
+        w.wait(1.0)
+        w.stop_speaking("", settle=False)
+        w.now += 0.7
+        w.send(SpeechStarted(w.now))
+        w.settle()
+
+
+def test_a_noise_in_bursts_holds_the_reply_for_about_20_s_of_it(w: World) -> None:
+    w.ask("What now?")
+    w.start_speaking()
+    w.model(REPLY, done=True)
+    noise(w, 19)
+    assert w.sound() is False
+    noise(w, 1)
+    assert w.sound() is True
+
+
+def test_a_noise_in_bursts_no_longer_holds_a_reply_that_comes_late(w: World) -> None:
+    w.ask("What now?")
+    w.start_speaking()
+    noise(w, 25)
+    w.model(REPLY)
+    assert w.sound() is True
+
+
+def test_a_quiet_moment_starts_the_count_of_the_noise_again(w: World) -> None:
+    w.ask("What now?")
+    w.start_speaking()
+    noise(w, 15)
+    w.stop_speaking("")
+    w.wait(1.0)
+    w.start_speaking()
+    noise(w, 15)
+    w.model(REPLY, done=True)
+    assert w.sound() is False
+
+
+def test_words_after_a_long_noise_still_join_the_turn(w: World) -> None:
+    w.ask("What now?")
+    w.start_speaking()
+    noise(w, 21)
+    w.stop_speaking("I mean today.")
+    w.wait(2.0)
+    assert [r.question for r in w.rows.values()] == ["What now? I mean today."]
+
+
 @pytest.mark.parametrize("noise_s, gap_s", [(1.0, 0.1), (1.0, 0.7), (20.0, 0.7)])
 def test_evra_does_not_speak_over_the_owner_after_a_noise(
     w: World, noise_s: float, gap_s: float
