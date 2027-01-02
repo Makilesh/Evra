@@ -15,14 +15,16 @@ import structlog
 
 from evra.assistant.compose import NOT_HEARD, Turn, compose, newest_turns, summary_data, whole_turns
 from evra.assistant.general import GENERAL_SAMPLING, general_user, source_lines
+from evra.assistant.reply import Outcome
 from evra.constants import APP_NAME
 from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_part
 from evra.llm.provider import LlmProvider
 from evra.notes.context import as_data
 from evra.store.chats import Message
+from evra.talk.look import LOOKING as LOOKING_HERE
 from evra.web.gather import Source
-from evra.web.marker import MARK, Opening
+from evra.web.marker import LOOK, MARK, Opening
 
 log = structlog.get_logger(__name__)
 
@@ -39,8 +41,17 @@ _WEB_ON = (
     " plans, a sum, or how something works."
 )
 _WEB_OFF = "You cannot search the web: when they need fresher facts than you have, say so."
+# and in a talk in My meetings
+_LOOK_ON = (
+    "You can look things up in their meetings and documents. When they ask what was said,"
+    " promised, decided or written there, or about a person or work you could only know from there,"
+    f" your whole reply is {LOOK} and then the question in full, with names in place of she, it or"
+    f" that, as in: {LOOK} What did Priya agree about the date? Never say what is in their meetings"
+    " unless it is in this conversation already, and never say that you can't see them. Not for an"
+    " opinion, an idea, advice, their plans as they tell you them, or what anyone could know."
+)
 # How the search went, after the sources in A27's last message
-Found = Literal["found", "last", "nothing", "held_back", "no_search"]
+Found = Literal["found", "last", "nothing", "held_back", "no_search", "not_there"]
 _FOUND: Final[dict[Found, str]] = {
     "found": (
         "(You searched the web for this: the sources are above. Answer from them in one or two"
@@ -61,6 +72,11 @@ _FOUND: Final[dict[Found, str]] = {
         "(You did not search the web for this: the search would have held a name or a number from"
         " their meetings, and those never leave this PC. Say so in one sentence, and ask them to"
         " name what to search for.)"
+    ),
+    "not_there": (
+        "(You looked, and their meetings and documents hold nothing on this. If it is about"
+        " something only they could know, say that you couldn't find it. Otherwise answer from what"
+        " you know, in one to three short spoken sentences.)"
     ),
     "no_search": "(There is nothing to search the web for here: answer from what you know.)",
 }
@@ -107,7 +123,9 @@ class PartnerResult:
     tokens_out: int
     seconds: float
     cut: bool  # ended at TALK_TOKENS, mid-reply; not the message state `cut` (the owner did that)
-    asked: bool = False  # for a web search, in place of a reply
+    asked: bool = False  # for a web search or a lookup, in place of a reply
+    question: str = ""  # the one to look up, in full
+    looked: Outcome | None = None  # what My meetings gave, for the page
     web: dict[str, Any] | None = None  # what it was looked up with, for the page
 
 
@@ -115,19 +133,21 @@ def partner_turns(messages: Sequence[Message], after: int) -> list[Turn]:
     """What the partner reads of the chat after its `whole` summary's `upto` (`whole_turns`). An
     answer still being made is left out with its question: the caller gives that as `reply`'s
     `said`."""
-    return [  # without LOOKING, which the model would say again in place of searching
-        Turn(turn.question, turn.answer.removeprefix(LOOKING.strip()).strip() or NOT_HEARD)
-        for turn, _ in whole_turns(messages, after)
-    ]
+    turns: list[Turn] = []
+    for turn, _ in whole_turns(messages, after):
+        said = turn.answer
+        for begun in (LOOKING, LOOKING_HERE):  # which it would say again in place of asking
+            said = said.removeprefix(begun.strip()).strip()
+        turns.append(Turn(turn.question, said or NOT_HEARD))
+    return turns
 
 
-def partner_system(summary: str, *, web: bool = False) -> str:
+def partner_system(summary: str, *, web: bool = False, look: bool = False) -> str:
     """A27, filled: the system message every spoken reply shares, and, with no summary, the
     fold's (`fold`). It has no clock, so Ollama reuses it and the turns after it from one
     minute to the next."""
-    return load_part("a27_talk").render(
-        name=APP_NAME, summary=summary_data(summary), web=_WEB_ON if web else _WEB_OFF
-    )
+    able = _LOOK_ON if look else _WEB_ON if web else _WEB_OFF
+    return load_part("a27_talk").render(name=APP_NAME, summary=summary_data(summary), web=able)
 
 
 def asks_for_an_answer(said: str) -> bool:
@@ -147,6 +167,8 @@ def _last_message(
     said: str,
     now: datetime,
     web: bool,
+    look: bool,
+    must_look: bool,
     sources: Sequence[Source],
     found: Found | None,
     in_full: str,
@@ -158,8 +180,11 @@ def _last_message(
     message = general_user(as_data(" ".join(said.split())), now)
     if found is not None:
         return "\n".join([message, *source_lines(sources, in_full), "", _FOUND[found]])
-    if asks_for_an_answer(said):
-        message += "\n\n" + load_part("a27_talk_answer_web" if web else "a27_talk_answer").text
+    if must_look or asks_for_an_answer(said):
+        note = "a27_talk_answer_web" if web else "a27_talk_answer"
+        if look:
+            note = "a27_talk_must_look" if must_look else "a27_talk_answer_look"
+        message += "\n\n" + load_part(note).text
     return message
 
 
@@ -174,6 +199,8 @@ def reply(
     on_delta: Callable[[str], None],
     cancel: Cancel,
     web: bool = False,
+    look: bool = False,
+    must_look: bool = False,
     sources: Sequence[Source] = (),
     found: Found | None = None,
     in_full: str = "",
@@ -183,17 +210,20 @@ def reply(
     (`newest_turns`): the caller folds old ones, a step at a time (`compose.due_fold`).
     A plain question gets a note to answer it and stop (`asks_for_an_answer`).
     With `web` the reply can be a wish to search (`asked`, with no text); `sources` and `found`
-    are then given to a second call. LlmCancelled and other LlmErrors pass through."""
+    are then given to a second call. With `look` (a talk in My meetings) it can ask for a lookup
+    instead, with its `question`; `must_look` tells it to. LlmCancelled and other
+    LlmErrors pass through."""
     messages = compose(
-        partner_system(summary, web=web),
+        partner_system(summary, web=web, look=look),
         newest_turns(turns),
-        _last_message(said, now, web, sources, found, in_full),
+        _last_message(said, now, web, look, must_look, sources, found, in_full),
     ).messages
     started = time.perf_counter()
     written: list[str] = []
     tokens_in = tokens_out = 0
     cut = False
-    opening = Opening()
+    marks = web or look
+    opening = Opening(LOOK, question=True) if look else Opening()
     stream = provider.chat_stream(
         model,
         messages,
@@ -205,16 +235,16 @@ def reply(
     try:
         for chunk in stream:
             written_text = chunk.text.replace(_STRAY, "")
-            text = opening.feed(written_text) if web else written_text
+            text = opening.feed(written_text) if marks else written_text
             if text:
                 written.append(text)
                 on_delta(text)
-            if opening.asked or (opening.marked and found is None):
+            if not look and (opening.asked or (opening.marked and found is None)):
                 break  # shortcut: Ollama's token counts come at the end, so this call counts none
             cut = cut or chunk.truncated
             if chunk.done:
                 tokens_in, tokens_out = chunk.tokens_in, chunk.tokens_out
-        if web and (held := opening.end()):
+        if marks and (held := opening.end()):
             written.append(held)
             on_delta(held)
     finally:
@@ -226,8 +256,9 @@ def reply(
     if web and found is None and not "".join(written).strip():
         asked = asked or asks_for_an_answer(said)  # Gemma wrote nothing, as it does now and then
     result = PartnerResult(
-        "".join(written), tokens_in, tokens_out, time.perf_counter() - started, cut, asked
-    )
+        "".join(written), tokens_in, tokens_out, time.perf_counter() - started, cut, asked,
+        " ".join(opening.rest.split()),
+    )  # fmt: skip
     log.info(
         "partner_replied",
         cut=result.cut,

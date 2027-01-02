@@ -31,14 +31,16 @@ from evra.assistant.views import chat_summary
 from evra.audio.vad import silero_vad
 from evra.capture.sources import CaptureError
 from evra.config import LlmSettings, Settings
+from evra.documents.search import DocumentSearch
 from evra.llm.provider import LlmProvider
 from evra.modelstore import is_ready, load_catalog
+from evra.notes.semantic import Embedder
 from evra.paths import AppPaths
 from evra.services.assistant_reply import KEPT
 from evra.services.meetings import Emit
 from evra.services.slot import JobSlot
 from evra.speech.player import Player
-from evra.store.chats import Chat, Chats, ChatStore, MemoryChats
+from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats
 from evra.store.db import connect
 from evra.talk.keeper import Keeper
 from evra.talk.listen import Listener, ListenEvent
@@ -91,6 +93,8 @@ class TalkService:
         voice: TalkVoice,
         provider_factory: Callable[[LlmSettings], LlmProvider],
         web: Callable[[], WebSources | None] = lambda: None,  # None while Web answers is off
+        embedder: Callable[[LlmProvider, str], Embedder | None] = lambda provider, model: None,
+        documents: Callable[[], DocumentSearch | None] = lambda: None,
         microphone: Callable[[Callable[[ListenEvent], None]], Microphone] | None = None,
         recogniser: Callable[[], Recogniser] | None = None,
         player: Callable[[], Player] = Player,
@@ -112,6 +116,8 @@ class TalkService:
         self._synthesizer = voice
         self._provider_factory = provider_factory
         self._web = web
+        self._embedder, self._documents = embedder, documents
+        self._mode: ChatMode = "general"  # the running talk's switch
         self._microphone = microphone or self._listener
         self._recogniser = recogniser or (lambda: AsrClient.for_models(paths.models_dir))
         self._player = player
@@ -125,14 +131,21 @@ class TalkService:
 
     # --- what the window asks ------------------------------------------------------------------
 
-    def start(self, chat_id: object, save: object, mic_name: str) -> dict[str, Any]:
+    def start(
+        self, chat_id: object, save: object, mic_name: str, mode: object = None
+    ) -> dict[str, Any]:
         """Begin a talk in a chat, or in a new one (`chat_id` None, kept unless `save` is False),
-        on this microphone ("" = Windows' default). Returns once it listens."""
+        on this microphone ("" = Windows' default). `mode`: the side the owner picked by hand;
+        None for the one in Settings. Returns once it listens."""
         if not isinstance(save, bool) or not (chat_id is None or isinstance(chat_id, str)):
+            return _refused("invalid")
+        if mode not in (None, "general", "meetings"):
             return _refused("invalid")
         taken = self._take()
         if taken is not None:
             return taken
+        picked: ChatMode = "meetings" if mode == "meetings" else "general"
+        self._mode = self._settings().talk.starts_in if mode is None else picked
         try:
             refused = self._not_ready(chat_id)
             session = None if refused else self._new_session(chat_id, save)
@@ -151,6 +164,18 @@ class TalkService:
             return _refused("invalid")
         return self._tell(lambda session: session.say(typed))
 
+    def set_mode(self, mode: object) -> dict[str, Any]:
+        """The switch, moved during a talk: from the next answer on."""
+        if mode not in ("general", "meetings"):
+            return _refused("invalid")
+
+        def switch(session: TalkSession) -> bool:
+            self._mode = "meetings" if mode == "meetings" else "general"
+            session.switched()
+            return True
+
+        return self._tell(switch)
+
     def skip(self) -> dict[str, Any]:
         """Cut Evra off while it thinks or speaks, and listen again."""
         return self._tell(lambda session: session.skip())
@@ -166,7 +191,7 @@ class TalkService:
             return session.state()
         return {
             "state": "ended", "chat_id": "", "mic": "", "ended": "", "problem": "",
-            "searching": False, "seconds": 0,
+            "searching": False, "mode": "general", "seconds": 0,
         }  # fmt: skip
 
     # --- what the rest of the app asks -----------------------------------------------------------
@@ -263,6 +288,7 @@ class TalkService:
             memory=memory,
             model=lambda: self._settings().llm.model,
             emit=self._emit,
+            mode=lambda: self._mode,
         )
         keeper.chat_id = chat_id or ""
 
@@ -277,6 +303,9 @@ class TalkService:
             now=self._now,
             renamed=renamed,
             web=self._web,
+            mode=lambda: self._mode,
+            embedder=self._embedder,
+            documents=self._documents,
         )
         parts = Parts(
             microphone=self._microphone,
@@ -288,6 +317,7 @@ class TalkService:
             keeper=keeper,
             emit=self._emit,
             clock=self._clock,
+            mode=lambda: self._mode,
         )
         session = TalkSession(parts, on_over=self._over)
         with self._lock:

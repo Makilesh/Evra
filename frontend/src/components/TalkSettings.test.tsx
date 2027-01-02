@@ -223,16 +223,11 @@ describe("choosing a voice", () => {
     expect(names).toEqual(["Play Voice 1", "Play Voice 2", "Play Voice 3", "Play Voice 4"]);
   });
 
-  it("starts Talk in General for now, and says why not in My meetings", async () => {
+  it("starts Talk in General, or in My meetings when that is chosen", async () => {
     const { api, row } = await open(VOICES);
-    const group = within(row.getByRole("radiogroup", { name: "Talk starts in" }));
-    const meetings = group.getByRole("radio", { name: "My meetings" });
-    expect(group.getByRole("radio", { name: "General" })).toBeChecked();
-    expect(meetings).toBeDisabled();
-    expect(meetings).toHaveAccessibleDescription("A talk can't use your meetings yet.");
-    expect(row.getByText("A talk can't use your meetings yet.")).toBeVisible();
-    await userEvent.click(meetings);
-    expect(api.set_talk_starts_in).not.toHaveBeenCalled();
+    expect(row.getByRole("radio", { name: "General" })).toBeChecked();
+    await userEvent.click(row.getByRole("radio", { name: "My meetings" }));
+    expect(api.set_talk_starts_in).toHaveBeenCalledWith("meetings");
   });
 
   it("goes back to General when My meetings was chosen before", async () => {

@@ -1,7 +1,6 @@
-import { type CSSProperties, type KeyboardEvent, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { onEvent, type TalkState } from "@/bridge";
-import { MAX_QUESTION } from "@/components/AssistantBox";
-import { CheckIcon } from "@/components/icons";
+import { type CSSProperties, type KeyboardEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ChatMode, onEvent, type TalkState } from "@/bridge";
+import { MAX_QUESTION, ModeSwitch } from "@/components/AssistantBox";
 import { VoicesDownload } from "@/components/TalkSettings";
 import { cn } from "@/lib/utils";
 import { strings, talkWord } from "@/strings";
@@ -36,15 +35,15 @@ interface TalkStripProps {
   onDraft: (draft: string) => void;
   /** False when the words were not taken: they are back in the field. */
   onSay: (text: string) => Promise<boolean>;
-  /** The box was on My meetings, which a talk can't use yet. */
-  fromMeetings: boolean;
+  /** The switch was moved: the next answer goes by it. */
+  onMode: (mode: ChatMode) => void;
 }
 
 // A talk, in the box's place: the mark and the state's word with what the microphone does, the
 // switch, then a field to type in instead and the buttons. It is dark only while it listens. Esc
 // cuts Evra off while it thinks or speaks, from anywhere in the window, unless something nearer
 // takes it (an open menu or panel, a title being renamed).
-export function TalkStrip({ talk, state, field, draft, onDraft, onSay, fromMeetings }: TalkStripProps) {
+export function TalkStrip({ talk, state, field, draft, onDraft, onSay, onMode }: TalkStripProps) {
   const [notSent, setNotSent] = useState(false);
   const { ending, skipping, skip, end } = talk;
   const listening = state.state === "listening" && !ending;
@@ -89,11 +88,9 @@ export function TalkStrip({ talk, state, field, draft, onDraft, onSay, fromMeeti
             {micLine(state, ending)}
           </p>
         </div>
-        <TalkSwitch />
-        {(state.problem || fromMeetings) && !ending && (
-          <p className={cn("col-span-full -mt-1 text-[13px] leading-5", !state.problem && "text-[var(--strip-muted)]")}>
-            {state.problem ? strings.talkProblems[state.problem] : strings.talkInGeneral}
-          </p>
+        <TalkSwitch mode={state.mode} onMode={onMode} />
+        {state.problem && !ending && (
+          <p className="col-span-full -mt-1 text-[13px] leading-5">{strings.talkProblems[state.problem]}</p>
         )}
         <div className="col-span-full flex items-end gap-2.5">
           <textarea
@@ -233,38 +230,15 @@ function Mark({ level }: { level: boolean }) {
   );
 }
 
-/** The box's switch as a talk has it for now: General, and My meetings saying why not. */
-function TalkSwitch() {
-  const why = useId();
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
-    event.preventDefault(); // the arrows reach My meetings, to hear why, and choose nothing
-    const sides = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
-    sides.find((side) => side !== document.activeElement)?.focus();
-  }
-  const side = "inline-flex items-center gap-1.5 rounded-md px-2.5 text-[13px] leading-5 font-semibold whitespace-nowrap";
+/** The box's switch, in the strip's colours. */
+function TalkSwitch({ mode, onMode }: { mode: ChatMode; onMode: (mode: ChatMode) => void }) {
   return (
-    <div role="radiogroup" aria-label={strings.askIn} onKeyDown={onKeyDown} className="talk-switch talk-soft inline-flex h-9 gap-0.5 rounded-[10px] p-1">
-      <button
-        type="button"
-        role="radio"
-        aria-checked={false}
-        aria-disabled="true"
-        aria-describedby={why}
-        title={strings.talkNotMeetings}
-        tabIndex={-1}
-        className={cn(side, "cursor-not-allowed text-[var(--strip-quiet)]")}
-      >
-        {strings.myMeetings}
-      </button>
-      <button type="button" role="radio" aria-checked={true} tabIndex={0} className={cn(side, "talk-main")}>
-        <CheckIcon className="-ml-0.5" />
-        {strings.general}
-      </button>
-      <span id={why} hidden>
-        {strings.talkNotMeetings}
-      </span>
-    </div>
+    <ModeSwitch
+      mode={mode}
+      onMode={onMode}
+      className="talk-switch talk-soft h-9"
+      side={(chosen) => cn("rounded-md", chosen ? "talk-main" : "text-[var(--strip-muted)]")}
+    />
   );
 }
 

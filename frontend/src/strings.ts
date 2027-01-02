@@ -461,7 +461,7 @@ export const strings = {
     thinking: "Thinking",
     speaking: "Speaking",
   } as Record<Exclude<TalkState["state"], "ended">, string>,
-  talkSearching: "Searching the web",
+  talkSearching: { web: "Searching the web", meetings: "Looking in your meetings" },
   talkEndingWord: "Ending",
   talkMicOpening: "Turning the microphone on",
   talkMicOn: (mic: string) => (mic ? `Microphone on: ${mic}` : "Microphone on"),
@@ -474,8 +474,6 @@ export const strings = {
     not_caught: `${APP} didn't catch that. Say it again, or type it.`,
   } as Record<Exclude<TalkState["problem"], "">, string>,
   /** On the strip's My meetings, in Settings, and as a line when the box was on it. */
-  talkNotMeetings: "A talk can't use your meetings yet.",
-  talkInGeneral: "This talk is in General: it can't use your meetings yet.",
   typeInstead: "Type instead",
   typeInsteadPlaceholder: "Type instead…",
   talkNotSent: "That wasn't sent. Press Enter to try again.",
@@ -831,7 +829,7 @@ function searchText({ tool, text }: { tool: string; text: string }): string {
 
 /** The word for how a talk goes. */
 export function talkWord({ state, searching }: Pick<TalkState, "state" | "searching">, ending: boolean): string {
-  if (searching && !ending) return strings.talkSearching;
+  if (searching && !ending) return strings.talkSearching[searching];
   return ending || state === "ended" ? strings.talkEndingWord : strings.talkWords[state];
 }
 

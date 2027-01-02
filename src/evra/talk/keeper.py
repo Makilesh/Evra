@@ -18,7 +18,7 @@ import structlog
 from evra.assistant.title import first_title
 from evra.assistant.views import message_view
 from evra.llm.prompt_files import load_part
-from evra.store.chats import Chat, Chats, ChatStore, MemoryChats, Message
+from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message
 from evra.store.db import writing
 from evra.talk.messages import Finish, Grow, Show, Store, StoreResult
 
@@ -48,12 +48,14 @@ class Keeper:
         model: Callable[[], str],
         emit: Callable[[str, Mapping[str, Any]], object],
         sleep: Callable[[float], None] = time.sleep,
+        mode: Callable[[], ChatMode] = lambda: "general",  # a new chat's
     ) -> None:
         self._connect = connect
         self._memory = memory
         self._model = model
         self._emit = emit
         self._sleep = sleep
+        self._mode = mode
         self._turns: dict[int, _Kept] = {}  # those not finished
         self._live: dict[str, Any] | None = None  # the answer being given, as last shown
         self._making = threading.Lock()  # held while the chat is made, never in a transaction
@@ -72,7 +74,7 @@ class Keeper:
         with self._making:
             if self._new is None:
                 with closing(self._connect()) as conn:
-                    self._new = self._chats(conn).create(mode="general", title=NEW_TITLE)
+                    self._new = self._chats(conn).create(mode=self._mode(), title=NEW_TITLE)
                 self.untitled = True
                 self.chat_id = self.made = self._new.id
             return self._new
@@ -124,6 +126,15 @@ class Keeper:
             }
             if result.web is not None:
                 fields["answer"] = result.web
+            if (looked := result.looked) is not None:  # its points stand, also when cut off
+                fields |= {
+                    "mode": "meetings",
+                    "kind": looked.kind,
+                    "answer": looked.answer,
+                    "coverage": looked.coverage,
+                    "dropped": looked.dropped,
+                    "meeting_ids": looked.meeting_ids,
+                }
 
         def write(conn: sqlite3.Connection, chats: Chats) -> StoreResult:
             self._catch_up(kept, chats)
@@ -135,6 +146,7 @@ class Keeper:
             self._tell_turn(kept)
         self._live = None
         if result_of != "gone":
+            fields.pop("meeting_ids", None)  # the store's own, not the message's
             self._tell_answer(dataclasses.replace(answer, **fields))
 
     def abandon(self) -> None:

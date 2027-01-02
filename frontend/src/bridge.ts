@@ -758,8 +758,10 @@ export interface TalkState {
   /** What went wrong in the latest turn: nothing to play the voice on, the voice itself, or words
    *  that were not made out. */
   problem: "" | "no_speaker" | "voice" | "not_caught";
-  /** Evra searches the web for the answer under way. */
-  searching: boolean;
+  /** Where Evra looks things up for the answer under way; false when it doesn't. */
+  searching: false | "web" | "meetings";
+  /** The switch: where the next answer comes from. */
+  mode: ChatMode;
   /** Since the microphone opened. */
   seconds: number;
 }
@@ -903,9 +905,12 @@ export interface EvraApi {
   stop_voice(): Promise<VoiceReply>;
   set_voice(voiceId: string): Promise<VoiceReply>;
   set_talk_starts_in(where: TalkStart): Promise<VoiceReply>;
-  /** Turns the microphone on, in a chat or a new one (`chatId` null, kept unless `save` is false).
+  /** Turns the microphone on, in a chat or a new one (`chatId` null, kept unless `save` is false),
+   *  on the side the owner picked by hand (`mode`) or the one in Settings (null).
    *  Answers once it listens, or with why not. Only ever called for the owner's press on Talk. */
-  talk_start(chatId: string | null, save: boolean): Promise<TalkReply>;
+  talk_start(chatId: string | null, save: boolean, mode: ChatMode | null): Promise<TalkReply>;
+  /** Moves the switch of the talk under way. */
+  talk_mode(mode: ChatMode): Promise<AssistantOk>;
   /** Typed instead of spoken: one more turn, answered aloud. */
   talk_say(text: string): Promise<AssistantOk>;
   /** Cuts the answer off, and listens again. */

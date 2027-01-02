@@ -88,6 +88,7 @@ class Message:
 
 MESSAGE_FIELDS = frozenset(
     {
+        "mode",
         "state",
         "kind",
         "text",

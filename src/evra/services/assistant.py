@@ -541,7 +541,7 @@ class AssistantService:
             memory=memory,
             llm=self._llm,
             provider_factory=self._provider_factory,
-            embedder=self._embedder_for,
+            embedder=self.embedder_for,
             now=self._now,
             emit=self._emit,
             recording_busy=self._recording_busy,
@@ -560,7 +560,7 @@ class AssistantService:
                 self._running = None
         self._slot.release()
 
-    def _embedder_for(self, provider: LlmProvider, model: str) -> Embedder:
+    def embedder_for(self, provider: LlmProvider, model: str) -> Embedder:
         """One embedder for the session, made again when the embedding model changes."""
         with self._lock:
             if self._embedder is None or self._embedder[0] != model:

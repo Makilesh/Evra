@@ -1,6 +1,6 @@
 import pytest
 
-from evra.web.marker import Opening
+from evra.web.marker import LOOK, Opening
 
 
 @pytest.mark.parametrize(
@@ -26,3 +26,19 @@ def test_the_mark_alone_asks_and_anything_else_is_shown(
     opening = Opening()
     assert "".join([*(opening.feed(chunk) for chunk in chunks), opening.end()]) == shown
     assert opening.asked is asked
+
+
+@pytest.mark.parametrize(
+    ("chunks", "shown", "rest"),
+    [
+        (["[look] What did ", "Priya agree?"], "", " What did Priya agree?"),
+        (["[lo", "ok", "]"], "", ""),
+        (["Hmm. [loo", "k] Who pays?"], "Hmm. ", " Who pays?"),
+        (["[1] No."], "[1] No.", ""),
+    ],
+)
+def test_a_lookup_comes_with_its_question(chunks: list[str], shown: str, rest: str) -> None:
+    opening = Opening(LOOK, question=True)
+    got = "".join([*(opening.feed(chunk) for chunk in chunks), opening.end()])
+    assert (got.strip(), opening.rest) == (shown.strip(), rest)
+    assert opening.asked is ("k]" in "".join(chunks))

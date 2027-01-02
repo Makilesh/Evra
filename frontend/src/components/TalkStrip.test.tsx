@@ -59,7 +59,7 @@ it("only the owner's press on Talk starts one, and the strip takes the box's pla
   noStrip();
   talkButton().focus();
   await userEvent.keyboard("{Enter}");
-  expect(api.talk_start).toHaveBeenCalledWith("c1", true);
+  expect(api.talk_start).toHaveBeenCalledWith("c1", true, null);
   await tell({ state: "opening", mic: "" });
   expect(within(strip()).getByText("Starting")).toBeInTheDocument();
   expect(within(strip()).getByText("Turning the microphone on")).toBeInTheDocument();
@@ -90,21 +90,29 @@ it("each state has its word, its line and its buttons, and only listening is dar
   expect(region()).toHaveTextContent(/^Speaking$/);
 });
 
-it("General is chosen, and My meetings says why it can't be", async () => {
-  await talking();
-  const meetings = within(strip()).getByRole("radio", { name: "My meetings" });
-  expect(within(strip()).getByRole("radio", { name: "General" })).toBeChecked();
-  expect(meetings).toHaveAttribute("aria-disabled", "true");
-  expect(meetings).toHaveAttribute("title", "A talk can't use your meetings yet.");
-  expect(meetings).toHaveAccessibleDescription("A talk can't use your meetings yet.");
-  await userEvent.click(meetings);
-  expect(within(strip()).getByRole("radio", { name: "General" })).toBeChecked();
-  expect(strip()).not.toHaveTextContent("This talk is in General");
+it("the switch moves a talk to My meetings and back, and the box keeps the side", async () => {
+  const api = await talking();
+  const side = (name: string) => within(strip()).getByRole("radio", { name });
+  expect(side("General")).toBeChecked();
+  await userEvent.click(side("My meetings"));
+  expect(api.talk_mode).toHaveBeenCalledWith("meetings");
+  await tell({ mode: "meetings" });
+  expect(side("My meetings")).toBeChecked();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(api.talk_mode).toHaveBeenLastCalledWith("general");
 });
 
-it("says that it talks in General when the box was on My meetings", async () => {
-  await talking({}, { ...SETTLED, chat: { ...CHAT, mode: "meetings" } });
-  expect(strip()).toHaveTextContent("This talk is in General: it can't use your meetings yet.");
+it("a talk starts where Settings say, unless the box's switch was moved by hand", async () => {
+  const api = await openChat(SETTLED, withTalk());
+  await userEvent.click(screen.getByRole("radio", { name: "My meetings" }));
+  await userEvent.click(talkButton());
+  expect(api.talk_start).toHaveBeenCalledWith("c1", true, "meetings");
+});
+
+it("says that it looks in the meetings", async () => {
+  await talking();
+  await tell({ state: "thinking", searching: "meetings", mode: "meetings" });
+  expect(strip()).toHaveTextContent("Looking in your meetings");
 });
 
 it("says what went wrong in a turn, and that is read out", async () => {
@@ -118,10 +126,10 @@ it("says what went wrong in a turn, and that is read out", async () => {
 
 it("says that it searches the web, while it thinks and while it speaks", async () => {
   await talking();
-  await tell({ state: "thinking", searching: true });
+  await tell({ state: "thinking", searching: "web" });
   expect(strip()).toHaveTextContent("Searching the web");
   expect(region()).toHaveTextContent("Searching the web");
-  await tell({ state: "speaking", searching: true });
+  await tell({ state: "speaking", searching: "web" });
   expect(strip()).toHaveTextContent("Searching the web");
   await tell({ state: "speaking", searching: false });
   expect(strip()).not.toHaveTextContent("Searching the web");
@@ -305,7 +313,7 @@ it("a new chat's talk moves the page to it, and the words typed before stay", as
   await userEvent.type(field(), "Half a thought");
   await userEvent.click(screen.getByRole("checkbox", { name: "Don't save this chat" }));
   await userEvent.click(talkButton());
-  expect(api.talk_start).toHaveBeenCalledWith(null, false);
+  expect(api.talk_start).toHaveBeenCalledWith(null, false, null);
   await tell({ state: "opening", chat_id: "", mic: "" });
   expect(typeInstead()).toHaveValue("Half a thought");
   const shown = strip();
@@ -412,7 +420,7 @@ it("Talk pressed while the last one closes says Starting, and a second press giv
   expect(talkButton()).toBeInTheDocument();
   await userEvent.click(talkButton());
   await tell({ state: "ended", ended: "owner" });
-  await waitFor(() => expect(api.talk_start).toHaveBeenCalledWith("c2", true));
+  await waitFor(() => expect(api.talk_start).toHaveBeenCalledWith("c2", true, null));
   expect(api.talk_start).toHaveBeenCalledTimes(1);
 });
 

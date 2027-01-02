@@ -298,7 +298,7 @@ def _details(
     own_kinds = [kinds[c] for c in cited if c in kinds] if kinds else []
     for title in (*own_titles, *own_kinds):  # a date is something a document says, not its name
         have_names |= {word for word in _facts(title)[1] if not is_date_word(word)}
-    missing_numbers = _claim_numbers(text, own_titles) - have_numbers
+    missing_numbers = claim_numbers(text, own_titles) - have_numbers
     missing_names = _names(text, vocabulary) - have_names - vocabulary.people
     contexts = _number_contexts(text)
     for extra in _nearby(cited, aliases, utterance_text, nearby, near_prefix):
@@ -374,7 +374,7 @@ def _title_numbers(text: str, words: Sequence[str], titles: Sequence[str]) -> se
     return named
 
 
-def _claim_numbers(text: str, titles: Sequence[str] = ()) -> set[str]:
+def claim_numbers(text: str, titles: Sequence[str] = ()) -> set[str]:
     """The numbers a claim must find in what it cites, without those that only name one of the
     cited `titles`. A title's digits are never read, so written numbers are always needed."""
     numbers = {_norm_number(n) for n in _NUMBER.findall(_expand_thousands(text))}

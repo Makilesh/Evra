@@ -44,7 +44,7 @@ NOT_FOUND = "(nothing was found in the meetings)"
 REMOVED = "(that answer was removed)"
 _UNFINISHED = ("asking", "streaming")
 _UNHEARD_STATES = ("skipped", "failed", "stopped")
-_LIST_NOUNS = {
+LIST_NOUNS = {
     "promises": ("promise", "promises"),
     "decisions": ("decision", "decisions"),
     "open_questions": ("open question", "open questions"),
@@ -187,7 +187,7 @@ def _dates_phrase(first: str | None, last: str | None) -> str:
 def _list_text(entry: dict[str, Any]) -> str:
     count = int(entry.get("count") or 0)
     what = str(entry.get("what", ""))
-    one, many = _LIST_NOUNS.get(what, (what, what))
+    one, many = LIST_NOUNS.get(what, (what, what))
     noun = one if count == 1 else many
     if what == "promises":
         noun = f"{'overdue' if entry.get('overdue') else 'open'} {noun}"
@@ -266,7 +266,9 @@ def whole_turns(messages: Sequence[Message], after: int) -> list[tuple[Turn, int
         elif final.state == "removed":
             answer = REMOVED
         else:
-            answer = answer_text(final).strip() or NOT_HEARD
+            # of a lookup in a talk, the words said
+            said = final.text if final.spoken_ms is not None else ""
+            answer = (said or answer_text(final)).strip() or NOT_HEARD
         turns.append((Turn(question.text, answer), final.position))
     return turns
 

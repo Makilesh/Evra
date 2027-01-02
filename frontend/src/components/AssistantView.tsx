@@ -146,7 +146,7 @@ export function AssistantView({
   async function startTalk() {
     setRefused(null);
     setNoTalk(null);
-    const reply = await talk.start(chatId, !dontSave);
+    const reply = await talk.start(chatId, !dontSave, picked);
     if (!reply) return;
     // words typed while it opened may have made a chat of their own
     if (reply.reason === "ended" || reply.reason === "recording") void assistant.refreshChats();
@@ -282,7 +282,10 @@ export function AssistantView({
                 draft={draft}
                 onDraft={setDraft}
                 onSay={(text) => say(text, setDraft)}
-                fromMeetings={mode === "meetings"}
+                onMode={(next) => {
+                  setPicked(next); // the box keeps it after the talk
+                  talk.setMode(next);
+                }}
               />
             ) : held ? null : onSetUp ? (
               <NoModel text={strings.assistantNoModel} onSetUp={onSetUp} className="shrink-0 px-[var(--gutter)] pt-3 pb-6" />

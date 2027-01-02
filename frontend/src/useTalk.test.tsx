@@ -78,7 +78,7 @@ it("shows what is told before talk_start answers", async () => {
   expect(result.current.starting).toBe(false);
   expect(result.current.state?.state).toBe("thinking");
   expect(api.talk_start).toHaveBeenCalledTimes(1);
-  expect(api.talk_start).toHaveBeenCalledWith(null, false);
+  expect(api.talk_start).toHaveBeenCalledWith(null, false, null);
 });
 
 it("asks for the state once a talk has started, in case no event came", async () => {
@@ -277,7 +277,7 @@ it("Talk pressed while the last talk closes is held, and starts once that is ove
   expect(result.current.starting).toBe(true);
   expect(api.talk_start).not.toHaveBeenCalled();
   await tell(OVER);
-  await waitFor(() => expect(api.talk_start).toHaveBeenCalledWith("c2", false));
+  await waitFor(() => expect(api.talk_start).toHaveBeenCalledWith("c2", false, null));
 });
 
 it.each(["start", "leave", "end"] as const)("a held press is given up by %s", async (how) => {
@@ -556,7 +556,7 @@ it.each([
   expect(said).toBe("nothing yet");
   await tell(OVER);
   expect(talk_start).toHaveBeenCalledTimes(3);
-  expect(talk_start).toHaveBeenLastCalledWith(chatId, true);
+  expect(talk_start).toHaveBeenLastCalledWith(chatId, true, null);
   await tell(talkState({ chat_id: chatId }));
   expect(said).toBeNull();
   expect(result.current.state?.chat_id).toBe(chatId);

@@ -9,6 +9,7 @@ import pytest
 import structlog
 
 from evra.assistant.compose import due_fold
+from evra.assistant.reply import Outcome
 from evra.config import LlmSettings
 from evra.llm.cancel import Cancel
 from evra.llm.provider import ChatChunk, ChatMessage, LlmCancelled, LlmUnavailable
@@ -16,9 +17,10 @@ from evra.logging_setup import CONTENT_KEYS
 from evra.store.chats import ChatStore
 from evra.store.db import connect
 from evra.store.migrate import migrate
+from evra.store.people import PersonStore
 from evra.talk.messages import Background
 from evra.talk.mind import NOT_FOUND, PartnerMind
-from evra.talk.partner import LOOKING, TALK_TOKENS, partner_system
+from evra.talk.partner import LOOKING, TALK_TOKENS, PartnerResult, partner_system
 from tests.unit.assistant.test_reply_web import FakeWeb, web_plan
 from tests.unit.notes.fakes import FakeProvider
 from tests.unit.services.assistant_harness import A19, NOW
@@ -223,7 +225,7 @@ def test_the_log_says_which_call_ended(rig: Rig) -> None:
 
 def on_the_web(rig: Rig, replies: list[Any], plans: list[str]) -> tuple[FakeProvider, FakeWeb]:
     provider, web = FakeProvider(plans, streams=replies), FakeWeb()
-    rig.mind._web = lambda: web  # type: ignore[assignment, return-value]
+    rig.mind._web_answers = lambda: web  # type: ignore[assignment, return-value]
     rig.mind._provider_factory = lambda settings: provider
     return provider, web
 
@@ -290,3 +292,144 @@ def test_a_blank_reply_to_a_plain_question_is_searched_for(rig: Rig) -> None:
     rig.add("What is an okapi?", None)
     result = rig.mind.answer(rig.chat, "What is an okapi?", lambda t: None, lambda: None, Cancel())
     assert len(web.plans) == 1 and result.text == LOOKING + "A giraffe."
+
+
+def in_meetings(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, streams: list[Any], **outcome: Any
+) -> tuple[FakeProvider, list[str]]:
+    """The rig's talk in My meetings, whose lookup gives `outcome`; the questions looked up."""
+    provider, asked = FakeProvider([], streams=streams), list[str]()
+
+    def run(deps: Any, chat: Any, history: Any, request: Any, **_: Any) -> Outcome:
+        assert deps.web is None and request.mode == "meetings"
+        asked.append(request.text)
+        fields: dict[str, Any] = {
+            "state": "answered", "kind": "topic", "text": "", "answer": None, "coverage": None,
+            "action": None, "reason": None, "meeting_ids": ("m1",), "model": "m",
+            "prompt_version": "", "tokens_in": 1, "tokens_out": 1, "cached_tokens": 0,
+            "seconds": 0.1, "dropped": 0, **outcome,
+        }  # fmt: skip
+        return Outcome(**fields)
+
+    monkeypatch.setattr("evra.talk.mind.run_reply", run)
+    rig.mind._provider_factory = lambda settings: provider  # type: ignore[assignment, return-value]
+    rig.mind._mode = lambda: "meetings"
+    with closing(connect(rig.db)) as conn:
+        PersonStore(conn).find_or_create("Priya")
+    return provider, asked
+
+
+POINTS = {
+    "points": [
+        {"text": "Priya agreed to move the launch to 14 October."},
+        {"text": "The press hears first."},
+    ]
+}
+
+
+def said(rig: Rig, words: str) -> tuple[PartnerResult, list[str], int]:
+    rig.add(words, None)
+    told: list[str] = []
+    looks: list[bool] = []
+    result = rig.mind.answer(rig.chat, words, told.append, lambda: looks.append(True), Cancel())
+    assert "".join(told) == result.text
+    return result, told, len(looks)
+
+
+def test_a_lookup_says_that_it_looks_then_only_what_was_found(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider, asked = in_meetings(
+        rig,
+        monkeypatch,
+        ["[look] What did Priya agree about the launch?", "Priya moved the launch to 14 October."],
+        answer=POINTS,
+    )
+    result, told, looks = said(rig, "And what about her?")
+    assert asked == ["What did Priya agree about the launch?"] and looks == 1
+    assert told == ["Let me look. ", "Priya moved the launch to 14 October."]
+    assert result.looked is not None and result.looked.meeting_ids == ("m1",)
+    assert "14 October" in provider.stream_calls[1][0][1].content  # the points, and no chat
+
+
+@pytest.mark.parametrize("wrong", ["Arjun moved it to 14 October.", "It moved to 15 October.", ""])
+def test_words_that_name_what_was_not_found_are_not_said(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, wrong: str
+) -> None:
+    with closing(connect(rig.db)) as conn:
+        PersonStore(conn).find_or_create("Arjun")
+    in_meetings(rig, monkeypatch, ["[look] When is it?", wrong], answer=POINTS)
+    result, _, _ = said(rig, "When is the launch?")
+    assert result.text == (
+        "Let me look. Priya agreed to move the launch to 14 October. The press hears first."
+    )
+
+
+def test_a_question_about_someone_known_is_looked_up_whatever_the_model_says(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, asked = in_meetings(rig, monkeypatch, ["She said yes."], state="not_found")
+    result, _, _ = said(rig, "What did Priya say?")
+    assert asked == ["What did Priya say?"]
+    assert result.text == "Let me look. I couldn't find that in your meetings."
+
+
+def test_thinking_aloud_is_answered_with_no_lookup(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, asked = in_meetings(rig, monkeypatch, ["Why now?"])
+    result, _, looks = said(rig, "I might change jobs.")
+    assert (result.text, result.looked, asked, looks) == ("Why now?", None, [], 0)
+
+
+def test_what_is_not_for_the_meetings_is_answered_by_the_partner(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    in_meetings(rig, monkeypatch, ["[look] What is an okapi?", "A giraffe."], kind="general")
+    result, _, _ = said(rig, "What is an okapi?")
+    assert result.text == "Let me look. A giraffe." and result.looked is None
+
+
+def test_a_lookup_that_was_stopped_says_nothing_more(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    in_meetings(rig, monkeypatch, ["[look] Who?"], state="stopped", reason="talk")
+    rig.add("Who?", None)
+    cancel = Cancel()
+    with pytest.raises(LlmCancelled):
+        rig.mind.answer(rig.chat, "Who?", lambda t: None, lambda: cancel.set("talk"), cancel)
+
+
+def test_the_web_stays_shut_in_my_meetings(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, web = on_the_web(rig, [], [])
+    provider, _ = in_meetings(rig, monkeypatch, ["[web]"])
+    result, _, _ = said(rig, "I wonder about the weather.")
+    assert web.plans == [] and "[look]" in provider.stream_calls[0][0][0].content
+    assert result.web is None
+
+
+def test_not_knowing_is_never_said_before_looking(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unsure = ["I don't ", "know how long it lasted, as I have no records of the outage."]
+    _, asked = in_meetings(
+        rig,
+        monkeypatch,
+        [
+            [*(ChatChunk(text) for text in unsure), ChatChunk("", done=True)],
+            "[look] How long did the outage last?",
+        ],
+        answer={"points": [{"text": "The outage lasted 47 minutes."}]},
+    )
+    result, told, _ = said(rig, "Remind me how long it lasted.")
+    assert asked == ["How long did the outage last?"]
+    assert told == ["Let me look. ", "The outage lasted 47 minutes."]  # one short point: no A28
+    assert result.looked is not None
+
+
+@pytest.mark.parametrize("reply", ["Thirty.", "It is a switch in the code that turns a part on."])
+def test_a_plain_answer_with_no_lookup_is_said_whole(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, reply: str
+) -> None:
+    in_meetings(rig, monkeypatch, [reply])
+    assert said(rig, "Explain what a feature flag is.")[0].text == reply

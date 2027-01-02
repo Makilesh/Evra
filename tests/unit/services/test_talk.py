@@ -443,7 +443,7 @@ def test_calls_with_no_talk_or_nothing_to_say_are_refused(app: App) -> None:
     assert app.talk.say("Hi") == app.talk.skip() == app.talk.end() == unknown
     assert app.talk.state() == {
         "state": "ended", "chat_id": "", "mic": "", "ended": "", "problem": "",
-        "searching": False, "seconds": 0,
+        "searching": False, "mode": "general", "seconds": 0,
     }  # fmt: skip
     app.ok()
     for text in ("", "  ", 3, None, "x" * 2001):
@@ -790,3 +790,17 @@ def test_a_recogniser_that_does_not_load_refuses_the_talk_that_opens(app: App) -
     held.go_on.set()
     starting.join(WAIT_S)
     assert replies == ["recogniser"]
+
+
+def test_a_talk_starts_where_settings_say_and_its_switch_can_be_moved(app: App) -> None:
+    app.meetings.change_settings(
+        lambda s: s.model_copy(update={"talk": s.talk.model_copy(update={"starts_in": "meetings"})})
+    )
+    assert app.talk.start(None, True, "")["chat"]["mode"] == "meetings"
+    assert app.talk.state()["mode"] == "meetings"
+    assert app.talk.set_mode("general") == {"ok": True}
+    assert not app.talk.set_mode("web")["ok"]
+    app.until(lambda: app.talk.state()["mode"] == "general")
+    app.talk.end()
+    app.until(lambda: not app.talk.running)
+    assert app.talk.start(None, True, "", "general")["chat"]["mode"] == "general"  # picked by hand

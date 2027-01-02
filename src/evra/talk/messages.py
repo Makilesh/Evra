@@ -67,7 +67,7 @@ class ReplyText:
 
 @dataclass(frozen=True)
 class Searching:
-    """The web is searched for `reply`, until more of its text comes."""
+    """The web is searched for `reply`, or the meetings, until more of its text comes."""
 
     reply: int
 
@@ -249,7 +249,7 @@ class StopBackground:
 class Tell:
     state: State
     problem: Problem
-    searching: bool = False  # the web, for the reply under way
+    searching: bool = False  # the web or the meetings, for the reply under way
 
 
 @dataclass(frozen=True)

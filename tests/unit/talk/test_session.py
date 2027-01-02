@@ -65,7 +65,7 @@ def test_the_window_hears_a_turn_in_order(rig: Rig) -> None:
     states = [p["state"] for p in rig.told("talk.state")]
     assert states == ["opening", "listening", "thinking", "speaking", "listening"]
     assert set(rig.told("talk.state")[-1]) == {
-        "state", "chat_id", "mic", "ended", "problem", "searching", "seconds",
+        "state", "chat_id", "mic", "ended", "problem", "searching", "mode", "seconds",
     }  # fmt: skip
 
 

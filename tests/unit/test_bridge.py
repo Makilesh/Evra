@@ -196,6 +196,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "stop_voice",
         "stop_voice_download",
         "talk_end",
+        "talk_mode",
         "talk_say",
         "talk_skip",
         "talk_start",
@@ -886,8 +887,13 @@ class StubTalk:
         self.calls.append(call)
         return {"ok": True}
 
-    def start(self, chat_id: object, save: object, mic_name: str) -> dict[str, Any]:
-        return self._did("start", chat_id, save, mic_name)
+    def start(
+        self, chat_id: object, save: object, mic_name: str, mode: object = None
+    ) -> dict[str, Any]:
+        return self._did("start", chat_id, save, mic_name, mode)
+
+    def set_mode(self, mode: object) -> dict[str, Any]:
+        return self._did("mode", mode)
 
     def say(self, text: object) -> dict[str, Any]:
         return self._did("say", text)
@@ -905,7 +911,8 @@ class StubTalk:
 def test_talk_calls_go_to_the_talk_service_and_bad_input_is_refused(tmp_path: Path) -> None:
     talk = StubTalk()
     api, _ = _api(tmp_path, talk=talk)
-    assert api.talk_start(None) == api.talk_start("c1", False) == {"ok": True}
+    assert api.talk_start(None) == api.talk_start("c1", False, "meetings") == {"ok": True}
+    assert api.talk_mode("general") == {"ok": True}
     assert api.talk_say("Hi") == api.talk_skip() == api.talk_end() == {"ok": True}
     assert api.talk_state() == {"state": "ended"}
     invalid = {"ok": False, "reason": "invalid"}
@@ -913,8 +920,9 @@ def test_talk_calls_go_to_the_talk_service_and_bad_input_is_refused(tmp_path: Pa
     assert api.talk_say(None) == invalid  # type: ignore[arg-type]
     mic = StubControl().mic_name
     assert talk.calls == [
-        ("start", None, True, mic),
-        ("start", "c1", False, mic),
+        ("start", None, True, mic, None),
+        ("start", "c1", False, mic, "meetings"),
+        ("mode", "general"),
         ("say", "Hi"),
         ("skip",),
         ("end",),

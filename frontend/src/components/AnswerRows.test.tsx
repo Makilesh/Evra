@@ -673,3 +673,13 @@ it.each([
   await openChat(meetingsChat(question, answered({ id: "a1", state: "not_found", coverage })));
   expect(within(exchange(question.text)).getByText(line)).toBeInTheDocument();
 });
+
+it("a talk's lookup shows the words said, then its points, also when it was cut off", async () => {
+  const points = [{ text: "Launch moves to October 14.", meetings: [], lines: [] }];
+  const text = "Let me look. It's the fourteenth.";
+  await openChat({ chat: CHAT, meter: null, messages: [QUESTION, answered({ id: "a1", coverage: NOTES, text, points, spoken: true, state: "cut" })] });
+  const answer = exchange(QUESTION.text);
+  expect(within(answer).getByText(text)).toBeInTheDocument();
+  expect(within(answer).getByText("Launch moves to October 14.")).toBeInTheDocument();
+  expect(within(answer).getByText("Cut off")).toBeInTheDocument();
+});

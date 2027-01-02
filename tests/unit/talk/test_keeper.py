@@ -8,11 +8,15 @@ from typing import Any
 
 import pytest
 
+from evra.assistant.lookup import carried_private, conversation
+from evra.assistant.reply import Outcome
 from evra.store.chats import ChatStore, Message
 from evra.store.db import connect
+from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate
 from evra.talk.keeper import TRIES, Keeper
 from evra.talk.messages import Finish, Grow, Store
+from evra.talk.partner import PartnerResult, partner_turns
 
 
 class Rig:
@@ -84,3 +88,32 @@ def test_words_added_when_it_refused_are_stored_with_the_answer(
     assert answer.state == "answered"
     turns = [payload for name, payload in rig.events if name == "talk.turn"]
     assert turns[-1]["question"]["text"] == "What now? Today."  # the window hears of it too
+
+
+@pytest.mark.parametrize("state", ["answered", "cut"])
+def test_a_lookup_keeps_the_words_said_and_the_points_found(rig: Rig, state: Any) -> None:
+    with closing(connect(rig.db)) as conn:
+        meeting = MeetingStore(conn).create_meeting(
+            title="Weekly", mode="one_on_one", situation="call_headphones", template="one_on_one"
+        )
+    point = {"text": "Zorblatt pays 41,500.", "meeting_ids": [meeting], "utterance_ids": []}
+    found = Outcome(
+        state="answered", kind="topic", text="", answer={"points": [point]}, coverage=None,
+        action=None, reason=None, meeting_ids=(meeting,), model="m", prompt_version="",
+        tokens_in=1, tokens_out=1, cached_tokens=0, seconds=0.1, dropped=0,
+    )  # fmt: skip
+    rig.keeper.store(Store(1, "Who pays?", 900))
+    words = "Let me look. Zorblatt does."
+    result = PartnerResult(words, 1, 1, 0.1, False, looked=found)
+    rig.keeper.finish(Finish(1, state, words, result=result, spoken_ms=900))
+    _, answer = rig.rows()
+    assert (answer.mode, answer.state, answer.text) == ("meetings", state, words)
+    view = rig.events[-1][1]["message"]
+    assert view["text"] == words and view["points"][0]["meetings"][0]["title"] == "Weekly"
+    # the partner reads the words; the writer of a web search neither these nor the points
+    assert partner_turns(rig.rows(), -1)[0].answer == "Zorblatt does."
+    with closing(connect(rig.db)) as conn:
+        chat = ChatStore(conn).get(rig.chat)
+        private = carried_private(rig.rows(), chat)
+        assert "zorblatt" in private and "41500" in private
+        assert "Zorblatt" not in str(conversation(rig.rows()))

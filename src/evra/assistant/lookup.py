@@ -120,7 +120,8 @@ def _from_meetings(messages: Sequence[Message], chat: Chat) -> set[str]:
     answers, gone = [], False
     for message in messages:
         if message.role != "user" and (message.mode == "meetings" or gone):
-            answers.append(answer_text(message))
+            # the words a talk said, and the points under them, also of an answer cut off
+            answers += [message.text, answer_text(dataclasses.replace(message, state="answered"))]
         gone = gone or message.state == "removed"
     if gone:
         answers.append(chat.summaries["whole"].text)

@@ -6,7 +6,7 @@
 // long as a talk is about, and nothing waits for an answer without end.
 // It lives as long as the window, and only `start` ever turns the microphone on.
 import { useEffect, useState } from "react";
-import { getApi, onEvent, type TalkReply, type TalkState } from "@/bridge";
+import { type ChatMode, getApi, onEvent, type TalkReply, type TalkState } from "@/bridge";
 
 /** Between two looks at a talk that goes on by itself. */
 const LOOK_MS = 2_000;
@@ -58,6 +58,8 @@ interface Run {
   madeWay: boolean;
   /** Whether a new chat is to be kept. */
   save: boolean;
+  /** The side the owner picked by hand; null for the one in Settings. */
+  mode: ChatMode | null;
   /** Looks that found none, while `talk_start` has not answered. */
   blanks: number;
   /** It has been told of. */
@@ -71,6 +73,8 @@ interface Run {
 interface Press {
   chatId: string | null;
   save: boolean;
+  /** The side the owner picked by hand; null for the one in Settings. */
+  mode: ChatMode | null;
   answer: (reply: Promise<TalkReply | null> | null) => void;
   answered: Promise<TalkReply | null>;
 }
@@ -129,12 +133,12 @@ function following(draw: (view: View) => void) {
     draw(view);
   }
 
-  function begun(pending: boolean, chatId: string | null = null, save = true): Run {
+  function begun(pending: boolean, chatId: string | null = null, save = true, mode: ChatMode | null = null): Run {
     const older = pending ? late : null;
     late = null;
     run = {
       chatId, older, talk: null, pending, unanswered: pending, giveUp: () => {}, follow: pending || !looked, once: false, wish: "", asked: "",
-      ignored: false, madeWay: false, save, asking: 0, looks: 0, blanks: 0, opened: false, listened: false, skipping: false,
+      ignored: false, madeWay: false, save, mode, asking: 0, looks: 0, blanks: 0, opened: false, listened: false, skipping: false,
     };
     lookLater();
     return run;
@@ -159,12 +163,12 @@ function following(draw: (view: View) => void) {
   }
 
   /** Holds a press on Talk until the talk that runs is over. */
-  function hold(chatId: string | null, save: boolean): Promise<TalkReply | null> {
+  function hold(chatId: string | null, save: boolean, mode: ChatMode | null): Promise<TalkReply | null> {
     let answer: Press["answer"] = () => {};
     const answered = new Promise<TalkReply | null>((resolve) => {
       answer = resolve;
     });
-    press = { chatId, save, answer, answered };
+    press = { chatId, save, mode, answer, answered };
     return answered;
   }
 
@@ -180,7 +184,7 @@ function following(draw: (view: View) => void) {
     if (now.wish) return;
     unwanted(now);
     now.madeWay = true;
-    if (!press) void hold(now.chatId, now.save);
+    if (!press) void hold(now.chatId, now.save, now.mode);
     void askEnd(now);
   }
 
@@ -207,7 +211,7 @@ function following(draw: (view: View) => void) {
     lookLater();
     const next = press;
     press = null;
-    next?.answer(begin(next.chatId, next.save));
+    next?.answer(begin(next.chatId, next.save, next.mode));
   }
 
   /** Wait no longer for `talk_start`. */
@@ -359,8 +363,8 @@ function following(draw: (view: View) => void) {
     if (news) void look(); // or the last word of one that is over
   }
 
-  async function begin(chatId: string | null, save: boolean): Promise<TalkReply | null> {
-    const now = begun(true, chatId, save);
+  async function begin(chatId: string | null, save: boolean, mode: ChatMode | null = null): Promise<TalkReply | null> {
+    const now = begun(true, chatId, save, mode);
     over = null;
     changed();
     const givenUp = new Promise<undefined>((resolve) => {
@@ -369,7 +373,7 @@ function following(draw: (view: View) => void) {
     let reply: TalkReply | null = null; // null: it could not be asked, so whether it runs is looked up
     for (;;) {
       const asked = getApi()
-        .then((api) => api.talk_start(chatId, save))
+        .then((api) => api.talk_start(chatId, save, mode))
         .catch(() => null);
       const came = await Promise.race([asked, givenUp]);
       if (came === undefined) {
@@ -402,7 +406,7 @@ function following(draw: (view: View) => void) {
     if (now === run && reply && !reply.ok && now.older && now.talk) makeWay(now);
     if (now === run && reply?.ok && !read && !now.talk) {
       const id = reply.chat?.id ?? chatId ?? "";
-      settle({ state: "listening", chat_id: id, mic: "", ended: "", problem: "", searching: false, seconds: 0 });
+      settle({ state: "listening", chat_id: id, mic: "", ended: "", problem: "", searching: false, mode: mode ?? "general", seconds: 0 });
     }
     const held = now.madeWay ? (press?.answered ?? Promise.resolve(null)) : null;
     if (reply) now.unanswered = false;
@@ -417,19 +421,19 @@ function following(draw: (view: View) => void) {
   /** The owner pressed Talk. Null once it runs, or when the press was given up; else Python's
    *  refusal. Pressed while the last talk closes, it waits for that; pressed again, it no longer
    *  does. */
-  async function start(chatId: string | null, save: boolean): Promise<TalkReply | null> {
+  async function start(chatId: string | null, save: boolean, mode: ChatMode | null = null): Promise<TalkReply | null> {
     if (press) {
       giveUpPress();
       changed();
       return null;
     }
-    if (!run) return begin(chatId, save);
+    if (!run) return begin(chatId, save, mode);
     if (shows(run)) return null;
     if (!run.wish) {
       run.once = true;
       return null;
     }
-    const answered = hold(chatId, save);
+    const answered = hold(chatId, save, mode);
     changed();
     return answered;
   }
@@ -492,6 +496,13 @@ function following(draw: (view: View) => void) {
     }
   }
 
+  /** The switch: it moves once Python has taken it, as its next state says. */
+  function setMode(mode: ChatMode) {
+    void getApi()
+      .then((api) => api.talk_mode(mode))
+      .catch(() => undefined);
+  }
+
   /** The line about the last talk's end has had its time. */
   function forget() {
     over = null;
@@ -515,7 +526,7 @@ function following(draw: (view: View) => void) {
     };
   }
 
-  return { watch, start, end, leave, skip, say, forget };
+  return { watch, start, end, leave, skip, say, setMode, forget };
 }
 
 export function useTalk() {

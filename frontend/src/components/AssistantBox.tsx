@@ -204,7 +204,17 @@ export function AssistantBox({
 }
 
 /** My meetings or General, as a radio group in a band well; the arrow keys move between them. */
-function ModeSwitch({ mode, onMode }: { mode: ChatMode; onMode: (mode: ChatMode) => void }) {
+export function ModeSwitch({
+  mode,
+  onMode,
+  className = "h-10 bg-band [grid-area:switch]",
+  side: colours = (chosen) => cn("rounded-lg", chosen ? "bg-band-deep text-ink" : "text-muted hover:text-ink"),
+}: {
+  mode: ChatMode;
+  onMode: (mode: ChatMode) => void;
+  className?: string;
+  side?: (chosen: boolean) => string;
+}) {
   const sides: [ChatMode, string][] = [
     ["meetings", strings.myMeetings],
     ["general", strings.general],
@@ -221,7 +231,7 @@ function ModeSwitch({ mode, onMode }: { mode: ChatMode; onMode: (mode: ChatMode)
       role="radiogroup"
       aria-label={strings.askIn}
       onKeyDown={onKeyDown}
-      className="inline-flex h-10 gap-0.5 justify-self-start rounded-[10px] bg-band p-1 [grid-area:switch]"
+      className={cn("inline-flex gap-0.5 justify-self-start rounded-[10px] p-1", className)}
     >
       {sides.map(([side, label]) => (
         <button
@@ -233,8 +243,8 @@ function ModeSwitch({ mode, onMode }: { mode: ChatMode; onMode: (mode: ChatMode)
           tabIndex={mode === side ? 0 : -1}
           onClick={() => onMode(side)}
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-lg px-2.5 text-[13px] leading-5 font-semibold whitespace-nowrap transition-colors",
-            mode === side ? "bg-band-deep text-ink" : "text-muted hover:text-ink",
+            "inline-flex items-center gap-1.5 px-2.5 text-[13px] leading-5 font-semibold whitespace-nowrap transition-colors",
+            colours(mode === side),
           )}
         >
           {mode === side && <CheckIcon className="-ml-0.5" />}

@@ -167,7 +167,7 @@ export const VOICES_MISSING: VoiceState = { ...VOICES, ready: false, download_mb
 
 /** A talk in chat c1, listening, unless `fields` say otherwise. */
 export function talkState(fields: Partial<TalkState> = {}): TalkState {
-  return { state: "listening", chat_id: "c1", mic: "Headset (Jabra)", ended: "", problem: "", searching: false, seconds: 0, ...fields };
+  return { state: "listening", chat_id: "c1", mic: "Headset (Jabra)", ended: "", problem: "", searching: false, mode: "general", seconds: 0, ...fields };
 }
 
 export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
@@ -260,6 +260,7 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     set_talk_starts_in: vi.fn(async () => ({ ok: true })),
     // It listens at once: how it goes from there comes as events.
     talk_start: vi.fn(async (chatId: string | null) => ({ ok: true, chat: { ...CHAT, id: chatId ?? CHAT.id } })),
+    talk_mode: vi.fn(async () => ({ ok: true })),
     talk_say: vi.fn(async () => ({ ok: true })),
     talk_skip: vi.fn(async () => ({ ok: true })),
     talk_end: vi.fn(async () => ({ ok: true })),

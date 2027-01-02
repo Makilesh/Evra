@@ -269,7 +269,11 @@ class VoiceControl(Protocol):
 class TalkControl(Protocol):
     """A hands-free conversation (`evra.services.talk.TalkService`)."""
 
-    def start(self, chat_id: object, save: object, mic_name: str) -> dict[str, Any]: ...
+    def start(
+        self, chat_id: object, save: object, mic_name: str, mode: object = None
+    ) -> dict[str, Any]: ...
+
+    def set_mode(self, mode: object) -> dict[str, Any]: ...
 
     def say(self, text: object) -> dict[str, Any]: ...
 
@@ -825,21 +829,30 @@ class BridgeApi:
     # --- Talk, a hands-free conversation in a chat: how it goes comes as `talk.state`,
     # `talk.level` and `talk.turn` events, its answers as `assistant.updated`. Content: no logs.
 
-    def talk_start(self, chat_id: str | None, save: bool = True) -> dict[str, Any]:
+    def talk_start(
+        self, chat_id: str | None, save: bool = True, mode: str | None = None
+    ) -> dict[str, Any]:
         """Turn the microphone on: the owner pressed Talk, in a chat or for a new one (`chat_id`
-        null). Returns {"ok": true, "chat"} once it listens, or a refusal: `invalid`,
-        `recording`, `note`, `busy` (naming the chat that is being answered), `unknown`,
-        `no_model`, `no_voice`, `no_speech_model`, `mic` (with its `error` and `hint`), or
-        `ended` when the owner ended it before it had opened."""
+        null), on the side they picked by hand (`mode`) or the one in Settings.
+        Returns {"ok": true, "chat"} once it listens, or a refusal: `invalid`, `recording`, `note`,
+        `busy` (naming the chat that is being answered), `unknown`, `no_model`, `no_voice`,
+        `no_speech_model`, `mic` (with its `error` and `hint`), or `ended` when the owner ended it
+        before it had opened."""
         if self._talk is None or not _optional_str(chat_id) or not isinstance(save, bool):
             return {"ok": False, "reason": "invalid"}
-        return self._talk.start(chat_id, save, self._control.mic_name)
+        return self._talk.start(chat_id, save, self._control.mic_name, mode)
 
     def talk_say(self, text: str) -> dict[str, Any]:
         """Type instead of speaking: one more turn, answered aloud."""
         if self._talk is None or not isinstance(text, str):
             return {"ok": False, "reason": "invalid"}
         return self._talk.say(text)
+
+    def talk_mode(self, mode: str) -> dict[str, Any]:
+        """Move a running talk's switch: "general" or "meetings"."""
+        if self._talk is None:
+            return {"ok": False, "reason": "invalid"}
+        return self._talk.set_mode(mode)
 
     def talk_skip(self) -> dict[str, Any]:
         """Cut the answer off while it is thought of or spoken; nothing while listening."""

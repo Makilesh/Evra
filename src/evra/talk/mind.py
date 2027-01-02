@@ -14,18 +14,32 @@ from typing import Protocol
 import structlog
 
 from evra.assistant.compose import NOT_HEARD, Turn, compose, due_fold, fold, newest_turns
-from evra.assistant.general import GENERAL_SAMPLING, general_user
+from evra.assistant.general import GENERAL_SAMPLING, general_user, sounds_like_meetings
 from evra.assistant.lookup import Lookup
+from evra.assistant.reply import Deps, Outcome, Request, run_reply
 from evra.assistant.title import propose_title
 from evra.config import LlmSettings
+from evra.documents.search import DocumentSearch
 from evra.llm.cancel import Cancel
-from evra.llm.provider import ChatResult, LlmError, LlmProvider
+from evra.llm.provider import ChatResult, LlmCancelled, LlmError, LlmProvider
 from evra.notes.context import as_data
 from evra.notes.job import failure_reason
+from evra.notes.semantic import Embedder
 from evra.services.assistant_reply import assistant_settings
-from evra.store.chats import Chats, ChatStore, MemoryChats, Message
+from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message, SummaryKind
+from evra.store.people import PersonStore
+from evra.talk.look import LOOKING as LOOKING_HERE
+from evra.talk.look import OWNS_UP_IN, Said, by_code, not_found, owns_up, points_said
 from evra.talk.messages import Background
-from evra.talk.partner import LOOKING, Found, PartnerResult, partner_system, partner_turns, reply
+from evra.talk.partner import (
+    LOOKING,
+    Found,
+    PartnerResult,
+    asks_for_an_answer,
+    partner_system,
+    partner_turns,
+    reply,
+)
 from evra.web.gather import WebSources
 
 log = structlog.get_logger(__name__)
@@ -59,6 +73,9 @@ class PartnerMind:
         now: Callable[[], datetime],
         renamed: Callable[[], None],
         web: Callable[[], WebSources | None] = lambda: None,  # None while Web answers is off
+        mode: Callable[[], ChatMode] = lambda: "general",  # the switch, as it stands
+        embedder: Callable[[LlmProvider, str], Embedder | None] = lambda provider, model: None,
+        documents: Callable[[], DocumentSearch | None] = lambda: None,
     ) -> None:
         self._connect = connect
         self._memory = memory
@@ -66,7 +83,12 @@ class PartnerMind:
         self._provider_factory = provider_factory
         self._now = now
         self._renamed = renamed
-        self._web = web
+        self._web_answers = web
+        self._mode, self._embedder, self._documents = mode, embedder, documents
+        self._read_out = False  # a lookup's calls took the chat's place in Ollama
+
+    def _web(self) -> WebSources | None:
+        return None if self._mode() == "meetings" else self._web_answers()
 
     def load(self, cancel: Cancel) -> None:
         """Have the model in memory, with the instructions a new chat's replies begin with. By a
@@ -86,11 +108,17 @@ class PartnerMind:
         it wants the web, that is said and `on_search` told, and the reply goes on from what was
         found, after another search if it asks for one."""
         settings = assistant_settings(self._llm())
+        in_meetings = self._mode() == "meetings"
         with closing(self._connect()) as conn:
             chats = self._chats(conn)
             summary, turns = self._read(chats, chat_id)
             before = _before_the_latest(chats.messages(chat_id))
             chat = chats.get(chat_id)
+            people = [p.name for p in PersonStore(conn).list_people()] if in_meetings else []
+        if in_meetings:
+            return self._from_meetings(
+                settings, chat, before, summary, turns, people, said, on_text, on_search, cancel
+            )
         provider, web, now = self._provider_factory(settings), self._web(), self._now()
         results: list[PartnerResult] = []
 
@@ -152,6 +180,140 @@ class PartnerMind:
             web=looked.shown() or None,
         )
 
+    def _from_meetings(
+        self,
+        settings: LlmSettings,
+        chat: Chat,
+        before: Sequence[Message],
+        summary: str,
+        turns: Sequence[Turn],
+        people: Sequence[str],
+        said: str,
+        on_text: Callable[[str], None],
+        on_look: Callable[[], None],
+        cancel: Cancel,
+    ) -> PartnerResult:
+        """As the partner, but what only the owner's meetings can tell is looked up there. A plain
+        question that sounds like them always is, whatever the model makes of it."""
+        provider, now = self._provider_factory(settings), self._now()
+        plainly = asks_for_an_answer(said)
+        must = plainly and sounds_like_meetings(said, people)
+        held: list[
+            str
+        ] = []  # the start of a reply to a plain question, until it is no "I don't know"
+        open_ = not plainly
+
+        def begin(text: str) -> None:
+            nonlocal open_
+            if open_:
+                return on_text(text)
+            held.append(text)
+            if len("".join(held)) >= OWNS_UP_IN and not owns_up("".join(held)):
+                open_ = True
+                on_text("".join(held))
+
+        def ask(found: Found | None = None) -> PartnerResult:
+            return reply(
+                provider,
+                model=settings.model,
+                summary=summary,
+                turns=turns,
+                said=said,
+                now=now,
+                on_delta=on_text if found else (lambda text: None) if must else begin,
+                cancel=cancel,
+                look=True,
+                must_look=must,
+                found=found,
+            )
+
+        first = ask()
+        calls: list[PartnerResult | Outcome | Said] = [first]
+        if not (must or first.asked):
+            if not plainly or not owns_up(first.text):
+                if not open_:
+                    on_text("".join(held))
+                return first
+            must = True  # it may be there: asked again for the question in full
+            first = ask()
+            calls.append(first)
+        begun = first.text.strip() if open_ and not must else ""  # the words already said
+        on_text(f" {LOOKING_HERE}" if begun else LOOKING_HERE)
+        begun = f"{begun} {LOOKING_HERE}".lstrip()
+        on_look()
+        self._read_out = True
+        question = first.question or said
+        outcome = self._look_up(provider, settings, chat, before, question, cancel)
+        calls.append(outcome)
+        looked: Outcome | None = outcome
+        text = by_code(outcome)
+        if outcome.kind == "general" and outcome.state == "answered":  # not for the meetings
+            last = ask("not_there")
+            calls.append(last)
+            looked, text = None, last.text.strip()
+            if not text:
+                text = not_found(outcome)
+                on_text(text)
+        else:
+            if text is None:
+                points = [str(p["text"]) for p in (outcome.answer or {})["points"]]
+                told = points_said(
+                    provider,
+                    model=settings.model,
+                    points=points,
+                    question=question,
+                    plainly_asked=asks_for_an_answer(said),
+                    people=people,
+                    cancel=cancel,
+                )
+                calls.append(told)
+                text = told.text
+            on_text(text)
+        return PartnerResult(
+            text=begun + text,
+            tokens_in=sum(call.tokens_in for call in calls),
+            tokens_out=sum(call.tokens_out for call in calls),
+            seconds=sum(call.seconds for call in calls),
+            cut=False,
+            looked=None if outcome.state == "failed" else looked,
+        )
+
+    def _look_up(
+        self,
+        provider: LlmProvider,
+        settings: LlmSettings,
+        chat: Chat,
+        before: Sequence[Message],
+        question: str,
+        cancel: Cancel,
+    ) -> Outcome:
+        """A typed question's own answer. A stop is raised, as the partner's calls do."""
+
+        def fold(kind: SummaryKind, text: str, upto: int) -> None:
+            with closing(self._connect()) as conn:
+                self._chats(conn).fold(chat.id, kind, text, upto)
+
+        outcome = run_reply(
+            Deps(
+                provider=provider,
+                connect=self._connect,
+                llm=settings,
+                embedder=self._embedder(provider, settings.embedding_model),
+                now=self._now,
+                documents=self._documents(),
+            ),
+            chat,
+            before,
+            Request(mode="meetings", text=question, sought=True),
+            on_stage=lambda stage, count, kind: None,
+            on_delta=lambda text, thinking: None,
+            on_fold=fold,
+            cancel=cancel,
+        )
+        if cancel.is_set():
+            raise LlmCancelled(cancel.reason or "stopped")
+        return outcome
+
     def help(self, chat_id: str, call: Background, cancel: Cancel) -> bool:
         """The background call. True once the chat has its name, or won't get one."""
         settings = assistant_settings(self._llm())
@@ -165,7 +327,8 @@ class PartnerMind:
                 changed = bool(call.question) and self._fold(
                     chats, chat_id, provider, settings.model, cancel
                 )
-                if changed or not call.question:
+                if changed or not call.question or self._read_out:
+                    self._read_out = False
                     self._read_ahead(chats, chat_id, provider, settings.model, cancel)
         except LlmError as exc:  # a reply reports its own errors
             log.info("talk_help_ended", naming=call.name, reason=failure_reason(exc))
@@ -176,7 +339,7 @@ class PartnerMind:
 
     def _system(self, summary: str) -> str:
         """As the replies have it, so that Ollama reuses what it has read."""
-        return partner_system(summary, web=self._web() is not None)
+        return partner_system(summary, web=self._web() is not None, look=self._mode() == "meetings")
 
     def _chats(self, conn: sqlite3.Connection) -> Chats:
         return ChatStore(conn) if self._memory is None else self._memory

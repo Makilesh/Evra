@@ -90,6 +90,7 @@ class Request:
     person_id: str | None = None
     steer: Steer | None = None
     plan: CheckedPlan | None = None  # a stored plan run again (a choice or a chip)
+    sought: bool = False  # a talk's: looked for in the meetings even when the plan says elsewhere
 
 
 @dataclass(frozen=True)
@@ -418,6 +419,11 @@ class _Reply:
             reason = None if plan.decline == "none" else plan.decline
             return self._outcome("answered", "decline", None, reason=reason)
         if plan.kind == "general":
+            if self.request.sought:
+                detail = dataclasses.replace(plan, kind="detail")
+                found = self._grounded(conn, detail, people, system, turns)
+                if found.state != "not_found":
+                    return found
             return self._outcome("answered", "general", {"offer": "general"})
         if plan.kind == "ask_back":  # one that says nothing more asks who
             ask = _ASKS.get(plan.ask, "who")

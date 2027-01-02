@@ -193,6 +193,8 @@ def build_app(paths: AppPaths, *, debug: bool, in_tray: bool = False) -> App:
         voice=voice_worker,
         provider_factory=engine.provider,
         web=web_answers,
+        embedder=assistant.embedder_for,
+        documents=lambda: documents.index,
     )
     documents.start()  # the reader asks whether a talk runs, so only now
     setup = SetupService(

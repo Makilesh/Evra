@@ -138,6 +138,7 @@ function answerRows({ message, question, last, actions }: AnswerRowsProps): { fi
   if (message.state === "skipped") return ended({ text: strings.talkSkipped, ...steps }); // before any sound
   if (message.kind === "reminded") return settled(<Line className="pt-3 pb-0.5 whitespace-pre-line">{message.text}</Line>);
   if (message.mode === "general") return settled(<General message={message} question={question} last={last} actions={actions} />);
+  if (message.spoken) return settled(<Looked message={message} source={source} actions={actions} />);
   switch (message.kind) {
     case "decline":
       return ended({ text: message.reason === "mood" ? strings.declineMood : strings.declinePerformance, ...steps });
@@ -150,6 +151,19 @@ function answerRows({ message, question, last, actions }: AnswerRowsProps): { fi
     default: // a topic, a detail or a catch-up
       return settled(<Points message={message} source={source} actions={actions} />);
   }
+}
+
+/** What a talk found in My meetings: the words said, then the rows or the points under them. */
+function Looked({ message, source, actions }: { message: ChatMessage; source: Source; actions: AnswerActions }) {
+  return (
+    <>
+      <Line className="pt-3 pb-0.5">{message.text}</Line>
+      {message.points.length > 0 && <Points message={message} source={source} actions={actions} />}
+      {message.lists.length > 0 && <Lists message={message} actions={actions} />}
+      {message.choices.length > 0 && <AskBack message={message} actions={actions} />}
+      {message.state === "cut" && <CutShort text={strings.talkCut} />}
+    </>
+  );
 }
 
 /** What was searched, with nothing found on it. */
@@ -170,7 +184,7 @@ function Live({ message, source }: { message: ChatMessage; source: Source }) {
   return (
     <div className="sheet-row">
       <div className="sheet-point pt-0 pb-3">
-        {general && (
+        {general && !message.spoken && ( // a talk may be looking in the meetings
           <p className={META}>{message.stages.some((s) => s.stage === "searching") ? strings.generalWebLabel : strings.generalLabel}</p>
         )}
         {general && message.text && message.said !== undefined ? (
@@ -275,6 +289,16 @@ function Lead({ text, stages, source }: { text: string; stages: Stages; source: 
   );
 }
 
+/** Under what an answer said before it was stopped or cut off. */
+function CutShort({ text }: { text: string }) {
+  return (
+    <div className="sheet-row mt-2 bg-band">
+      <p className="sheet-point pt-[11px] pb-3">{text}</p>
+      <span className="sheet-mid on-rule" />
+    </div>
+  );
+}
+
 /** A General answer: its label, its text in Evra's Markdown (the far side stays empty), and the
  *  quiet buttons under it; the chat's last can be written again, shorter or with more detail. */
 function General({ message, question, last, actions }: AnswerRowsProps) {
@@ -299,10 +323,7 @@ function General({ message, question, last, actions }: AnswerRowsProps) {
         </Line>
       ))}
       {(message.state === "stopped" || message.state === "cut") && (
-        <div className="sheet-row mt-2 bg-band">
-          <p className="sheet-point pt-[11px] pb-3">{message.state === "cut" ? strings.talkCut : stoppedText(message)}</p>
-          <span className="sheet-mid on-rule" />
-        </div>
+        <CutShort text={message.state === "cut" ? strings.talkCut : stoppedText(message)} />
       )}
       {message.offer === "meetings" && question && (
         <Line className="pt-2 pb-0.5">
@@ -391,7 +412,8 @@ function AskBack({ message, actions }: { message: ChatMessage; actions: AnswerAc
   const { choices } = message;
   return (
     <>
-      <Line className="pt-3 pb-0.5">{asked}</Line>
+      {/* a talk has said it */}
+      {!message.spoken && <Line className="pt-3 pb-0.5">{asked}</Line>}
       {choices.length === 0 ? (
         <Line className={cn(META, "pt-0 pb-0.5")}>{strings.typeTheAnswer}</Line>
       ) : choices.some((choice) => choice.kind === "meeting") ? (

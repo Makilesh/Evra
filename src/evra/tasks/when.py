@@ -74,6 +74,13 @@ def moment(wall: datetime, tz: tzinfo | None = None) -> int:
     return round(wall.replace(tzinfo=tz).timestamp() * 1000)
 
 
+def read_iso(text: str) -> date | None:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
 def _plain(phrase: str) -> str:
     text = phrase.lower().replace("\u2019", "'").replace("o'clock", " oclock").strip(" .,!?")
     text = re.sub(r"\b([ap])\.? ?m\b\.?", r"\1m", text)

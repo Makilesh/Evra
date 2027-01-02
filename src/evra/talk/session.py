@@ -36,7 +36,7 @@ from evra.audio.vad import SpeechSegment
 from evra.capture.sources import CaptureError
 from evra.llm.cancel import Cancel
 from evra.notes.job import failure_reason
-from evra.store.chats import Chat
+from evra.store.chats import Chat, ChatMode
 from evra.talk import messages as c
 from evra.talk.conversation import Conversation
 from evra.talk.keeper import Keeper
@@ -106,6 +106,7 @@ class Parts:
     keeper: Keeper
     emit: Callable[[str, Mapping[str, Any]], object]  # must not wait for the window (`Teller`)
     clock: Callable[[], float] = time.monotonic
+    mode: Callable[[], ChatMode] = lambda: "general"  # the switch, for the window
 
 
 class _Hand:
@@ -138,6 +139,7 @@ class TalkSession:
     def __init__(self, parts: Parts, *, on_over: Callable[[], None]) -> None:
         self._parts = parts
         self._keeper = parts.keeper
+        self._looks_in = "web"  # where the answer under way looks things up
         self._clock = parts.clock
         self._on_over = on_over
         self._rules = Conversation()
@@ -237,6 +239,16 @@ class TalkSession:
 
     def say(self, text: str) -> bool:
         return self._post(c.Say(text))
+
+    def switched(self) -> None:
+        """The switch was moved: the next answer goes by it, and the window hears."""
+
+        def tell() -> None:
+            if not self._is_over:
+                self._state = {**self._state, "mode": self._parts.mode()}
+                self._parts.emit("talk.state", self._state)
+
+        self._pen.do(tell)
 
     def skip(self) -> bool:
         return self._post(c.Skip())
@@ -448,6 +460,8 @@ class TalkSession:
         def on_text(text: str) -> None:
             self._post(c.ReplyText(reply, text))
 
+        self._looks_in = "meetings" if self._parts.mode() == "meetings" else "web"
+
         def on_search() -> None:
             self._post(c.Searching(reply))
 
@@ -535,7 +549,8 @@ class TalkSession:
             "mic": self._mic_name,
             "ended": ended,
             "problem": problem,
-            "searching": searching,
+            "searching": searching and self._looks_in,
+            "mode": self._parts.mode(),
             "seconds": self._seconds(),
         }
         return self._state

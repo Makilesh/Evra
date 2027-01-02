@@ -551,3 +551,13 @@ def test_a_general_answer_cut_off_is_stored_with_why(db: Db) -> None:
         "cut_off",
         "A long answer that ends mid",
     )
+
+
+def test_what_a_talk_seeks_is_looked_for_though_the_plan_says_elsewhere(db: Db) -> None:
+    path, _ = db
+    request = Request(mode="meetings", text=PAYMENTS, sought=True)
+    plan = plan_reply(kind="general", standalone=PAYMENTS)
+    provider = FakeProvider([plan, points_reply(found=False)])
+    outcome, seen = run(provider, path, request)
+    assert "reading" in [stage for stage, _ in seen.stages]  # looked for
+    assert (outcome.state, outcome.kind) == ("answered", "general")  # and not there
