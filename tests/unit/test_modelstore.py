@@ -1,6 +1,8 @@
+import dataclasses
 import errno
 import hashlib
 import io
+import re
 import tarfile
 import threading
 import urllib.error
@@ -53,7 +55,10 @@ def _spec(files: dict[str, bytes], archive: str | None) -> ModelSpec:
 def test_real_catalogue_parses() -> None:
     catalogue = load_catalog(CATALOG)
     assert {"silero-vad", "parakeet-tdt-0.6b-v3-int8"} <= catalogue.keys()
-    assert catalogue["parakeet-tdt-0.6b-v3-int8"].archive == "tar.bz2"
+    parakeet = catalogue["parakeet-tdt-0.6b-v3-int8"]
+    assert parakeet.archive is None
+    # a commit, which no later upload can change, and not a branch
+    assert re.fullmatch(r"https://huggingface\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}/", parakeet.url)
 
 
 def test_archive_is_downloaded_extracted_verified_and_marked(tmp_path: Path) -> None:
@@ -78,6 +83,38 @@ def test_single_file_model(tmp_path: Path) -> None:
     spec = _spec({"vad.onnx": b"VAD"}, None)
     target = ensure_model(spec, tmp_path, lambda url, dest: dest.write_bytes(b"VAD"))
     assert (target / "vad.onnx").read_bytes() == b"VAD"
+
+
+def _folder_spec(files: dict[str, bytes]) -> ModelSpec:
+    return dataclasses.replace(_spec(files, None), url="https://example/m/")
+
+
+def test_a_folder_gives_each_of_its_files_and_only_the_missing_ones(tmp_path: Path) -> None:
+    files = {"tokens.txt": b"t", "encoder.onnx": b"EEE", "decoder.onnx": b"D"}
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m" / "tokens.txt").write_bytes(b"t")
+    (tmp_path / "m" / "decoder.onnx").write_bytes(b"an older one")
+    asked: list[str] = []
+
+    def fetch(url: str, dest: Path) -> None:
+        asked.append(url)
+        dest.write_bytes(files[url.rsplit("/", 1)[1]])
+
+    spec = _folder_spec(files)
+    target = ensure_model(spec, tmp_path, fetch)
+    assert asked == ["https://example/m/encoder.onnx", "https://example/m/decoder.onnx"]
+    assert {name: (target / name).read_bytes() for name in files} == files
+    assert is_ready(spec, tmp_path)
+
+
+def test_a_folder_with_a_wrong_file_is_refused_and_keeps_the_right_ones(tmp_path: Path) -> None:
+    spec = _folder_spec({"tokens.txt": b"t", "encoder.onnx": b"EEE"})
+    with pytest.raises(ModelError, match=r"encoder\.onnx failed its checksum"):
+        ensure_model(
+            spec, tmp_path, lambda url, dest: dest.write_bytes(b"t" if "tokens" in url else b"EVIL")
+        )
+    assert [path.name for path in (tmp_path / "m").iterdir()] == ["tokens.txt"]
+    assert not is_ready(spec, tmp_path)
 
 
 def test_existing_correct_files_are_adopted_without_download(tmp_path: Path) -> None:
