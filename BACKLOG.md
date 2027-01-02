@@ -313,6 +313,7 @@ The full list (100 features, with links) is in `private/research/reports/`.
 
 ## Talk, later (2026-12-30)
 
+- Kokoro as a second voice engine, with a word list whose licence is clear (DECISIONS "Kokoro is left out").
 - Keep a sentence still being spoken when End talk or Record is pressed: the listener would have to hand over the unfinished stretch.
 - Other voices or a radio near the microphone keep joining the question. A limit on how long a question may grow before Evra answers would help.
 - "Uhh", "Ummm", "Err" and "Mm" with a full stop end a turn after 0.7 s, as finished words do.

@@ -2,6 +2,10 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2027-01-02 - Kokoro checked and left out, part 7 of Talk (branch `solo-mode`, not merged)
+
+- Its word list comes partly from `espeak-ng` (GPL) and partly from unnamed sources, so it did not pass the licence gate (DECISIONS). No code was written; Pocket's four voices stay.
+
 ## 2027-01-02 - The note of a talk, and tasks said aloud, part 6 of Talk (branch `solo-mode`, not merged)
 
 - **Built** (plan `docs/superpowers/plans/2027-01-02-talk-6-note-and-spoken-tasks.md`): "Write the note" after a talk, and in the head of any saved chat with a talk in it. The note has the owner's decisions, next steps and open questions; what Evra suggested and the owner didn't agree to stands apart. Next steps and the chat's tasks are one thing, with one tick and one reminder. A task said aloud is saved like a typed one, and a reminder is confirmed aloud.

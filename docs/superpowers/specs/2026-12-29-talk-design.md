@@ -271,6 +271,7 @@ full: a list is counted and its first three rows said, and a question back is as
   - Its archive holds `espeak-ng-data`, which comes from a GPL project. Evra unpacks only listed
     files, so it never reaches the disk's model folder. The licence of its word list still has to
     pass the licence gate; if it fails, Kokoro is left out and the owner is told.
+  - **2027-01-02: it failed, so Kokoro is left out** (DECISIONS "Kokoro is left out").
 - If the chosen voice is missing, Talk uses the first Pocket voice.
 
 ## 8. From a chat to a note
