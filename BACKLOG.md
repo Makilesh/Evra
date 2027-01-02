@@ -323,3 +323,10 @@ The full list (100 features, with links) is in `private/research/reports/`.
 - `talk_end` names no talk, so a late one could end the talk after it.
 - Refuse a database newer than the code, saying so, instead of opening it. A version from before Talk shows a chat holding a cut or skipped answer as if it were still being written.
 - Talk pressed in a new chat leaves the switch on General, also when it stood on My meetings.
+
+## Web searches, later (2027-01-02)
+- The guard that keeps meeting words off the web compares words as written: "40k" for 40,000, or a name written in small letters in a My meetings answer, gets past it. So does a name in a General answer that repeated a My meetings answer deleted since.
+- The web guard misses a name spelled another way (Søren and Soren, Müller and Mueller), and what was only in the summary of a chat continued, or in a choice clicked, before the guard existed.
+- A capital at the start of a sentence makes a name of an ordinary word ("Budget is fixed."), so a harmless search for it is held back.
+- A reply cut off while it is still being written keeps its words, but not its sources and searches.
+- Spoken news takes up to 10 s: two searches and a long read. A smaller token budget for a talk's sources would shorten it.

@@ -2,6 +2,13 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2027-01-02 - Better web search, typed and spoken, part 3 of Talk (branch `solo-mode`, not merged)
+
+- **Built** (plan `docs/superpowers/plans/2027-01-02-talk-3-web-search.md`): Evra writes the search from the conversation, tries once more when the answer isn't there, and shows the searches under the answer. A talk uses the web when Web answers is on. Names and numbers known only from My meetings are never searched for.
+- **Measured** (gemma4:12b): subject in the search for 23 of 24 follow-ups (0 before; target 22); 20 of 24 answered right (13 without); 23 or 24 of 24 standalone plans (24 before); in a talk 9, 10 and 10 of 10 looked up over three runs (target 9), none of 10 others (target at most 1); first word after 5.0 to 5.6 s median (target 6).
+- **Reviewed** by a fresh reader: 14 findings, 13 fixed and 1 accepted (a call that asks for a search counts no tokens). The second look found 7 more: 4 fixed, 3 small ones kept in BACKLOG or accepted. The worst were ways a meeting's name or number could have reached a search; each has a test, and 40,000 random numbers in random groupings were all held back.
+- **Open:** the owner's check with a real microphone. Next: part 4, tasks and reminders in typed chats.
+
 ## 2026-12-30 - Talk in General, part 2 of Talk (branch `solo-mode`, not merged)
 
 - **Built** (plan `docs/superpowers/plans/2026-12-30-talk-2-general.md`): Talk beside Send opens a strip in the box's place, in the same chat. Evra listens, notices the end of a turn, answers aloud as a thinking partner, and listens again. Esc skips or stops it; what was heard is what the chat keeps. Record always wins. Two silent minutes end a talk. General only, without the web; My meetings is shown and can't be chosen yet.
