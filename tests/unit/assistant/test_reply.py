@@ -2,6 +2,7 @@
 plan, a starter, a command or the plan call, then answers each kind by code or through the
 checked answer, with the stages, offers, chips and actions code records."""
 
+import dataclasses
 import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -12,7 +13,7 @@ from structlog.testing import capture_logs
 
 from evra.assistant import reply
 from evra.assistant.answer_json import apply_choice
-from evra.assistant.compose import SUMMARY_TOKENS
+from evra.assistant.compose import NOT_HEARD, SUMMARY_TOKENS, Turn
 from evra.assistant.dates import resolve_range
 from evra.assistant.grounded import note_evidence
 from evra.assistant.lookups import Scope, meetings_in
@@ -23,8 +24,10 @@ from evra.llm.provider import ChatChunk, ChatMessage, ChatResult, LlmUnavailable
 from evra.llm.stream import stop_if_set
 from evra.notes.context import estimate_tokens
 from evra.notes.semantic import Embedder
+from evra.store.chats import Message, Summary
 from evra.store.db import connect
 from evra.store.people import PersonStore
+from evra.talk.partner import partner_turns
 from tests.unit.assistant.reply_harness import (
     Db,
     a_chat,
@@ -107,7 +110,7 @@ def test_general_never_searches(db: Db, monkeypatch: pytest.MonkeyPatch) -> None
     )
     assert "".join(seen.deltas) == outcome.text
     assert seen.stages == [("writing", None)]  # at the first delta
-    assert (outcome.prompt_version, outcome.tokens_in, outcome.tokens_out) == ("a16-v1", 100, 50)
+    assert (outcome.prompt_version, outcome.tokens_in, outcome.tokens_out) == ("a16-v2", 100, 50)
     assert provider.stream_calls[0][0][-1].content.endswith("\nWhat is a monad?")
 
 
@@ -357,7 +360,7 @@ def test_fold_runs_before_the_plan(db: Db) -> None:
     outcome, seen = run(provider, path, ask("Anything else?"), history=history)
     assert seen.stages == [("folding", None), ("planning", None)]
     # four oldest turns folded, so the summary runs to the fourth turn's answer
-    assert seen.folds == [("We talked about hiring.", 7)]
+    assert seen.folds == [("meetings", "We talked about hiring.", 7)]
     [(fold_messages, *_)] = provider.stream_calls
     assert fold_messages[0].content == meetings_system(today=NOW.date())  # the old block
     [plan_messages] = provider.calls
@@ -369,7 +372,71 @@ def test_fold_runs_before_the_plan(db: Db) -> None:
     assert estimate_tokens(long) > SUMMARY_TOKENS
     again = FakeProvider([plan_reply(kind="general")], streams=["Shorter."])
     _, seen = run(again, path, ask("And?"), history=history[:2], chat=a_chat(summary=long))
-    assert seen.folds == [("Shorter.", -1)]
+    assert seen.folds == [("meetings", "Shorter.", -1)]
+
+
+def a_talk_and_my_meetings(side: str) -> list[Message]:
+    """One spoken turn answered, one skipped, then eight My meetings turns, `side` a side."""
+    spoken: dict[str, Any] = {"mode": "general", "spoken_ms": 500}
+    history = [
+        message(0, "user", "SPOKEN one", **spoken),
+        message(1, "assistant", "SAID aloud", **spoken),
+        message(2, "user", "SPOKEN two", **spoken),
+        message(3, "assistant", "", state="skipped", **spoken),
+    ]
+    for n in range(4, 20):
+        history.append(message(n, "assistant" if n % 2 else "user", side))
+    return history
+
+
+def test_a_my_meetings_fold_takes_and_passes_over_no_talk(db: Db) -> None:
+    path, _ = db
+    history = a_talk_and_my_meetings("x" * 675)
+    provider = FakeProvider([plan_reply(kind="general")], streams=["Folded."])
+    _, seen = run(provider, path, ask("Anything else?"), history=history)
+    assert seen.folds == [("meetings", "Folded.", 11)]
+    sent = [m.content for call in (provider.stream_calls[0][0], provider.calls[0]) for m in call]
+    assert not any("SPOKEN" in text or "SAID" in text for text in sent)
+    # the other summary is as it was, so the partner still reads what was said
+    assert partner_turns(history, a_chat().summaries["whole"].upto)[:2] == [
+        Turn("SPOKEN one", "SAID aloud"),
+        Turn("SPOKEN two", NOT_HEARD),
+    ]
+
+
+def test_general_folds_the_whole_conversation(db: Db) -> None:
+    path, _ = db
+    history = a_talk_and_my_meetings("x" * 675)
+    history[6] = message(6, "user", "STOPPED one")
+    history[7] = message(7, "assistant", "half", mode="general", state="stopped")
+    for text, mode in (("Hello?", "general"), ("/general Hello?", "meetings")):
+        provider = FakeProvider([], streams=["Folded.", "Hi."])
+        request = Request(mode=mode, text=text)  # type: ignore[arg-type]
+        _, seen = run(provider, path, request, history=history)
+        [(kind, _, upto)] = seen.folds
+        assert (kind, upto) == ("whole", 11)
+        told = provider.stream_calls[0][0][1].content
+        for said in ("SPOKEN one", "SAID aloud", "SPOKEN two", "STOPPED one"):
+            assert said in told
+        assert NOT_HEARD not in told
+        system = provider.stream_calls[1][0][0].content
+        assert "<earlier>\nFolded.\n</earlier>" in system
+
+
+def test_each_mode_reads_its_own_summary(db: Db) -> None:
+    path, _ = db
+    chat = dataclasses.replace(
+        a_chat(),
+        summaries={"meetings": Summary("MEETINGS so far."), "whole": Summary("ALL so far.")},
+    )
+    cases = [("Anything?", "meetings", "MEETINGS"), ("Hello?", "general", "ALL")]
+    cases.append(("/general Hello?", "meetings", "ALL"))
+    for text, mode, own in cases:
+        provider = FakeProvider([plan_reply(kind="general")], streams=["Hi."])
+        run(provider, path, Request(mode=mode, text=text), chat=chat)  # type: ignore[arg-type]
+        calls = [*provider.calls, *(c[0] for c in provider.stream_calls)]
+        [system] = {messages[0].content for messages in calls}
+        assert [w for w in ("MEETINGS", "ALL") if f"{w} so far." in system] == [own]
 
 
 class Down(FakeProvider):
@@ -484,3 +551,13 @@ def test_a_general_answer_cut_off_is_stored_with_why(db: Db) -> None:
         "cut_off",
         "A long answer that ends mid",
     )
+
+
+def test_what_a_talk_seeks_is_looked_for_though_the_plan_says_elsewhere(db: Db) -> None:
+    path, _ = db
+    request = Request(mode="meetings", text=PAYMENTS, sought=True)
+    plan = plan_reply(kind="general", standalone=PAYMENTS)
+    provider = FakeProvider([plan, points_reply(found=False)])
+    outcome, seen = run(provider, path, request)
+    assert "reading" in [stage for stage, _ in seen.stages]  # looked for
+    assert (outcome.state, outcome.kind) == ("answered", "general")  # and not there

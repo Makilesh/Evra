@@ -58,7 +58,7 @@ def run_recording(
 
 
 def _print_utterance(utterance: Utterance) -> None:
-    label = speaker_label(utterance.channel)
+    label = speaker_label(utterance.channel, utterance.origin)
     print(f"[{format_ms(utterance.start_ms)}] {label}: {utterance.text}", flush=True)
 
 

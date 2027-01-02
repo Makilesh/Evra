@@ -11,6 +11,8 @@ from typing import Literal
 
 import yaml
 
+from evra.constants import APP_NAME
+
 _ID = re.compile(r"[a-z0-9_]+")
 Source = Literal["synthesis", "extraction"]
 _SOURCES: dict[str, Source] = {"synthesis": "synthesis", "extraction": "extraction"}
@@ -56,7 +58,7 @@ def load_template(template_id: str) -> Template:
     sections = tuple(
         TemplateSection(
             str(s["id"]),
-            str(s["title"]),
+            str(s["title"]).replace("{name}", APP_NAME),
             str(s["instruction"]),
             bool(s.get("required", False)),
             _source(s.get("source", "synthesis")),

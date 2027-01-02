@@ -1,13 +1,15 @@
-import { useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { ChatMode, Preset, Starters } from "@/bridge";
 import { BAND_BUTTON } from "@/components/AnswerRows";
 import { CheckIcon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { strings } from "@/strings";
 
-/** A question holds up to this many characters (Python's MAX_TEXT). */
-const MAX_QUESTION = 2000;
+/** A question, or a turn typed in a talk, holds up to this many characters (Python's MAX_TEXT). */
+export const MAX_QUESTION = 2000;
 
+const TALK =
+  "h-10 shrink-0 rounded-lg bg-band px-4 font-semibold transition-colors [grid-area:talk] enabled:hover:bg-band-deep disabled:cursor-not-allowed disabled:bg-band/50 disabled:text-muted aria-disabled:cursor-default aria-disabled:text-muted";
 const SEND =
   "h-10 shrink-0 rounded-lg bg-ink px-4 font-semibold text-pad transition-colors [grid-area:send] enabled:hover:bg-ink/88 disabled:cursor-not-allowed disabled:bg-ink/40";
 
@@ -20,6 +22,9 @@ export interface Asking {
 
 interface AssistantBoxProps {
   field: RefObject<HTMLTextAreaElement | null>;
+  /** What is typed and not sent: a talk's strip takes it over, and gives it back. */
+  draft: string;
+  onDraft: (draft: string) => void;
   /** The chat's side of the switch: the next question carries it. */
   mode: ChatMode;
   onMode: (mode: ChatMode) => void;
@@ -33,18 +38,49 @@ interface AssistantBoxProps {
   refusal: string | null;
   /** The model is partly on the CPU while the open chat's answer is written. */
   slow: boolean;
+  /** Turns the microphone on: only ever for a press. */
+  onTalk: () => void;
+  talkButton: RefObject<HTMLButtonElement | null>;
+  /** Talk was pressed, and whether it starts isn't known yet. */
+  talkStarting: boolean;
+  /** It waits for the last talk to close: pressing again gives it up. */
+  talkWaiting: boolean;
+  /** One runs in another chat, and only one can. */
+  talkElsewhere: boolean;
+  /** How the chat's last talk ended; null once that is old news. */
+  talkEnded: ReactNode;
   /** True once the question is taken: the field empties. */
   onSend: (text: string) => Promise<boolean>;
   onStop: () => void;
 }
 
-// The box under the thread: the switch, the field and Send in one row (the switch on its own row
+// The box under the thread: the switch, the field, Talk and Send in one row (the switch on its own row
 // above when the box is narrow). Enter sends the trimmed text, Shift+Enter makes a new line and Esc
 // does the nearest thing: it closes the / picker, else stops the answer being written. Typing / at
 // the start of the field opens step one's commands directly above it.
-export function AssistantBox({ field, mode, onMode, writing, fresh, dontSave, onDontSave, refusal, slow, onSend, onStop }: AssistantBoxProps) {
+export function AssistantBox({
+  field,
+  draft,
+  onDraft,
+  mode,
+  onMode,
+  writing,
+  fresh,
+  dontSave,
+  onDontSave,
+  refusal,
+  slow,
+  onTalk,
+  talkButton,
+  talkStarting,
+  talkWaiting,
+  talkElsewhere,
+  talkEnded,
+  onSend,
+  onStop,
+}: AssistantBoxProps) {
+  const talkOff = talkElsewhere || (talkStarting && !talkWaiting);
   const ids = useId();
-  const [draft, setDraft] = useState("");
   const [active, setActive] = useState(0);
   const [closedOn, setClosedOn] = useState<string | null>(null); // the draft Escape closed the picker on
   const sending = useRef(false);
@@ -55,7 +91,7 @@ export function AssistantBox({ field, mode, onMode, writing, fresh, dontSave, on
   const optionId = (n: number) => `${ids}-command-${n}`;
 
   function type(value: string) {
-    setDraft(value);
+    onDraft(value);
     setActive(0);
     setClosedOn(null); // Escape closes the picker on one draft: any change may open it again
   }
@@ -131,6 +167,22 @@ export function AssistantBox({ field, mode, onMode, writing, fresh, dontSave, on
           // grows with its text to eight lines, then scrolls
           className="max-h-[calc(8*23px+17px)] min-h-10 min-w-0 resize-none overflow-y-auto rounded-[10px] bg-band px-3 py-[8.5px] text-ink field-sizing-content [grid-area:field] placeholder:text-muted"
         />
+        <button
+          ref={talkButton}
+          type="button"
+          disabled={writing}
+          aria-disabled={talkOff || undefined} // not `disabled`, which would drop the focus
+          onKeyDown={(event) => {
+            if (event.repeat && event.key === "Enter") event.preventDefault(); // held, it presses once
+          }}
+          onClick={(event) => {
+            // the second half of a double click on End talk, which stood here, is no press on Talk
+            if (event.detail <= 1 && !talkOff) onTalk();
+          }}
+          className={TALK}
+        >
+          {talkStarting ? strings.talkOpening : strings.talk}
+        </button>
         {writing ? (
           <button type="button" onClick={onStop} className={SEND}>
             {strings.stop}
@@ -143,6 +195,7 @@ export function AssistantBox({ field, mode, onMode, writing, fresh, dontSave, on
       </div>
       <div className="pt-1 text-[13px] leading-5 text-muted">
         {fresh && <DontSave checked={dontSave} onChange={onDontSave} />}
+        {talkEnded && <p className="mt-1">{talkEnded}</p>}
         <div aria-live="polite">{refusal && <p className="mt-1">{refusal}</p>}</div>
         {slow && <p className="mt-1">{strings.cpuSlow}</p>}
       </div>
@@ -151,7 +204,17 @@ export function AssistantBox({ field, mode, onMode, writing, fresh, dontSave, on
 }
 
 /** My meetings or General, as a radio group in a band well; the arrow keys move between them. */
-function ModeSwitch({ mode, onMode }: { mode: ChatMode; onMode: (mode: ChatMode) => void }) {
+export function ModeSwitch({
+  mode,
+  onMode,
+  className = "h-10 bg-band [grid-area:switch]",
+  side: colours = (chosen) => cn("rounded-lg", chosen ? "bg-band-deep text-ink" : "text-muted hover:text-ink"),
+}: {
+  mode: ChatMode;
+  onMode: (mode: ChatMode) => void;
+  className?: string;
+  side?: (chosen: boolean) => string;
+}) {
   const sides: [ChatMode, string][] = [
     ["meetings", strings.myMeetings],
     ["general", strings.general],
@@ -168,7 +231,7 @@ function ModeSwitch({ mode, onMode }: { mode: ChatMode; onMode: (mode: ChatMode)
       role="radiogroup"
       aria-label={strings.askIn}
       onKeyDown={onKeyDown}
-      className="inline-flex h-10 gap-0.5 justify-self-start rounded-[10px] bg-band p-1 [grid-area:switch]"
+      className={cn("inline-flex gap-0.5 justify-self-start rounded-[10px] p-1", className)}
     >
       {sides.map(([side, label]) => (
         <button
@@ -180,8 +243,8 @@ function ModeSwitch({ mode, onMode }: { mode: ChatMode; onMode: (mode: ChatMode)
           tabIndex={mode === side ? 0 : -1}
           onClick={() => onMode(side)}
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-lg px-2.5 text-[13px] leading-5 font-semibold whitespace-nowrap transition-colors",
-            mode === side ? "bg-band-deep text-ink" : "text-muted hover:text-ink",
+            "inline-flex items-center gap-1.5 px-2.5 text-[13px] leading-5 font-semibold whitespace-nowrap transition-colors",
+            colours(mode === side),
           )}
         >
           {mode === side && <CheckIcon className="-ml-0.5" />}

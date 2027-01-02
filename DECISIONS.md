@@ -1489,10 +1489,157 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A question answered nowhere can still get a true but beside-the-point fact with its source (h21, h22), as before.
   - A true point naming "Q3 roadmap" or "ISO 27001" from a file name is dropped, as before. A passage that contradicts its own heading can still be misread.
 
+## D18 changed: Solo becomes Talk, inside the Assistant (2026-12-29)
+- **Context:** D18 made Solo a mode of its own, a voice conversation always saved as a note. Three designs were offered: a Solo page, a mic and speaker button on the Assistant, and a page that can be talked over. The owner replaced all three.
+- **Evidence** (this PC, gemma4:12b generating, one run):
+  - From text to first sound: Pocket 0.59 s median, 0.83 s worst; Kokoro 1.35 s and 3.24 s.
+  - Pocket dropped no words but misreads decimals and times written in digits. Kokoro silently skips words its list lacks, among them "makes", "wants", "that's", "decisions" and all digits.
+- **Decision (the owner's):**
+  - A Talk button in the Assistant opens a voice view in the same chat, so typing and talking are one conversation. Talk follows the General / My meetings switch, and a setting says which one it starts in (General by default).
+  - Hands-free, with the microphone ignored while Evra speaks for now, and a key or button to cut it off. The view shows listening, thinking or speaking. The microphone is never on unless the owner started it.
+  - Talk has instructions of its own: a thinking partner with short spoken replies that asks and pushes back.
+  - The note is optional. Evra's suggestions never become the owner's decisions or promises unless they agreed.
+  - The voice is chosen in Settings, each with a play button. Pocket is the engine, with four CC0 voices the owner heard and kept, switched in Settings; Kokoro is an optional download to try.
+- **Consequences:**
+  - `solo` stays the mode of the note a talk leaves; it is not a choice at Record.
+  - Kokoro was not on BUILD.md's Appendix V list. It is Apache-2.0, but its word list still has to pass the licence gate, and the `espeak-ng-data` in its archive must never be unpacked or shipped.
+  - Talking over Evra needs echo cancellation and stays in BACKLOG.
+  - How it is built: `docs/superpowers/specs/2026-12-29-talk-design.md`, approved 2026-12-29.
+
+## Tasks said in a chat are saved, and reminded of (2026-12-29)
+- **Context:** the owner wants Evra to understand, in a chat or a talk, when something is a promise or a task being given, and to send a reminder when it has a time. The Assistant's design (S12, S23) had a reminder only on request, behind a card to confirm, and only while Evra runs.
+- **Decision (the owner's):** tasks and promises are understood from what is said, typed or spoken, and one with a time gets a reminder from the app. Talk uses Web answers when that setting is on.
+- **How, approved 2026-12-29** (`docs/superpowers/specs/2026-12-29-chat-tasks-design.md`):
+  - A clear task is saved at once with Undo instead of waiting for a card. This changes "Actions are typed, proposed and confirmed" for this one action.
+  - Dates and times are worked out by code from the owner's own words, never by the model, and an unreadable one is asked about.
+  - Evra stays in the tray while a reminder waits.
+- **Consequences:** My meetings still never uses the web. Evra writes the web search itself from the conversation, in a talk and in typed chats, and may try once more with a new one (the owner's request). It never sees My meetings answers, and code drops a search holding a name or number found only in them.
+
+## Evra's voice: how it is made and played (2026-12-29)
+- **Context:** part 1 of Talk. Pocket (sherpa-onnx 2.0.4) and four CC0 voices are chosen; this is how they are used.
+- **Evidence:**
+  - "OK" ran on for 12-20 s in 5 of 16 takes. The engine notes the step where speech ends and stops only if that step is greater than 0, so an end found at step 0 is never seen and it runs to its limit of 500 frames (40 s). With a cap, 0 of 100 short takes passed 1.6 s.
+  - Re-listing sound devices (done when the mic list is read and when a recording starts) closes every open sound stream in the process. A thread blocked writing to one can hang or crash.
+- **Decision:**
+  - Every take has a length cap worked out from its text (never above the engine's 500 frames). A take that reaches it is made again, at most twice more.
+  - Evra says "okay" for "OK": 1 of 32 takes still reaches the cap, against 4.
+  - Sound goes out through a callback stream, not blocking writes. The voice service goes quiet, for at most 2 s, before anything re-lists devices or opens the microphone, and refuses to play while a recording or the mic check runs. If it can't go quiet, the mic list isn't re-read; a recording is never refused because of a voice.
+  - The voices sit in a section of their own in `models.yaml` (`speech_output:`), since first-run setup downloads everything under `models:`.
+- **Consequences:**
+  - A short reply that has to be made again takes up to about 1.6 s. Talk must send the voice a sentence at a time: a list of one-word sentences ran on for 7 s.
+  - A sentence being made can't be abandoned; what it makes is dropped.
+  - If a later sherpa-onnx fixes the end at step 0, the cap can stay: it costs nothing.
+
+## Two summaries of a chat (2026-12-30)
+- **Context:** a chat kept one summary of its folded turns, with one position it ran to, for every way of answering. My meetings, typed General and the talk each read different turns of the same chat.
+- **What went wrong:** a fold for a My meetings answer moved the position past the General and spoken turns between, which were then in no summary and in no turns: the partner forgot them (seen with one spoken turn, one skipped and eight long My meetings turns). The other way round, a General fold put General and spoken answers into the summary My meetings plans its search from, though they are not evidence.
+- **Decision:** two summaries, each with its own position. `meetings` takes only My meetings' own answers and only My meetings reads it. `whole` takes the whole conversation and is read by typed General, `/general` and the talk. A fold of `whole` takes the owner's words of a skipped, failed or stopped answer too, whichever of its readers folds. "Continue in a new chat" carries each on its own. Migration 0008 copies the old summary to both. The old columns stay, unused (changed the same day; at first 0008 dropped them): an older version reads them for every chat, so without them it could not list the chats. A backup file instead would have kept what the owner deletes later.
+- **Why not one each for General and the talk:** they read the same chat, and a long typed chat would be folded again from the start when a talk begins.
+- **Consequences:** a mixed chat can be folded twice, once for each. A summary made before 0008 may hold both kinds of answers, and My meetings reads it until its next fold rewrites it.
+
+## A summary far behind is caught up in steps, after the answer (2026-12-30)
+- **Context:** `whole` is folded only when General or a talk reads it, so a long My meetings chat leaves it far behind. The first General question then folded everything in one prompt; past the context Ollama refused it, nothing was kept, and every try failed the same way (reproduced: 100 answers of 1,350 characters).
+- **Decision:** one fold takes in at most 8,000 tokens of turns, and each step is kept. A summary one step can bring up to date is folded before the answer, as before. One further behind is not waited for: the answer reads the summary there is and the newest turns that fit 6,000 tokens, and the steps run after it. A question, a recording or a delete ends the step under way; a note waits for that step only. A later reply carries on from the last step kept.
+- **"Continue in a new chat"** carries each summary with the newest turns that fit, 5,000 tokens in all. Folding first would lose less, but the owner would wait for many model calls; the older chat stays as it was.
+- **Consequences:** the first General answer after a long backlog does not see the turns between the summary and the newest ones. A fold that ends below what is already kept changes nothing (`Chats.fold` says so). Only the newest turns reach any prompt, dropped 3,000 tokens at a time so that Ollama can reuse what it has read.
+
+## A plain question in a talk gets a note to answer it and stop (2026-12-30)
+- **Context:** A27 says to answer a plain request and stop, but Gemma 4 12B still ended 5 of 6, then 5 of 8, plain requests with a question. Rewording A27 did not help on fresh turns (4 of 8).
+- **Evidence:** a note right after the owner's words did: 18 of 19 replies ended as wanted, and 4 of 4 turns of thinking aloud still got their question. That trial used a simpler rule for when to add it; the built rule was then measured on 20 fresh turns: 20 ended as wanted (12 plain, 6 weak reasons, 2 thinking aloud).
+- **Decision:** `asks_for_an_answer` (rules, no model call) tells a plain request from thinking aloud, and `reply` adds the note only then. When unsure there is no note, so the partner may still ask.
+- **Consequences:** the rule reads English word order only. The note is in the last message alone, so Ollama still reuses all before it.
+
+## Talk in General: how a conversation runs (2026-12-30)
+- **Context:** part 2 of Talk, on the design approved on 2026-12-29. These are the choices the design left open, or that building it changed.
+- **Decision:**
+  - One thread owns a talk's state; the microphone, the recogniser, the model, the voice, the window and the clock only send it numbered events, and an event of something dropped is ignored. The rules are plain code without threads (`talk/conversation.py`).
+  - PortAudio takes no lock of its own, so Evra has one for opening, closing and listing devices (`audio/devices_lock.py`). A recording waits at most 5 s for a device that is busy, then says so.
+  - A recording ends a talk before anything else, and lists devices again only once the talk's microphone and voice say they are closed.
+  - A turn ends 0.7 s after the last word, or 1.6 s when the words sound unfinished. A mistake here costs a second, not a sentence: speech before Evra's first sound joins the question.
+  - The microphone is ignored while Evra speaks, and for 0.3 s after.
+  - The clock goes in the last message, not the system message. Measured with gemma4:12b at 40 turns: 0.27 s to the first text, against 2.64 s when a new minute changed the start of the prompt. The chat is read into the model as a talk opens, since an unread one of 40 turns costs 2.4 to 2.8 s.
+  - A talk never moves the chat's General / My meetings switch: its turns are General ones, and the box is afterwards as the owner left it. A chat that a talk itself makes is a General chat, so there the switch does stand on General afterwards.
+  - The AI model loads on a thread of its own as a talk starts, and the chat is read ahead after that. Before, the only warm-up was a background call that the first turn cancelled, so its load could start twice. Measured with the model unloaded and 2 s of speech, twice each: first text after 2.2 s with the load kept, 4.1 s with it cancelled.
+  - A recogniser that can't be loaded within 60 s ends the talk and says so. Words said while it loads wait, and are answered.
+  - The strip shows only what Python last said of a talk and what the owner asked of that talk. A talk still running is shown on every page.
+- **Consequences:**
+  - A sentence still being spoken when End talk or Record is pressed is dropped.
+  - Other voices nearby, or a radio, join the question and hold the answer back until the talk is ended.
+  - Evra may state a wrong fact aloud. Web answers in a talk come with part 3.
+
 ## The speech model comes from a fixed commit, with the encoder that misses fewer words (2027-01-02)
-- **Context:** every fresh setup stopped at Speech models again. sherpa-onnx overwrote the Parakeet archive in its `asr-models` release a second time, on 2026-12-25, so its encoder no longer matched our SHA-256 (the first time: 2026-12-12 above). Separately, the pinned November encoder gave no text at all for some short, clear sentences.
+- **Context:** every fresh setup stopped at Speech models again. sherpa-onnx overwrote the Parakeet archive in its `asr-models` release a second time, on 2026-12-25, so its encoder no longer matched our SHA-256 (the first time: 2026-12-12 above). Separately, the pinned November encoder gave no text at all for some short, clear sentences, which a talk would take for silence.
 - **Decision:** the files come from the same publisher's Hugging Face repository at commit `1b9656b6` (2026-12-24), one by one, each still checked against its SHA-256. A commit can't be overwritten. The decoder, joiner and tokens are the ones pinned before; the encoder is the December one, which keeps 29 convolutions in float32 (sherpa-onnx PR 4510). Licence and base model are unchanged (CC-BY-4.0, nvidia/parakeet-tdt-0.6b-v3); the licence gate passes.
-- **Evidence:** 40 made-up sentences in four synthetic voices, two paddings each, 320 clips, through `ParakeetEngine` on this laptop: no text for 16 clips with the November encoder and 2 with the December one; words wrong by voice 7.0/22.0/5.5/1.9 % against 5.8/8.9/5.0/3.6 %; 93 against 69 ms a clip. Upstream's own test on 4 h 53 min of real calls: 2,208 dropped words against 930.
+- **Evidence:** 40 made-up sentences in Evra's four voices, two paddings each, 320 clips, through `ParakeetEngine` on this laptop: no text for 16 clips with the November encoder and 2 with the December one; words wrong by voice 7.0/22.0/5.5/1.9 % against 5.8/8.9/5.0/3.6 %; 93 against 69 ms a clip. Upstream's own test on 4 h 53 min of real calls: 2,208 dropped words against 930.
 - **Consequences:**
   - A model whose address ends in "/" is a folder: `ensure_model` fetches only the files that are missing or wrong.
   - Installs that already have the speech model keep the November encoder, since `is_ready` checks the marker and not the hashes (BACKLOG).
+
+## Web searches are written from the conversation, and tried twice at most (2027-01-02)
+- **Context:** part 3 of Talk, design of 2026-12-29 §6.2. A22 saw only the last message, so a follow-up was searched for without its subject, or not at all. A talk had no web.
+- **Decision:**
+  - One `Lookup` (`assistant/lookup.py`) serves typed and spoken answers. A22 reads the newest 1,500 tokens of the conversation, writes the question out in full first, and makes the searches from that. The same model does it, in a call of its own.
+  - The model asks for a search by answering with `[web]` alone: a talk's first reply to have one at all, and the writer of any answer for a second. Two searches at most, within one limit of 20 s. New sources go after the first ones in the same message, so Ollama reuses what it has read.
+  - **A meeting's words stay on the PC.** A22 never gets a My meetings answer or a summary. Code then drops any search that holds a word with a capital or a digit from this chat's My meetings answers or their summary, unless the owner said or typed it, a source held it, or it is today's date. Accents and the ways to group one number (41,500 and 41500) make no difference: two numbers that share four digits in a row count as one. A question worded by a button does not count as the owner's words, also when it is asked again or in General. A continued chat inherits the list of such words (`conversation_summary`, kind `private`; no migration). Evra says that it held back.
+  - In a talk Evra says "Let me look that up.", and the strip reads "Searching the web" until the answer goes on. It is one reply, so Esc, Record and End work as before. Sources and searches are shown in the chat only.
+- **Evidence** (gemma4:12b, real sources, 2027-01-02):
+  - 24 follow-ups (`tools/bakeoff_web.py --follow-ups`): the subject was in the search for 23, against 0 before. Read by hand, 20 answers were right, against 13 with no lookup, which is what A22 had given them. 24 standalone questions: 24, 24 and 23 plans right in three runs, against 24.
+  - 20 spoken turns (`--talk`): in three runs of the final wording 9, 10 and 10 of the 10 that need the web were looked up, and none of the 10 others. First word of the answer after 5.0 to 5.6 s median, 9.4 to 9.9 s worst. Eight turns in one chat, twice: 16 of 16 as wanted.
+  - Wording matters to Gemma: "reply with only [web]" gave blank replies (control tokens up to the limit) in 5 of 18, "your whole reply is [web]" in none of 18. With Web answers on, one note gives a plain question its two ways to reply: 32 of 32 looked up, 0 of 16 wrongly; two separate notes reached 25 of 32. A blank first reply to a plain question is now taken as a wish to search.
+- **Consequences:** writing a search takes about 0.5 s longer (1.25 against 0.74 s median). A number written in words or shortened ("40k" for 40,000), or a name in small letters in the meeting's answer, is not recognised by the guard. After a My meetings answer was removed with its meeting, later answers in that chat are kept from the writer of searches, so a follow-up there may need its subject named. Whatever the owner says can be searched for, also when they learnt it in a meeting.
+
+## Tasks said in a typed chat are saved at once, and code works out the times (2027-01-02)
+- **Context:** part 4 of Talk, design of 2026-12-29 (`2026-12-29-chat-tasks-design.md`).
+- **Decision:**
+  - A call of its own (A30) finds tasks in the owner's message, after the answer. Code checks that the words, the due day and the reminder are really in that message, and reads the time (`tasks/when.py`). A doubt, or a question that asks Evra for nothing, changes and removes nothing.
+  - "Remind me" runs A30 first, and code answers with the time it set. The model answers only when the message asks for more.
+  - What a chat does can be undone. A task that a chat changes keeps what it was, and one it drops is set aside, never deleted: a misread "drop that" must not lose a promise.
+  - A change moves one time. It is the reminder's when the task has no other, when Evra asked for it, or when the words name the reminder; "by Friday" is always the due day. A clock time alone keeps the day it had, except after "remind me". When the model marks a change but leaves the time out ("make that 4"), code reads the message for it.
+  - "Forget that reminder" takes only the reminder from a promise with a due day. A task that is nothing but a reminder is set aside.
+  - Each Undo takes back one turn, and a reminder already sent is never sent again unless it gets a new time.
+  - In a chat that is not saved, only a reminder asked for is kept, and the same chat can change it or call it off.
+  - General no longer says that it noted or saved anything (A16, A23, A24): it did so for "I'll send Priya the quote by Friday".
+  - After A30 the chat is read into the model again. Without that the next first word came after 0.70 s against 0.20 s on an empty chat, since A30's prompt had taken its place in Ollama.
+- **Evidence** (gemma4:12b): 29 of 30 tasks caught and 0 of 30 other messages saved (wanted 27 and at most 1); 15 of 15 and 0 of 15 on 30 more turns. 0.5 s a call. First word of the next answer 0.45 s with A30 and 0.45 s without (median of 6, one run).
+- **Consequences:** "Arjun's sending me the numbers on Monday." is missed each time. The planner's own "remind" and "add a promise" stay in A14's list, and nothing acts on them: taking them out would mean measuring the plans again. An answer whose question was not read for tasks, since another question came, is read after the next one, but not once Evra was closed between.
+
+## Reminders come from the tray, and one copy of Evra runs (2027-01-02)
+- **Context:** same design, §6. Nothing stopped a second copy before, which would have taken the first one's running recording for a crashed one.
+- **Decision:**
+  - One thread looks at the clock every 5 s, rather than waiting for a set moment: sleep, a changed clock and a changed task then need no code of their own. A reminder is marked as sent only once Windows was given it.
+  - The tray icon and the notification are WinForms', through pythonnet, which pywebview already loads: no new package (`pystray` is LGPL).
+  - Closing the window hides it only while a reminder waits. It then ends a talk, and a recording as Stop does, so nothing listens unseen. Quit, Task Manager's End task and Windows shutting down always close Evra.
+  - One copy per data folder, by a named mutex. A second start brings the first one's window up and ends; one started while the first is closing waits up to 30 s and then opens.
+  - Starting with Windows is one value under the owner's Run key, off until switched on.
+- **Evidence:** run once for real on made-up data: hidden by the X, shown by a second start, the reminder 0.6 s after its time, closed by the X with nothing waiting, started hidden, ended cleanly. That run found what the stand-ins had not: pythonnet refuses a plain 0 for the icon's kind, so no notification showed. The review found that a click on one would have frozen Evra: the page was told from the GUI thread that it waits for. It is told from a thread of its own now; run for real through the same handler on the GUI thread, Promises opened and the page kept answering.
+- **Consequences:** the icon is there while Evra runs, also with no reminder. A notification still in Windows' own list after Evra was closed does nothing when clicked. `evra record` and the other commands are not counted as copies.
+
+## A talk in My meetings says only what was found (2027-01-02)
+- **Context:** part 5 of Talk, design of 2026-12-29, §6.2. What Evra says aloud can't show its source, so it must not be guessed.
+- **Decision:**
+  - The partner asks for a lookup with `[look]` and the question in full. Code asks for it whenever a question about something that happened names a known person or uses a meeting word (`asks_about_meetings`; not one that asks for advice), and when the model starts to say that it doesn't know: the start of such a reply is held back until that is clear.
+  - The lookup is a typed question's own (`run_reply`). When its plan says that the question is not about the meetings, a talk looks all the same: the plan said so each time for "How many people filled in the engagement survey?", which a meeting had answered.
+  - Several points are put into one or two sentences by a call of their own (A28), which sees only the points. A name, number, "tomorrow" or "not" that they don't hold, and the points themselves are spoken; what the question held doesn't count, since a question can be wrong. When nothing is found, a question about what happened gets "I couldn't find that" from code, never the model's own knowledge. One short point is always spoken as it is, which saves a call.
+  - A talk in My meetings never searches the web, also when Web answers is on.
+  - A looked-up answer is stored as a My meetings answer, with the words said and the points. Any other reply of a talk is stored as a General one, so it is never evidence. Both the words and the points of a lookup are kept from a web search, like those of a typed answer. After one, the writer of searches doesn't read the text of any later answer either, typed or spoken, also in a chat continued from that one: it may put the meeting in other words. Of a web answer it reads the sources' titles. Numbers in words count as numbers there.
+  - The switch can be moved during a talk and counts from the next answer.
+- **Evidence** (gemma4:12b, 20 turns, three runs): 10, 10 and 10 of 10 looked up, 0, 0 and 0 of 10 others, 10 of 10 facts right. The answer after 8.3, 7.3 and 7.3 s median, 12.9 s worst. Before one short point was spoken as it is, the median was 8.7 and 8.9 s, and one of 20 questions got "I don't have any records" with no lookup.
+- **Consequences:** a topic with several points takes 11 to 13 s. Code checks names and numbers, not the sense: a sentence that joins two right facts wrongly would be spoken, with the points under it in the chat. A web search in a chat that used the meetings reads less of it, so a follow-up there may need its subject named.
+
+## The note of a talk keeps whose idea was whose, and a talk saves tasks as a typed chat does (2027-01-02)
+- **Context:** part 6 of Talk, design of 2026-12-29, §8 and §10. The note writer reads meeting transcripts, and the owner asked that Evra's suggestions never become their decisions or promises unless they agreed.
+- **Decision:**
+  - The chat is copied into a meeting of mode `solo` (one for each chat), typed and spoken turns both, and the ordinary note job runs on it. Writing it again copies the chat again; a line keeps its id, so ticks stay. Only saved chats in which the owner spoke are offered a note.
+  - A decision or next step that Evra brought up first needs a yes: one call for each (A29), and code checks that the words it gives are the owner's and hold no "maybe". A check that fails is a no. An idea is the owner's own only if they said it outright before Evra did. What isn't agreed to stands under "Evra's suggestions (not agreed)". The owner's clear no to an idea is a decision of theirs; an unclear no is left out.
+  - Evra's lines and that section are never evidence in My meetings, and Evra never owns a task.
+  - A next step that is already a task of the chat is linked to it and shares its tick, its day and its reminder. Said in the same words of the owner's, a near wording is enough; elsewhere the step may hold no word that the task lacks ("Send the contract" is not "Send the quote"). One undone in the chat stays away. One with a day, found only by the note, becomes a task; one without a day stays in the note.
+  - A reminder asked for aloud is set before the reply, and code says when it comes, from what was saved ("Okay, today at 3."). Every other task is looked for while Evra speaks, in the gap where the chat is read ahead. The owner's next words end that call, and it is made again after the next reply, typed or spoken, or as the talk ends, unless a recording ended it. When the words grow before Evra's first sound, what the first reading saved is taken back before the second. "Remind me how…" is a question.
+- **Evidence** (gemma4:12b, `tools/bakeoff_talk_note.py`, 12 made-up talks with two planted suggestions each): all 12 agreed to are kept as the owner's, and none of the 12 others. 15 to 21 s a note. Last word to first sound over 20 spoken turns: median 1.99 s with tasks being found, 2.22 s without (worst 3.12 and 2.91 s), so they cost no time; A30 takes 0.75 to 2 s while Evra speaks.
+- **Consequences:** a "yes" given more than three turns later is missed, and the idea stands under the suggestions. A task saved in the chat that the note's model misses is not added to the note.
+
+## Kokoro is left out: its word list does not pass the licence gate (2027-01-02)
+- **Context:** part 7 of Talk was Kokoro as an optional voice engine to try, only if its word list passed the licence gate (design of 2026-12-29, §7).
+- **Evidence:** sherpa-onnx builds `lexicon-us-en.txt` from misaki's `us_gold.json` and `us_silver.json` (`scripts/kokoro/v1.0/run.sh`). misaki is published under Apache-2.0, but its maintainer says (hexgrad/misaki issue 51, 2025-02-14) that the silver list is what `espeak-ng` 1.52, a GPL program, gave for a large word list, changed by code, and that the gold list began from "local datasets of IPA labels" that are not named. Two issues asking for the sources (107 and 113) had no answer from the maintainer on 2027-01-02.
+- **Decision:** not added. The Apache-2.0 label can't be relied on for data whose origin is GPL output and unnamed sources. Nothing was downloaded into Evra and no code was written. Pocket, with its four voices, stays the only engine.
+- **Alternatives:** a word list with a clear licence (CMUdict is the usual one), its sounds rewritten into Kokoro's own set. It would need its own gate check and a listening test, and Kokoro would still be slower than Pocket (1.35 against 0.59 s to the first sound) and skip words that are not in the list.
+- **Consequences:** the seven parts of Talk are done but for the owner's own check with a microphone.

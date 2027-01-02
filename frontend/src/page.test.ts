@@ -30,7 +30,7 @@ it("lays the Assistant out by the room its page, head, box and sheet have", () =
   expect(css).toMatch(/@container assistant \(width >= 68rem\)\s*\{[^@]*\.chats\s*\{[^}]*display:\s*flex;/);
   expect(css).toMatch(/@container assistant \(width >= 68rem\)\s*\{[^@]*\.head-actions\s*\{\s*display:\s*none;/);
   expect(css).toMatch(/@container assistant-head \(width < 36rem\)\s*\{[^@]*\.fold-label\s*\{[^}]*clip-path:\s*inset\(50%\);/);
-  expect(css).toMatch(/@container assistant-box \(width < 34rem\)\s*\{[^@]*grid-template-areas:\s*"switch switch"/);
+  expect(css).toMatch(/@container assistant-box \(width < 34rem\)\s*\{[^@]*grid-template-areas:\s*"switch switch switch"/);
   expect(css).toMatch(/@container \(width < 600px\)\s*\{[^@]*\.jump-label\s*\{[^}]*clip-path:\s*inset\(50%\);/);
 });
 

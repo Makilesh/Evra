@@ -89,6 +89,7 @@ function PromiseRows({ ids, count, actions }: { ids: string[]; count: number; ac
         level={3}
         onStatus={actions.onStatus}
         onOpenMeeting={actions.onOpenMeeting}
+        onOpenChat={actions.onOpenChat}
         fallback={rows}
         now={actions.now}
       />

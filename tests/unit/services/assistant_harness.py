@@ -26,6 +26,7 @@ from evra.notes.extract import CheckedItem, ItemKind
 from evra.notes.validate import CheckedBullet, CheckedNote
 from evra.paths import AppPaths
 from evra.services.assistant import AssistantService
+from evra.services.assistant_reply import READ_AHEAD
 from evra.services.slot import JobSlot
 from evra.store.chats import ChatMode, ChatStore, Message
 from evra.store.db import connect
@@ -42,7 +43,7 @@ LLM = LlmSettings(model="fake:1b")
 VIEW_KEYS = {
     "id", "chat_id", "role", "mode", "kind", "state", "text", "created_at", "reason", "stage",
     "stages", "coverage", "points", "lists", "ask", "choices", "chips", "offer", "dropped",
-    "cpu", "model", "seq", "sources", "skipped",
+    "cpu", "model", "seq", "sources", "searches", "skipped", "spoken", "tasks",
 }  # fmt: skip
 CHAT_KEYS = {"id", "title", "updated_at", "mode", "saved", "replying"}
 INVALID = {"ok": False, "reason": "invalid"}
@@ -82,6 +83,10 @@ class Fake(FakeProvider):
     ) -> None:
         super().__init__(list(replies), streams=list(streams), gpu=gpu)
         self.titles = list(titles)
+        self.tasks: list[dict[str, Any]] = []  # A30's forms, in turn
+        self.hold_tasks = False
+        self.task_calls: list[list[ChatMessage]] = []
+        self.read_ahead: list[list[ChatMessage]] = []
         self.title_calls: list[list[ChatMessage]] = []
         self.schemas: list[dict[str, Any]] = []  # each JSON call's, as sent
         self.hold_json, self.hold_at, self.hold_title = hold_json, hold_at, hold_title
@@ -123,6 +128,16 @@ class Fake(FakeProvider):
         cancel: Cancel | None = None,
     ) -> ChatResult:
         stop_if_set(cancel)
+        if messages[-1].content == READ_AHEAD:
+            self.read_ahead.append(list(messages))
+            return ChatResult("{}", 1, 1, 0.1, False)
+        if "tasks" in schema["properties"]:  # A30: no task, unless told
+            self.task_calls.append(list(messages))
+            if self.hold_tasks:
+                self.hold_tasks = False
+                self._hold(cancel)
+            form = self.tasks.pop(0) if self.tasks else {"tasks": []}
+            return ChatResult(json.dumps(form), 1, 1, 0.1, False)
         if self.hold_json:
             self.hold_json = False
             self._hold(cancel)

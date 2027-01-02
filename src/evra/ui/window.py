@@ -17,6 +17,7 @@ from evra.bridge.events import EventBus
 from evra.config import Theme
 from evra.constants import APP_NAME, APP_USER_MODEL_ID
 from evra.ui.titlebar import TitleBar
+from evra.ui.tray import Tray
 
 log = structlog.get_logger(__name__)
 
@@ -165,11 +166,13 @@ def open_main_window(
     webview: Any = None,
     place: Callable[[Any], None] = place_window,
     title_bar: TitleBar | None = None,
+    tray: Tray | None = None,
     handle_of: Callable[[Any], int] = native_handle,
 ) -> None:
     """Open Evra's window and run until it closes. `storage_dir` holds the WebView2 profile
     (D23: never %TEMP%); private mode still wipes it on close. The title bar, when given, takes
-    the page's colours as the window shows (the page's own theme from then on). `webview`,
+    the page's colours as the window shows (the page's own theme from then on). `tray`, when
+    given, decides what closing the window does. `webview`,
     `place` and `handle_of` are stand-ins in tests."""
     if webview is None:
         import webview  # here: loads pythonnet/WebView2 only when a window is needed
@@ -188,6 +191,7 @@ def open_main_window(
         height=height,
         min_size=MAIN_MIN_SIZE,
         background_color=window_background(theme, windows_dark=windows_prefers_dark),
+        hidden=tray is not None and tray.start_hidden,
     )
     if window is None:
         raise RuntimeError("pywebview did not create a window")
@@ -208,6 +212,8 @@ def open_main_window(
             log.warning("title_bar_not_coloured", error=type(exc).__name__)
 
     window.events.before_show += put
+    if tray is not None:
+        tray.attach(window, APP_ICON)
     bus.attach(window)
     storage_dir.mkdir(parents=True, exist_ok=True)
     # The page is one file and reads no other (its Content Security Policy allows none): no

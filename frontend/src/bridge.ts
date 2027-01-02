@@ -33,6 +33,8 @@ export interface MeetingSummary {
   has_note: boolean;
   /** Who the 1:1 was with, once the owner has said. */
   with_name: string | null;
+  /** A talk with Evra, copied from its chat when its note was written. */
+  talk?: boolean;
 }
 
 /** Someone the owner named as who a 1:1 was with. Never the owner, who shows as "You". */
@@ -89,6 +91,8 @@ export interface NoteItem {
   status: ItemStatus;
   owner: string | null;
   due: string | null;
+  /** When its reminder comes, for a next step that is a task too. */
+  remind_at?: number | null;
 }
 
 /** An action item that "You" or "Them" took on, in a 1:1's current note (Plan C): open, or set
@@ -99,11 +103,19 @@ export interface OpenPromise {
   text: string;
   due: string | null;
   owner: "You" | "Them";
-  meeting_id: string;
+  /** Null for a task said in a chat. */
+  meeting_id: string | null;
+  /** Or its chat's title, "" once that is gone. */
   meeting_title: string;
   started_at: number;
   /** Who the 1:1 was with, once the owner has said. */
   person: Person | null;
+  /** The chat it was said in; null once that is gone, or for one that was not saved. */
+  chat_id?: string | null;
+  /** Who does it or whom it is for, as said in the chat, when that is no person the owner named. */
+  who?: string | null;
+  /** A reminder still to come. */
+  remind_at?: number | null;
   /** The first line of the meeting's transcript it cites, and when that line starts. */
   utterance_id: string | null;
   start_ms: number | null;
@@ -261,7 +273,8 @@ export interface QuestionUpdated {
 // (a stage, Stop, the stored outcome), then `chats.changed` once its reply is over.
 
 export type ChatMode = "meetings" | "general";
-/** Final: answered, not_found, unchecked, stopped, failed, removed. Live: sent, asking, streaming. */
+/** Final: answered, not_found, unchecked, stopped, failed, removed, and a talk's cut (off) and
+ *  skipped (before any sound). Live: sent, asking, streaming. */
 export type MessageState =
   | "sent"
   | "asking"
@@ -271,8 +284,28 @@ export type MessageState =
   | "unchecked"
   | "stopped"
   | "failed"
-  | "removed";
-export type AnswerKind = "list" | "topic" | "detail" | "catchup" | "general" | "ask_back" | "decline" | "answer";
+  | "removed"
+  | "cut"
+  | "skipped";
+export type AnswerKind = "list" | "topic" | "detail" | "catchup" | "general" | "ask_back" | "decline" | "answer" | "reminded";
+/** A task said in a chat, as shown under the turn that added, changed or set it aside. */
+export interface ChatTask {
+  id: string;
+  /** Null when the chat is not saved: the task is kept all the same. */
+  chat_id: string | null;
+  text: string;
+  /** When it is due, in the owner's words, and the day and moment read from them. */
+  due: string | null;
+  due_on: string | null;
+  due_at: number | null;
+  /** A time was given, or a reminder asked for, that Evra could not read a time from. */
+  ask: boolean;
+  status: ItemStatus;
+  remind_at: number | null;
+  /** The turn changed or set aside a task from before: Undo puts it back. */
+  changed: boolean;
+}
+
 /** Why Python did not take a question: bad input, a recording or a note being written, another
  *  reply (`busy_chat` names its chat; none when the Ask tab's question holds the slot), no such
  *  chat or message. */
@@ -371,8 +404,11 @@ export interface ChatMessage {
   reason: string | null;
   /** The web sources of a General answer, [] when it used none. */
   sources: WebSource[];
+  /** The web searches made for it, as Evra wrote them: the tool, and what it was asked. */
+  searches: { tool: string; text: string }[];
   /** Pasted links that could not be read: the site and why (an error code), [] for none. */
   skipped: { site: string; why: string }[];
+  tasks: ChatTask[];
   stage: Stage | null;
   stages: { stage: Stage; count: number | null }[];
   /** `documents`: how many documents were searched, only when any were. A "passages" answer read
@@ -397,6 +433,10 @@ export interface ChatMessage {
   /** The reply's live events this copy reflects (each stage, Stop and delta, counted from 1);
    *  0 once stored. A live copy's text is only what those events sent. */
   seq: number;
+  /** Said in a talk: a question by voice, or an answer given in one. */
+  spoken: boolean;
+  /** Only while an answer is being said: how many characters of its text have begun to sound. */
+  said?: number;
 }
 
 /** A chat with its messages, and its summary's share of its room once that nears full. */
@@ -404,6 +444,8 @@ export interface OpenChat {
   chat: ChatSummary;
   messages: ChatMessage[];
   meter: number | null;
+  /** The meeting that holds the note of its talk, once one is written. */
+  note_id?: string | null;
 }
 
 /** Which starter questions have something to show, and whom the two about a person name. */
@@ -485,6 +527,12 @@ export interface SettingsInfo {
   owner_name: string;
   /** General may look things up on the allowed web sources (off until the owner turns it on). */
   web_answers: boolean;
+  /** When a reminder comes on a day said with no time: "09:00". */
+  remind_at: string;
+  /** Closing the window keeps Evra by the clock while a reminder waits. */
+  in_tray: boolean;
+  /** Evra starts by the clock when the owner signs in to Windows. */
+  with_windows: boolean;
   data_dir: string;
   version: string;
   /** The owner's own Ollama is installed, and the settings use it: Evra can start it. */
@@ -659,6 +707,92 @@ export interface DocumentProgress {
   total: number;
 }
 
+// --- The voices (evra.services.voices) ---
+
+/** Where a talk starts: the Assistant's General or My meetings. */
+export type TalkStart = "general" | "meetings";
+
+/** Everything about the voices, as `voice_state` gives it and `voice.state` sends it, whole. */
+export interface VoiceState {
+  /** The engine and every voice are on this PC. */
+  ready: boolean;
+  /** The voice chosen, by id. */
+  voice: string;
+  starts_in: TalkStart;
+  voices: { id: string; name: string }[];
+  /** What is still to download, in MB (10^6 bytes); 0 once ready. */
+  download_mb: number;
+  download: {
+    state: "idle" | "running" | "stopping" | "failed";
+    /** Bytes. */
+    done: number;
+    total: number;
+    /** Only when failed. */
+    reason: "" | "offline" | "disk" | "checksum" | "error";
+  };
+  /** The voice heard now, from the press on, so also while its sample is being made; "" for none. */
+  playing: string;
+  /** Whom the engine and the voices are by, a sentence each. */
+  credits: string[];
+}
+
+/** `voice.failed`: a sample couldn't be heard. It comes after the state that ends it. */
+export interface VoiceFailed {
+  reason: "no_speaker" | "error";
+}
+
+export interface VoiceReply {
+  ok: boolean;
+  /** "recording": the microphone is in use; "not_saved": applied, but not written to disk. */
+  reason?: "busy" | "closing" | "unknown" | "not_ready" | "recording" | "not_saved" | "invalid";
+}
+
+// --- Talk (evra.services.talk): a hands-free conversation in a chat, one at a time ---
+
+export type TalkPhase = "opening" | "listening" | "thinking" | "speaking" | "ended";
+export type TalkEnding = "owner" | "silence" | "recording" | "mic" | "model" | "recogniser" | "closing";
+
+/** How the talk goes, as `talk_state` gives it and `talk.state` sends it on every change. */
+export interface TalkState {
+  state: TalkPhase;
+  /** "" for a new chat until it listens, and with no talk since the app started. */
+  chat_id: string;
+  /** The microphone in use, by name; "" until it is open. */
+  mic: string;
+  /** Why it ended; "" until then. */
+  ended: TalkEnding | "";
+  /** What went wrong in the latest turn: nothing to play the voice on, the voice itself, or words
+   *  that were not made out. */
+  problem: "" | "no_speaker" | "voice" | "not_caught";
+  /** Where Evra looks things up for the answer under way; false when it doesn't. */
+  searching: false | "web" | "meetings";
+  /** The switch: where the next answer comes from. */
+  mode: ChatMode;
+  /** Since the microphone opened. */
+  seconds: number;
+}
+
+/** `talk.turn`: a question stored with its answer still to come; sent again as the question grows. */
+export interface TalkTurn {
+  chat_id: string;
+  question: ChatMessage;
+  answer: ChatMessage;
+}
+
+/** Why a talk did not start. "ended": the owner ended it before it had opened. */
+export type TalkRefusal = AssistantRefusal | "no_model" | "no_voice" | "no_speech_model" | "mic" | "recogniser" | "ended";
+
+export interface TalkReply {
+  ok: boolean;
+  /** Only when ok: the chat it is in, new when none was given. */
+  chat?: ChatSummary;
+  reason?: TalkRefusal;
+  busy_chat?: { id: string; title: string };
+  /** Only for "mic", as `start_recording` gives them. */
+  error?: string;
+  hint?: string;
+}
+
 export interface EvraApi {
   ping(message: string): Promise<PingReply>;
   app_info(): Promise<AppInfo>;
@@ -669,12 +803,18 @@ export interface EvraApi {
   start_recording(micName: string): Promise<StartReply>;
   stop_recording(): Promise<OkReply>;
   write_note(meetingId: string): Promise<OkReply>;
+  /** The note of a saved chat with a talk in it, written or written again. */
+  write_chat_note(chatId: string): Promise<OkReply & { meeting_id?: string }>;
   ask_meeting(meetingId: string, question: string): Promise<AskReply>;
   /** Reads the meeting into the model ahead of a question; the reply says nothing useful. */
   prepare_ask(meetingId: string): Promise<OkReply>;
   rename_meeting(meetingId: string, title: string): Promise<OkReply>;
   /** Saved, it is followed by `promises.changed`. */
   set_item_status(itemId: string, status: ItemStatus): Promise<OkReply>;
+  /** Take back what a turn did to a task. Followed by `promises.changed`, as the next is. */
+  undo_task(taskId: string): Promise<OkReply>;
+  /** Set a task's reminder from the owner's words; "unreadable" when they hold no time. */
+  remind_of_task(taskId: string, words: string): Promise<{ ok: boolean; reason?: string }>;
   /** Read again on `promises.changed`: a status, a new note or who a 1:1 was with changed. */
   list_promises(): Promise<PromiseLists>;
   /** The meeting's whole pad, as it is now; Python refuses all of it if any line is bad. */
@@ -740,6 +880,9 @@ export interface EvraApi {
   /** What Evra calls the owner; "" for no name. */
   set_owner_name(name: string): Promise<OwnerNameReply>;
   set_web_answers(on: boolean): Promise<OkReply>;
+  set_reminder_time(clock: string): Promise<OkReply>;
+  set_in_tray(on: boolean): Promise<OkReply>;
+  set_with_windows(on: boolean): Promise<OkReply>;
   /** The name Windows has for the owner, for the welcome's name box to start from. */
   guess_owner_name(): Promise<OwnerNameGuess>;
   /** The microphone the next recording uses, by name ("" = Windows default), as the rail keeps it. */
@@ -758,6 +901,31 @@ export interface EvraApi {
   remove_document(documentId: string): Promise<OkReply>;
   /** Evra's copy, in the program Windows uses for its type. */
   open_document(documentId: string): Promise<OkReply>;
+  /** Null when Python has no voices (tests). */
+  voice_state(): Promise<VoiceState | null>;
+  /** Fetches what is missing; its progress comes as `voice.state`. */
+  download_voices(): Promise<VoiceReply>;
+  /** What was fetched stays for the next download. */
+  stop_voice_download(): Promise<VoiceReply>;
+  /** Plays a voice's sample, instead of the one playing. It doesn't choose the voice. */
+  play_voice(voiceId: string): Promise<VoiceReply>;
+  /** Answers once it is silent. */
+  stop_voice(): Promise<VoiceReply>;
+  set_voice(voiceId: string): Promise<VoiceReply>;
+  set_talk_starts_in(where: TalkStart): Promise<VoiceReply>;
+  /** Turns the microphone on, in a chat or a new one (`chatId` null, kept unless `save` is false),
+   *  on the side the owner picked by hand (`mode`) or the one in Settings (null).
+   *  Answers once it listens, or with why not. Only ever called for the owner's press on Talk. */
+  talk_start(chatId: string | null, save: boolean, mode: ChatMode | null): Promise<TalkReply>;
+  /** Moves the switch of the talk under way. */
+  talk_mode(mode: ChatMode): Promise<AssistantOk>;
+  /** Typed instead of spoken: one more turn, answered aloud. */
+  talk_say(text: string): Promise<AssistantOk>;
+  /** Cuts the answer off, and listens again. */
+  talk_skip(): Promise<AssistantOk>;
+  talk_end(): Promise<AssistantOk>;
+  /** The last `talk.state`; null when Python has no Talk (tests). */
+  talk_state(): Promise<TalkState | null>;
 }
 
 type Handler = (payload: unknown) => void;

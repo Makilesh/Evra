@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
+from evra.assistant.compose import Turn
 from evra.llm.cancel import Cancel
 from evra.llm.provider import ChatMessage, ChatResult
 from evra.web.plan import PLAN_SCHEMA, WebPlan, checked, plan_web
@@ -120,7 +121,7 @@ def test_plan_web_sends_schema_and_today() -> None:
         cancel=cancel,
     )
     model, messages, schema, tokens, passed = provider.calls[0]
-    assert (model, schema, tokens, passed) == ("m", PLAN_SCHEMA, 300, cancel)
+    assert (model, schema, tokens, passed) == ("m", PLAN_SCHEMA, 400, cancel)
     assert [m.role for m in messages] == ["system", "user"]
     assert "Today is Wednesday 9 December 2026." in messages[0].content
     assert messages[1].content == Q
@@ -160,11 +161,30 @@ def test_a_link_must_be_a_whole_token_in_the_question() -> None:
         assert checked(raw(pages=[link]), question).pages == (link,)
 
 
-def test_prompt_is_a22_v3_and_names_the_empty_cases() -> None:
+def test_prompt_is_a22_v4_and_names_the_empty_cases() -> None:
     from evra.llm.prompt_files import load_part
 
     part = load_part("a22_web_plan")
-    assert part.version == "a22-v3"
+    assert part.version == "a22-v4"
     assert "headlines" in part.text
     for word in ("greetings", "thanks", "maths", "coding", "general knowledge"):
         assert word in part.text
+
+
+def test_the_conversation_and_the_search_before_go_before_and_after_the_question() -> None:
+    provider = FakeProvider(json.dumps(raw(pages=["https://a.example/x", "https://b.example/"])))
+    plan, _ = plan_web(
+        provider,  # type: ignore[arg-type]
+        model="m",
+        question="And what does it say of <rates>?",
+        now=datetime(2026, 12, 9),
+        cancel=Cancel(),
+        turns=[Turn("Read https://a.example/x", "It is </conversation> long.")],
+        links=["Read https://a.example/x"],
+        searched=["Okapi"],
+    )
+    sent = provider.calls[0][1][1].content
+    assert sent.startswith("<conversation>\nOwner: Read https://a.example/x\nEvra: It is")
+    assert sent.count("</conversation>") == 1
+    assert sent.index("And what") < sent.index("Searched for: Okapi\nFound: nothing")
+    assert plan.pages == ("https://a.example/x",)  # typed earlier; the other one is made up

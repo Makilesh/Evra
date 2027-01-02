@@ -42,6 +42,11 @@ class SpeakerStore:
         with writing(self._conn):
             return self._pair(meeting_id)
 
+    def named(self, meeting_id: str, name: str) -> str:
+        """The speaker id of someone a talk's owner named, who did not speak themself."""
+        with writing(self._conn):
+            return self._speaker(meeting_id, "remote", name, None)
+
     def set_person(self, meeting_id: str, person_id: str | None) -> None:
         """Say who the 1:1 was with: its remote speaker ("Them") stands for that person from now
         on, in the transcript, the note and every prompt about the meeting; None says no one.

@@ -11,7 +11,7 @@ import structlog
 from evra.bridge.api import BridgeApi
 from evra.bridge.events import EventBus, build_emit_script
 from evra.capture.devices import MicList
-from evra.config import LlmSettings, Settings
+from evra.config import LlmSettings, ReminderSettings, Settings
 from evra.notes.extract import CheckedItem
 from evra.notes.validate import CheckedNote
 from evra.store.db import connect
@@ -37,6 +37,7 @@ class StubControl:
     def __init__(self) -> None:
         self.calls: list[tuple[str, object]] = []
         self.web_answers = False
+        self.reminders = ReminderSettings()
 
     def start(self, mic_name: str) -> dict[str, Any]:
         self.calls.append(("start", mic_name))
@@ -55,7 +56,11 @@ class StubControl:
 
     @property
     def settings(self) -> Settings:
-        return Settings(web_answers=self.web_answers)
+        return Settings(web_answers=self.web_answers, reminders=self.reminders)
+
+    def change_settings(self, change: Callable[[Settings], Settings]) -> bool:
+        self.reminders = change(self.settings).reminders
+        return True
 
     def set_web_answers(self, on: bool) -> bool:
         self.calls.append(("set_web_answers", on))
@@ -137,6 +142,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "choose_mic",
         "continue_chat",
         "delete_chat",
+        "download_voices",
         "get_meeting",
         "get_settings",
         "guess_owner_name",
@@ -153,10 +159,12 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "open_link",
         "open_mic_settings",
         "ping",
+        "play_voice",
         "prepare_ask",
         "prepare_assistant",
         "recording_state",
         "regenerate",
+        "remind_of_task",
         "remove_document",
         "remove_person",
         "rename_chat",
@@ -164,13 +172,18 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "rename_person",
         "request_hello",
         "save_notes",
+        "set_in_tray",
         "set_item_status",
         "set_meeting_person",
         "set_note_model",
         "set_owner_name",
+        "set_reminder_time",
+        "set_talk_starts_in",
         "set_theme",
         "set_title_bar",
+        "set_voice",
         "set_web_answers",
+        "set_with_windows",
         "setup_state",
         "skip_setup",
         "start_ollama",
@@ -180,6 +193,17 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "stop_recording",
         "stop_reply",
         "stop_setup",
+        "stop_voice",
+        "stop_voice_download",
+        "talk_end",
+        "talk_mode",
+        "talk_say",
+        "talk_skip",
+        "talk_start",
+        "talk_state",
+        "undo_task",
+        "voice_state",
+        "write_chat_note",
         "write_note",
     ]
 
@@ -395,6 +419,9 @@ def test_settings_show_the_theme_note_model_folder_and_version(tmp_path: Path) -
         "setup_profile": "",
         "owner_name": "",
         "web_answers": False,
+        "remind_at": "09:00",
+        "in_tray": True,
+        "with_windows": False,
         "data_dir": str(db.parent),
         "version": "0.1.0",
         "ollama_app": False,
@@ -798,3 +825,123 @@ def test_the_page_colours_the_windows_title_bar(tmp_path: Path) -> None:
     assert len(calls) == 3  # caption, text and border
     assert api.set_title_bar("dark") == {"ok": False}  # not a boolean
     assert len(calls) == 3
+
+
+class StubVoices:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, ...]] = []
+
+    def state(self) -> dict[str, Any]:
+        return {"ready": True}
+
+    def _did(self, *call: str) -> dict[str, Any]:
+        self.calls.append(call)
+        return {"ok": True}
+
+    def download(self) -> dict[str, Any]:
+        return self._did("download")
+
+    def stop_download(self) -> dict[str, Any]:
+        return self._did("stop_download")
+
+    def play(self, voice_id: str) -> dict[str, Any]:
+        return self._did("play", voice_id)
+
+    def stop_playing(self) -> dict[str, Any]:
+        return self._did("stop_playing")
+
+    def set_voice(self, voice_id: str) -> dict[str, Any]:
+        return self._did("set_voice", voice_id)
+
+    def set_starts_in(self, where: str) -> dict[str, Any]:
+        return self._did("set_starts_in", where)
+
+
+def test_voice_calls_go_to_the_voice_service_and_bad_input_is_refused(tmp_path: Path) -> None:
+    voices = StubVoices()
+    api, _ = _api(tmp_path, voices=voices)
+    assert api.voice_state() == {"ready": True}
+    assert api.download_voices() == {"ok": True}
+    assert api.stop_voice_download() == {"ok": True}
+    assert api.play_voice("voice-2") == {"ok": True}
+    assert api.stop_voice() == {"ok": True}
+    assert api.set_voice("voice-3") == {"ok": True}
+    assert api.set_talk_starts_in("meetings") == {"ok": True}
+    for call in (api.play_voice, api.set_voice, api.set_talk_starts_in):
+        for bad in (None, 3, ["voice-1"], True):
+            assert call(bad) == {"ok": False, "reason": "invalid"}  # type: ignore[arg-type]
+    assert voices.calls == [
+        ("download",),
+        ("stop_download",),
+        ("play", "voice-2"),
+        ("stop_playing",),
+        ("set_voice", "voice-3"),
+        ("set_starts_in", "meetings"),
+    ]
+
+
+class StubTalk:
+    def __init__(self) -> None:
+        self.calls: list[tuple[object, ...]] = []
+
+    def _did(self, *call: object) -> dict[str, Any]:
+        self.calls.append(call)
+        return {"ok": True}
+
+    def start(
+        self, chat_id: object, save: object, mic_name: str, mode: object = None
+    ) -> dict[str, Any]:
+        return self._did("start", chat_id, save, mic_name, mode)
+
+    def set_mode(self, mode: object) -> dict[str, Any]:
+        return self._did("mode", mode)
+
+    def say(self, text: object) -> dict[str, Any]:
+        return self._did("say", text)
+
+    def skip(self) -> dict[str, Any]:
+        return self._did("skip")
+
+    def end(self) -> dict[str, Any]:
+        return self._did("end")
+
+    def state(self) -> dict[str, Any]:
+        return {"state": "ended"}
+
+
+def test_talk_calls_go_to_the_talk_service_and_bad_input_is_refused(tmp_path: Path) -> None:
+    talk = StubTalk()
+    api, _ = _api(tmp_path, talk=talk)
+    assert api.talk_start(None) == api.talk_start("c1", False, "meetings") == {"ok": True}
+    assert api.talk_mode("general") == {"ok": True}
+    assert api.talk_say("Hi") == api.talk_skip() == api.talk_end() == {"ok": True}
+    assert api.talk_state() == {"state": "ended"}
+    invalid = {"ok": False, "reason": "invalid"}
+    assert api.talk_start(3) == api.talk_start(None, "yes") == invalid  # type: ignore[arg-type]
+    assert api.talk_say(None) == invalid  # type: ignore[arg-type]
+    mic = StubControl().mic_name
+    assert talk.calls == [
+        ("start", None, True, mic, None),
+        ("start", "c1", False, mic, "meetings"),
+        ("mode", "general"),
+        ("say", "Hi"),
+        ("skip",),
+        ("end",),
+    ]
+
+
+def test_without_a_talk_service_talk_calls_are_refused(tmp_path: Path) -> None:
+    api, _ = _api(tmp_path)
+    refused = {"ok": False, "reason": "invalid"}
+    assert api.talk_start(None) == api.talk_say("Hi") == api.talk_skip() == refused
+    assert api.talk_end() == refused
+    assert api.talk_state() is None
+
+
+def test_without_a_voice_service_voice_calls_are_refused(tmp_path: Path) -> None:
+    api, _ = _api(tmp_path)
+    assert api.voice_state() is None
+    refused = {"ok": False, "reason": "invalid"}
+    assert api.download_voices() == api.stop_voice_download() == api.stop_voice() == refused
+    assert api.play_voice("voice-1") == api.set_voice("voice-1") == refused
+    assert api.set_talk_starts_in("general") == refused

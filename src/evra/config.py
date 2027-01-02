@@ -6,12 +6,20 @@ import os
 import tomllib
 import unicodedata
 from collections.abc import Mapping
+from datetime import datetime, time
 from pathlib import Path
 from typing import Literal
 
 import structlog
 import tomli_w
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -81,6 +89,55 @@ class SetupSettings(BaseModel):
         return self.profile in NO_MODEL_SETUPS
 
 
+class TalkSettings(BaseModel):
+    """Talking with Evra: its voice, and where a talk starts."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    voice: str = "voice-1"  # an id in models.yaml; one that is gone reads as the first voice
+    starts_in: Literal["general", "meetings"] = "general"
+
+    @field_validator("voice", mode="before")
+    @classmethod
+    def _voice_id(cls, value: object) -> object:
+        return value if isinstance(value, str) else "voice-1"
+
+    @field_validator("starts_in", mode="before")
+    @classmethod
+    def _known_start(cls, value: object) -> object:
+        return value if value in ("general", "meetings") else "general"
+
+
+class ReminderSettings(BaseModel):
+    """Reminders of tasks said in a chat."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    morning: time = time(9)  # a reminder with a day and no time comes then
+    in_tray: bool = True  # closing the window keeps Evra by the clock while one waits
+    told: bool = False  # that Evra stays there has been said once
+
+    @field_validator("morning", mode="before")
+    @classmethod
+    def _known_time(cls, value: object) -> object:
+        return clock_time(value) or time(9)
+
+    @field_validator("in_tray", "told", mode="before")
+    @classmethod
+    def _real_bool(cls, value: object, info: ValidationInfo) -> object:
+        return value if isinstance(value, bool) else info.field_name == "in_tray"
+
+
+def clock_time(value: object) -> time | None:
+    """A time of day, or its "HH:MM"; None for anything else."""
+    if isinstance(value, time):
+        return value.replace(second=0, microsecond=0, tzinfo=None)
+    try:
+        return datetime.strptime(value, "%H:%M").time() if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -96,6 +153,8 @@ class Settings(BaseModel):
     web_answers: bool = False
     llm: LlmSettings = Field(default_factory=LlmSettings)
     setup: SetupSettings = Field(default_factory=SetupSettings)
+    talk: TalkSettings = Field(default_factory=TalkSettings)
+    reminders: ReminderSettings = Field(default_factory=ReminderSettings)
 
     @field_validator("theme", mode="before")
     @classmethod
@@ -108,6 +167,17 @@ class Settings(BaseModel):
     def _real_bool(cls, value: object) -> object:
         """Only a real true turns it on; anything else in the file means off."""
         return value if isinstance(value, bool) else False
+
+    @field_validator("talk", mode="before")
+    @classmethod
+    def _talk_table(cls, value: object) -> object:
+        """Something else under that name means the defaults, and the rest of the file stays."""
+        return value if isinstance(value, dict | TalkSettings) else {}
+
+    @field_validator("reminders", mode="before")
+    @classmethod
+    def _reminders_table(cls, value: object) -> object:
+        return value if isinstance(value, dict | ReminderSettings) else {}
 
     @field_validator("owner_name", mode="before")
     @classmethod

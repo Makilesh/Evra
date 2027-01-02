@@ -4,6 +4,7 @@ import { copyText } from "@/clipboard";
 import { AlertIcon, CheckIcon, ChevronIcon, CopyIcon, RegenerateIcon } from "@/components/icons";
 import { Line, ListRows, META, MeetingRow, TimeTab } from "@/components/ListRows";
 import { MeetingLink } from "@/components/PromiseSections";
+import { TaskRows } from "@/components/TaskRows";
 import { dateRange, dayLabel, meetingLine, passagePlace } from "@/format";
 import { cn } from "@/lib/utils";
 import { Markdown } from "@/markdown";
@@ -16,11 +17,15 @@ import type { OwnerOllama } from "@/useOwnerOllama";
 export interface AnswerActions {
   /** An answer is being written in the chat: whatever else asks in it waits. */
   writing: boolean;
+  /** A talk runs: an answer can't be written again meanwhile, so nothing offers it. */
+  talking?: boolean;
   /** The window's one list of promises; null until listed. */
   promises: ShownPromises | null;
   promisesUnread: boolean;
   onStatus: (id: string, status: ItemStatus) => void;
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
+  /** Open the chat a task was said in. */
+  onOpenChat?: (chatId: string) => void;
   /** Asks a question again in a mode: Ask in General, Ask My meetings instead, Ask again. */
   onAsk: (text: string, mode: ChatMode) => void;
   onChoose: (messageId: string, what: "choice" | "chip", index: number, label: string) => void;
@@ -71,6 +76,7 @@ export function AnswerRows(props: AnswerRowsProps) {
       className={cn("answer-fill rounded-b-[8px]", fill === "band" && "bg-band", fill === "deep" && "bg-band-deep")}
     >
       {rows}
+      {props.message.tasks.length > 0 && <TaskRows tasks={props.message.tasks} now={props.actions.now} />}
     </div>
   );
 }
@@ -129,7 +135,10 @@ function answerRows({ message, question, last, actions }: AnswerRowsProps): { fi
       if (message.mode === "general" && message.text) break; // it keeps its text
       return ended({ text: stoppedText(message), ...steps });
   }
+  if (message.state === "skipped") return ended({ text: strings.talkSkipped, ...steps }); // before any sound
+  if (message.kind === "reminded") return settled(<Line className="pt-3 pb-0.5 whitespace-pre-line">{message.text}</Line>);
   if (message.mode === "general") return settled(<General message={message} question={question} last={last} actions={actions} />);
+  if (message.spoken) return settled(<Looked message={message} source={source} actions={actions} />);
   switch (message.kind) {
     case "decline":
       return ended({ text: message.reason === "mood" ? strings.declineMood : strings.declinePerformance, ...steps });
@@ -142,6 +151,19 @@ function answerRows({ message, question, last, actions }: AnswerRowsProps): { fi
     default: // a topic, a detail or a catch-up
       return settled(<Points message={message} source={source} actions={actions} />);
   }
+}
+
+/** What a talk found in My meetings: the words said, then the rows or the points under them. */
+function Looked({ message, source, actions }: { message: ChatMessage; source: Source; actions: AnswerActions }) {
+  return (
+    <>
+      <Line className="pt-3 pb-0.5">{message.text}</Line>
+      {message.points.length > 0 && <Points message={message} source={source} actions={actions} />}
+      {message.lists.length > 0 && <Lists message={message} actions={actions} />}
+      {message.choices.length > 0 && <AskBack message={message} actions={actions} />}
+      {message.state === "cut" && <CutShort text={strings.talkCut} />}
+    </>
+  );
 }
 
 /** What was searched, with nothing found on it. */
@@ -162,10 +184,12 @@ function Live({ message, source }: { message: ChatMessage; source: Source }) {
   return (
     <div className="sheet-row">
       <div className="sheet-point pt-0 pb-3">
-        {general && (
+        {general && !message.spoken && ( // a talk may be looking in the meetings
           <p className={META}>{message.stages.some((s) => s.stage === "searching") ? strings.generalWebLabel : strings.generalLabel}</p>
         )}
-        {general && message.text ? (
+        {general && message.text && message.said !== undefined ? (
+          <Said text={message.text} said={message.said} />
+        ) : general && message.text ? (
           <div className="pt-1">
             <Markdown text={message.text} />
           </div>
@@ -177,6 +201,17 @@ function Live({ message, source }: { message: ChatMessage; source: Source }) {
         <span />
       </span>
     </div>
+  );
+}
+
+/** An answer being said, whole as written so far: what has not begun to sound is muted. */
+function Said({ text, said }: { text: string; said: number }) {
+  const rest = text.slice(said);
+  return (
+    <p className="pt-1 whitespace-pre-line [overflow-wrap:anywhere]">
+      {text.slice(0, said)}
+      {rest && <span className="text-muted">{rest}</span>}
+    </p>
   );
 }
 
@@ -254,6 +289,16 @@ function Lead({ text, stages, source }: { text: string; stages: Stages; source: 
   );
 }
 
+/** Under what an answer said before it was stopped or cut off. */
+function CutShort({ text }: { text: string }) {
+  return (
+    <div className="sheet-row mt-2 bg-band">
+      <p className="sheet-point pt-[11px] pb-3">{text}</p>
+      <span className="sheet-mid on-rule" />
+    </div>
+  );
+}
+
 /** A General answer: its label, its text in Evra's Markdown (the far side stays empty), and the
  *  quiet buttons under it; the chat's last can be written again, shorter or with more detail. */
 function General({ message, question, last, actions }: AnswerRowsProps) {
@@ -269,6 +314,7 @@ function General({ message, question, last, actions }: AnswerRowsProps) {
         <Markdown text={message.text} />
       </Line>
       {message.sources.length > 0 && <SourceList sources={message.sources} />}
+      {message.searches.length > 0 && <Line className={cn(META, "pt-1")}>{strings.searchedFor(message.searches)}</Line>}
       {message.state === "answered" && message.reason === "cut_off" && <Line className={cn(META, "pt-1")}>{strings.cutOff}</Line>}
       {message.state === "answered" && message.reason === "web_failed" && <Line className={cn(META, "pt-1")}>{strings.webFailed}</Line>}
       {message.skipped.map((link) => (
@@ -276,11 +322,8 @@ function General({ message, question, last, actions }: AnswerRowsProps) {
           {strings.skippedLink(link.site, link.why)}
         </Line>
       ))}
-      {message.state === "stopped" && (
-        <div className="sheet-row mt-2 bg-band">
-          <p className="sheet-point pt-[11px] pb-3">{stoppedText(message)}</p>
-          <span className="sheet-mid on-rule" />
-        </div>
+      {(message.state === "stopped" || message.state === "cut") && (
+        <CutShort text={message.state === "cut" ? strings.talkCut : stoppedText(message)} />
       )}
       {message.offer === "meetings" && question && (
         <Line className="pt-2 pb-0.5">
@@ -369,7 +412,8 @@ function AskBack({ message, actions }: { message: ChatMessage; actions: AnswerAc
   const { choices } = message;
   return (
     <>
-      <Line className="pt-3 pb-0.5">{asked}</Line>
+      {/* a talk has said it */}
+      {!message.spoken && <Line className="pt-3 pb-0.5">{asked}</Line>}
       {choices.length === 0 ? (
         <Line className={cn(META, "pt-0 pb-0.5")}>{strings.typeTheAnswer}</Line>
       ) : choices.some((choice) => choice.kind === "meeting") ? (

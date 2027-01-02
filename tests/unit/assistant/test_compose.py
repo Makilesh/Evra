@@ -7,20 +7,27 @@ from typing import Any
 import pytest
 
 from evra.assistant.compose import (
+    FOLD_TOKENS,
+    NOT_HEARD,
     RECENT_MAX_TOKENS,
     RECENT_MIN_TOKENS,
     SUMMARY_TOKENS,
     SYSTEM_TOKENS,
+    TURNS_TOKENS,
     Turn,
     answer_text,
     compose,
+    due_fold,
     fold,
     general_system,
     history_turns,
     meter,
     needs_fold,
+    newest_turns,
     positioned_turns,
     to_fold,
+    told,
+    whole_turns,
 )
 from evra.assistant.plan import meetings_system
 from evra.llm.cancel import Cancel
@@ -28,7 +35,7 @@ from evra.llm.provider import JSON_SAMPLING, LlmCancelled
 from evra.notes.context import LOOKALIKE_GT as GT
 from evra.notes.context import LOOKALIKE_LT as LT
 from evra.notes.context import estimate_tokens
-from evra.store.chats import Message
+from evra.store.chats import Message, Summary
 from tests.unit.notes.fakes import FakeProvider
 
 D = "\u2013"
@@ -238,6 +245,79 @@ def test_turns_carry_the_position_of_their_final_answer() -> None:
             turns = history_turns(log, mode=mode, after=after)  # type: ignore[arg-type]
             paired = positioned_turns(log, mode=mode, after=after)  # type: ignore[arg-type]
             assert turns == [turn for turn, _ in paired]
+
+
+@pytest.mark.parametrize("state", ["answered", "cut"])
+def test_a_cut_answer_says_what_was_heard(state: str) -> None:
+    points = {"points": [{"text": "Never sounded."}]}
+    cut = message(1, "assistant", "What sounded.", state=state, kind="topic", answer=points)
+    assert answer_text(cut) == ("What sounded." if state == "cut" else "Never sounded.")
+
+
+def test_a_fold_far_behind_goes_in_steps() -> None:
+    log = [message(n, "assistant" if n % 2 else "user", f"t{n} " + "x" * 670) for n in range(200)]
+    kept, folded, steps = Summary(), [], []
+    while (due := due_fold(log, "whole", kept)) is not None:
+        assert sum(estimate_tokens(text) for text in told(due.turns)) <= FOLD_TOKENS
+        folded += [t.question for t in due.turns]
+        steps.append(due.more)
+        kept = Summary("S", due.upto)
+    assert len(steps) > 3 and steps == [True] * (len(steps) - 1) + [False]
+    left = [t.question for t, _ in whole_turns(log, kept.upto)]
+    assert folded + left == [m.text for m in log if m.role == "user"]
+
+
+def test_a_turn_too_long_for_a_step_is_cut_to_fit() -> None:
+    log = [message(0, "user", "Q " + "q" * 90_000), message(1, "assistant", "A " + "a" * 90_000)]
+    due = due_fold([*log, message(2, "user", "next"), message(3, "assistant", "x" * 9000)],
+                   "meetings", Summary())  # fmt: skip
+    assert due is not None and (due.upto, due.more) == (1, True)
+    [turn] = due.turns
+    assert turn.question.startswith("Q q") and turn.answer.startswith("A a")
+    assert sum(estimate_tokens(text) for text in told([turn])) <= FOLD_TOKENS
+
+
+def test_the_newest_turns_keep_the_same_beginning() -> None:
+    turns = [Turn(f"q{n}", "x" * 1350) for n in range(60)]
+    starts = []
+    for count in range(1, 61):
+        kept = newest_turns(turns[:count])
+        assert sum(estimate_tokens(text) for text in told(kept)) <= TURNS_TOKENS
+        assert kept == turns[count - len(kept) : count]
+        starts.append(count - len(kept))
+    assert starts == sorted(starts) and 1 < len(set(starts)) <= 12  # a new start now and then
+    [only] = newest_turns([Turn("q", "x" * 90_000)])
+    assert estimate_tokens(only.answer) <= TURNS_TOKENS and only.question == "q"
+
+
+def test_told_keeps_the_words_of_a_turn_nobody_answered() -> None:
+    assert told([Turn("Rent.", "How much?"), Turn("A lot.", NOT_HEARD)]) == [
+        "Question: Rent.\nAnswer: How much?",
+        "The owner said: A lot.",
+    ]
+
+
+def test_one_shared_fold_leaves_neither_reader_a_gap_or_a_repeat() -> None:
+    """Typed General and the partner share `whole`; a fold takes every turn either would read."""
+    states = ["answered", "failed", "skipped", "stopped", "cut", "not_found", "removed", "answered"]
+    log = []
+    for n in range(24):
+        log.append(message(2 * n, "user", f"q{n} " + "x" * 337, mode="general"))
+        state = states[n % len(states)]
+        text = "" if state in ("skipped", "not_found", "removed") else f"a{n} " + "y" * 337
+        log.append(message(2 * n + 1, "assistant", text, mode="general", state=state))
+    due = due_fold(log, "whole", Summary())
+    assert due is not None
+    folded = [t.question for t in due.turns]
+    everything = [m.text for m in log if m.role == "user"]
+    left = [t.question for t, _ in whole_turns(log, due.upto)]
+    assert left and folded + left == everything
+    typed = [t.question for t in history_turns(log, mode="general", after=due.upto)]
+    assert typed and not set(typed) & set(folded)
+    assert set(typed) == {t.question for t in history_turns(log, mode="general", after=-1)} - set(
+        folded
+    )
+    assert due_fold(log, "whole", Summary("S", due.upto)) is None  # within budget now
 
 
 def test_meetings_history_leaves_out_general_answers() -> None:

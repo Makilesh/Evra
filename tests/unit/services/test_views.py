@@ -186,6 +186,7 @@ def test_note_view_items_carry_status(conn: sqlite3.Connection) -> None:
                 "status": "done",
                 "owner": "You",
                 "due": "by Friday",
+                "remind_at": None,
             },
         },
         {
@@ -197,6 +198,7 @@ def test_note_view_items_carry_status(conn: sqlite3.Connection) -> None:
                 "status": "open",
                 "owner": None,
                 "due": None,
+                "remind_at": None,
             },
         },
     ]
@@ -210,6 +212,7 @@ def test_note_view_items_carry_status(conn: sqlite3.Connection) -> None:
                 "status": "open",
                 "owner": "Them",
                 "due": None,
+                "remind_at": None,
             },
         }
     ]
@@ -389,6 +392,7 @@ def test_summary_duration_only_once_finished() -> None:
         "state": "ready",
         "has_note": False,
         "with_name": None,
+        "talk": False,
     }
     assert meeting_summary({**base, "with_name": "Priya"})["with_name"] == "Priya"
 
@@ -580,3 +584,18 @@ def test_message_view_carries_the_answers_sources(conn: sqlite3.Connection) -> N
     with_sources = message(1, "assistant", "Text [1].", answer={"sources": shown})
     assert message_view(conn, with_sources)["sources"] == shown
     assert message_view(conn, message(2, "assistant", "Plain."))["sources"] == []
+
+
+def test_message_view_tells_what_was_spoken(conn: sqlite3.Connection) -> None:
+    from evra.assistant.views import message_view
+    from tests.unit.assistant.reply_harness import message
+
+    typed = message_view(conn, message(1, "assistant", "Plain.", mode="general"))
+    assert typed["spoken"] is False and "said" not in typed
+    skipped = message(2, "assistant", mode="general", state="skipped", spoken_ms=0)
+    assert message_view(conn, skipped)["spoken"] is True
+    speaking = message(3, "assistant", mode="general", state="streaming", spoken_ms=0)
+    view = message_view(conn, speaking, live_text="One. Two.", said=0)
+    assert (view["spoken"], view["said"], view["text"]) == (True, 0, "One. Two.")
+    cut = message(4, "assistant", "One.", mode="general", state="cut", spoken_ms=500)
+    assert "said" not in message_view(conn, cut)  # its text is what was heard

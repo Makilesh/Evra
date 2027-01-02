@@ -14,15 +14,23 @@ import time
 from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime
-from typing import Any, Literal, get_args
+from datetime import time as time_of_day
+from typing import Any, Literal, Protocol, get_args
 
 import structlog
 
 from evra.assistant.answer_json import apply_chip, apply_choice
 from evra.assistant.commands import Preset, parse_command
 from evra.assistant.commands import starters as starter_questions
-from evra.assistant.compose import general_system, history_turns, meter
+from evra.assistant.compose import (
+    carried_summary,
+    general_system,
+    meter,
+    summary_kind,
+    summary_turns,
+)
 from evra.assistant.general import Steer
+from evra.assistant.lookup import CHOSEN, carried_private
 from evra.assistant.plan import CheckedPlan, meetings_system, plan_from_json
 from evra.assistant.reply import Request
 from evra.assistant.title import first_title
@@ -31,6 +39,7 @@ from evra.config import LlmSettings
 from evra.documents.search import DocumentSearch
 from evra.llm.ollama import OllamaProvider
 from evra.llm.provider import ChatMessage, LlmProvider
+from evra.notes.chat_copy import note_of_chat
 from evra.notes.semantic import Embedder
 from evra.paths import AppPaths
 from evra.services.ask import PREFILL_SCHEMA, PREFILL_USER
@@ -40,8 +49,10 @@ from evra.services.assistant_reply import WATCH_S as WATCH_S
 from evra.services.meetings import Emit
 from evra.services.slot import JobSlot
 from evra.services.views import clean_title
-from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message
+from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message, SummaryKind
 from evra.store.db import connect
+from evra.store.notes import NoteStore
+from evra.tasks.when import MORNING
 from evra.web.gather import WebSources
 
 log = structlog.get_logger(__name__)
@@ -59,7 +70,21 @@ _ANEW: dict[str, Any] = {
     "state": "asking", "text": "", "answer": None, "coverage": None, "action": None,
     "reason": None, "model": None, "prompt_version": None, "tokens_in": None,
     "tokens_out": None, "cached_tokens": None, "seconds": None, "dropped": 0, "meeting_ids": (),
+    "spoken_ms": None,  # given again it is written, not said
 }  # fmt: skip
+
+
+class Talking(Protocol):
+    """The Talk service (`evra.services.talk.TalkService`), as the chats need it."""
+
+    @property
+    def chat_id(self) -> str:
+        """The chat a talk runs in; "" for none."""
+        ...
+
+    def live(self, message_id: str) -> dict[str, Any] | None: ...
+
+    def end_in(self, chat_id: str, within_s: float) -> None: ...
 
 
 def _refused(reason: AssistantRefusal) -> dict[str, Any]:
@@ -110,7 +135,11 @@ class AssistantService:
         clock: Callable[[], float] = time.monotonic,
         web: Callable[[], WebSources | None] = lambda: None,
         documents: Callable[[], DocumentSearch | None] = lambda: None,
+        memory: MemoryChats | None = None,
+        talk: Callable[[], Talking | None] = lambda: None,
+        morning: Callable[[], time_of_day] = lambda: MORNING,
     ) -> None:
+        self._morning = morning
         self._paths = paths
         self._llm = llm
         self._emit = emit
@@ -122,11 +151,14 @@ class AssistantService:
         self._clock = clock
         self._web = web  # the lookups General may use, or None while Web answers is off
         self._documents = documents  # the owner's documents, searched by My meetings' topics
-        self._memory = MemoryChats()  # "Don't save this chat"
+        # "Don't save this chat"; Talk's too (app.py)
+        self._memory = MemoryChats() if memory is None else memory
+        self._talk = talk  # holds the slot while it runs, in one of these chats
         self._lock = threading.Lock()
         self._running: Reply | None = None
         self._preparing = False
         self._prepared: dict[ChatMode, float] = {}
+        self.unread: dict[str, list[str]] = {}  # answers still to be read for tasks, by chat
         self._embedder: tuple[str, Embedder] | None = None  # the session's, by its model
 
     def list_chats(self) -> list[dict[str, Any]]:
@@ -135,11 +167,12 @@ class AssistantService:
             chats = [*self._memory.list(), *ChatStore(conn).list()]
         chats.sort(key=lambda chat: chat.updated_at, reverse=True)
         running = self._reply()
-        replying = None if running is None else running.chat_id
+        replying = running.chat_id if running is not None and running.replying else None
         return [chat_summary(chat, replying=chat.id == replying) for chat in chats]
 
     def open_chat(self, chat_id: object) -> dict[str, Any] | None:
-        """RULING 5: {"chat", "messages", "meter"}, an answer being written as it is now."""
+        """RULING 5: {"chat", "messages", "meter", "note_id"}, an answer being written as it is
+        now. `note_id`: the meeting that holds the chat's note, once one is written."""
         if not isinstance(chat_id, str):
             return None
         with closing(self._connect()) as conn:
@@ -147,15 +180,19 @@ class AssistantService:
             if found is None:
                 return None
             chats, chat = found
-            running = self._running_in(chat.id)
+            running, talk = self._running_in(chat.id), self._talk()
             messages = [
                 running.view(conn, m)
                 if running is not None and m.id == running.answer_id
-                else message_view(conn, m)
+                else (talk and talk.live(m.id)) or message_view(conn, m)
                 for m in chats.messages(chat.id)
             ]
-        shown = chat_summary(chat, replying=running is not None)
-        return {"chat": shown, "messages": messages, "meter": meter(chat.summary)}
+            note_id = note_of_chat(conn, chat.id)
+            if note_id is not None and NoteStore(conn).current_note(note_id) is None:
+                note_id = None
+        shown = chat_summary(chat, replying=running is not None and running.replying)
+        kept = chat.summaries[summary_kind(chat.mode)]
+        return {"chat": shown, "messages": messages, "meter": meter(kept.text), "note_id": note_id}
 
     def starters(self) -> dict[str, Any]:
         with closing(self._connect()) as conn:
@@ -177,7 +214,7 @@ class AssistantService:
             return _refused("invalid")
         if chat_id is not None and not isinstance(chat_id, str):
             return _refused("invalid")
-        refused = self._take()
+        refused = self.take()
         if refused is not None:
             return refused
         return self._begin(lambda conn: self._ask_in(conn, chat_id, request, save))
@@ -200,7 +237,7 @@ class AssistantService:
             found = self._message(conn, message_id)
             if found is not None and _last_general(*found) is None:
                 return _refused("invalid")
-        refused = self._take()
+        refused = self.take()
         if refused is not None:
             return refused
         return self._begin(lambda conn: self._regenerate_in(conn, message_id, how))
@@ -219,7 +256,7 @@ class AssistantService:
             found = self._message(conn, message_id)
             if found is not None and self._chosen(found[1], what, index) is None:
                 return _refused("invalid")
-        refused = self._take()
+        refused = self.take()
         if refused is not None:
             return refused
         return self._begin(lambda conn: self._choose_in(conn, message_id, what, index, text))
@@ -237,20 +274,26 @@ class AssistantService:
         return {"ok": True}
 
     def delete(self, chat_id: object) -> dict[str, Any]:
-        """Delete a chat for good, a reply in it stopped first (the window waits 5 s for Undo)."""
+        """Delete a chat for good, a reply or a talk in it ended first (the window waits 5 s for
+        Undo)."""
         if not isinstance(chat_id, str):
             return _refused("invalid")
         running = self._running_in(chat_id)
         if running is not None:
             running.end("stopped")
             running.finished.wait(GIVE_WAY_S)
+        talk = self._talk()
+        if talk is not None:
+            talk.end_in(chat_id, GIVE_WAY_S)
         with closing(self._connect()) as conn:
             found = self._chat(conn, chat_id)
             return _refused("unknown") if found is None else {"ok": found[0].delete(chat_id)}
 
     def continue_chat(self, chat_id: object) -> dict[str, Any]:
         """A new chat in the same mode, kept or not as this one, titled "{title} (continued)",
-        whose summary is this one's and its turns not folded yet: its first reply folds it."""
+        whose summaries are each this one's and the turns not folded into it yet (so My meetings
+        is given its own answers only), at most CARRIED_TOKENS: `carried_summary`. The first reply
+        that reads one folds it."""
         if not isinstance(chat_id, str):
             return _refused("invalid")
         with closing(self._connect()) as conn:
@@ -258,11 +301,14 @@ class AssistantService:
             if found is None:
                 return _refused("unknown")
             chats, chat = found
-            turns = history_turns(chats.messages(chat.id), mode=chat.mode, after=chat.summary_upto)
-            told = [f"Question: {t.question}\nAnswer: {t.answer}" for t in turns]
-            summary = "\n\n".join(part for part in (chat.summary.strip(), *told) if part)
+            messages = chats.messages(chat.id)
             new = chats.create(mode=chat.mode, title=f"{chat.title} (continued)")
-            chats.fold(new.id, summary, -1)
+            chats.fold(new.id, "private", carried_private(messages, chat), -1)
+            kinds: tuple[SummaryKind, ...] = ("meetings", "whole")
+            for kind in kinds:
+                kept = chat.summaries[kind]
+                turns = [turn for turn, _ in summary_turns(messages, kind, kept.upto)]
+                chats.fold(new.id, kind, carried_summary(kept.text, turns), -1)
             return {"ok": True, "chat": chat_summary(chats.get(new.id), replying=False)}
 
     def prepare(self, mode: object) -> dict[str, Any]:
@@ -297,8 +343,12 @@ class AssistantService:
             return ChatStore(conn).interrupted()
 
     def shutdown(self) -> None:
-        """The window closed: nothing starts; a reply running ends with the app (`recover`)."""
+        """The window closed: nothing starts; a reply running ends with the app (`recover`), and
+        the title call or the folds after one end now."""
         self._slot.close()
+        running = self._reply()
+        if running is not None:
+            running.close()
 
     # --- internals -------------------------------------------------------------------------
 
@@ -330,8 +380,9 @@ class AssistantService:
         running = self._reply()
         return running if running is not None and running.chat_id == chat_id else None
 
-    def _take(self) -> dict[str, Any] | None:
-        """Take the slot (None), else say why not, in order: recording, note, busy."""
+    def take(self) -> dict[str, Any] | None:
+        """Take the slot (None), else say why not, in order: recording, note, busy. A talk takes
+        it this way too (app.py), once a title call or a fold in its chat has ended."""
         if self._recording_busy():
             return _refused("recording")
         if self._note_busy():
@@ -347,7 +398,8 @@ class AssistantService:
         return None
 
     def take_from_title(self) -> bool:
-        """A stored answer's title call gives way; the slot is taken once free (GIVE_WAY_S).
+        """A stored answer's title call, or the folds after it, gives way; the slot is taken once
+        free (GIVE_WAY_S).
         A meeting's Ask tab takes it this way too (app.py), so its question is never refused."""
         running = self._reply()
         if running is None or not running.give_way():
@@ -356,10 +408,11 @@ class AssistantService:
 
     def _busy(self) -> dict[str, Any]:
         refusal = _refused("busy")
-        running = self._reply()
-        if running is not None:
+        running, talk = self._reply(), self._talk()
+        chat_id = running.chat_id if running is not None else talk.chat_id if talk else ""
+        if chat_id:
             with closing(self._connect()) as conn:
-                found = self._chat(conn, running.chat_id)
+                found = self._chat(conn, chat_id)
             if found is not None:
                 refusal["busy_chat"] = {"id": found[1].id, "title": found[1].title}
         return refusal
@@ -441,7 +494,12 @@ class AssistantService:
         """Store the question `sent` and its answer `asking`, then start the reply."""
         history, mode = chats.messages(chat_id), self._answer_mode(conn, request)
         question = chats.add(
-            chat_id, role="user", mode=request.mode, state="sent", text=request.text
+            chat_id,
+            role="user",
+            mode=request.mode,
+            state="sent",
+            text=request.text,
+            kind=CHOSEN if request.plan or request.preset else None,
         )
         answer = chats.add(chat_id, role="assistant", mode=mode, state="asking")
         # the first answer kept: one that failed (Ollama not running) left nothing to name by
@@ -489,13 +547,16 @@ class AssistantService:
             memory=memory,
             llm=self._llm,
             provider_factory=self._provider_factory,
-            embedder=self._embedder_for,
+            embedder=self.embedder_for,
             now=self._now,
             emit=self._emit,
             recording_busy=self._recording_busy,
+            note_busy=self._note_busy,
             ended=self._ended,
             web=self._web,
             documents=self._documents,
+            unread=self.unread,
+            morning=self._morning,
         )
 
     def _ended(self, reply: Reply) -> None:
@@ -505,7 +566,7 @@ class AssistantService:
                 self._running = None
         self._slot.release()
 
-    def _embedder_for(self, provider: LlmProvider, model: str) -> Embedder:
+    def embedder_for(self, provider: LlmProvider, model: str) -> Embedder:
         """One embedder for the session, made again when the embedding model changes."""
         with self._lock:
             if self._embedder is None or self._embedder[0] != model:

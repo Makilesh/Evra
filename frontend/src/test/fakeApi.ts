@@ -9,6 +9,8 @@ import type {
   SettingsInfo,
   SetupCheck,
   Starters,
+  TalkState,
+  VoiceState,
 } from "@/bridge";
 
 /** The tests' today, after every fixture's day. A date shows its year only outside the year of
@@ -76,7 +78,7 @@ export function chatMessage(fields: Partial<ChatMessage> & { id: string }): Chat
     created_at: CHAT.updated_at,
     reason: null,
     sources: [],
-    skipped: [],
+    searches: [], skipped: [], tasks: [],
     stage: null,
     stages: [],
     coverage: null,
@@ -90,6 +92,7 @@ export function chatMessage(fields: Partial<ChatMessage> & { id: string }): Chat
     cpu: false,
     model: null,
     seq: 0,
+    spoken: false,
     ...fields,
   };
 }
@@ -126,6 +129,9 @@ export const SETTINGS: SettingsInfo = {
   setup_profile: "",
   owner_name: "",
   web_answers: false,
+  remind_at: "09:00",
+  in_tray: true,
+  with_windows: false,
   data_dir: "D:\\Evra\\.data\\data",
   version: "0.1.0",
   ollama_app: false,
@@ -144,6 +150,26 @@ export const SETUP_CHECK: SetupCheck = {
   speech_mb: 740,
 };
 
+/** The voices on this PC, the first one chosen. */
+export const VOICES: VoiceState = {
+  ready: true,
+  voice: "voice-1",
+  starts_in: "general",
+  voices: [1, 2, 3, 4].map((n) => ({ id: `voice-${n}`, name: `Voice ${n}` })),
+  download_mb: 0,
+  download: { state: "idle", done: 0, total: 0, reason: "" },
+  playing: "",
+  credits: ["The voice engine (CC BY 4.0).", "Voice 1 is a reading (CC0)."],
+};
+
+/** A new PC: none of the voices is on it. */
+export const VOICES_MISSING: VoiceState = { ...VOICES, ready: false, download_mb: 103 };
+
+/** A talk in chat c1, listening, unless `fields` say otherwise. */
+export function talkState(fields: Partial<TalkState> = {}): TalkState {
+  return { state: "listening", chat_id: "c1", mic: "Headset (Jabra)", ended: "", problem: "", searching: false, mode: "general", seconds: 0, ...fields };
+}
+
 export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
   return {
     ping: vi.fn(async (message: string) => ({ reply: `pong: ${message}` })),
@@ -159,8 +185,11 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     start_recording: vi.fn(async () => ({ ok: true, meeting_id: "m2" })),
     stop_recording: vi.fn(async () => ({ ok: true })),
     write_note: vi.fn(async () => ({ ok: true })),
+    write_chat_note: vi.fn(async () => ({ ok: true, meeting_id: "m1" })),
     rename_meeting: vi.fn(async () => ({ ok: true })),
     set_item_status: vi.fn(async () => ({ ok: true })),
+    undo_task: vi.fn(async () => ({ ok: true })),
+    remind_of_task: vi.fn(async () => ({ ok: true })),
     list_promises: vi.fn(async () => ({ you: [], them: [], set_aside: [] })),
     save_notes: vi.fn(async () => ({ ok: true })),
     recording_state: vi.fn(async () => ({ state: "idle" as const })),
@@ -210,6 +239,9 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     // Python tidies a name as it keeps it.
     set_owner_name: vi.fn(async (name: string) => ({ ok: true, name: name.split(/\s+/).filter(Boolean).join(" ") })),
     set_web_answers: vi.fn(async () => ({ ok: true })),
+    set_reminder_time: vi.fn(async () => ({ ok: true })),
+    set_in_tray: vi.fn(async () => ({ ok: true })),
+    set_with_windows: vi.fn(async () => ({ ok: true })),
     guess_owner_name: vi.fn(async () => ({ name: "" })),
     choose_mic: vi.fn(async () => ({ ok: true })),
     list_documents: vi.fn(async () => []),
@@ -220,6 +252,20 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     check_mic: vi.fn(async () => ({ ok: true })),
     stop_mic_check: vi.fn(async () => ({ ok: true })),
     open_mic_settings: vi.fn(async () => ({ ok: true })),
+    voice_state: vi.fn(async () => VOICES_MISSING),
+    download_voices: vi.fn(async () => ({ ok: true })),
+    stop_voice_download: vi.fn(async () => ({ ok: true })),
+    play_voice: vi.fn(async () => ({ ok: true })),
+    stop_voice: vi.fn(async () => ({ ok: true })),
+    set_voice: vi.fn(async () => ({ ok: true })),
+    set_talk_starts_in: vi.fn(async () => ({ ok: true })),
+    // It listens at once: how it goes from there comes as events.
+    talk_start: vi.fn(async (chatId: string | null) => ({ ok: true, chat: { ...CHAT, id: chatId ?? CHAT.id } })),
+    talk_mode: vi.fn(async () => ({ ok: true })),
+    talk_say: vi.fn(async () => ({ ok: true })),
+    talk_skip: vi.fn(async () => ({ ok: true })),
+    talk_end: vi.fn(async () => ({ ok: true })),
+    talk_state: vi.fn(async () => null),
     ...overrides,
   };
 }

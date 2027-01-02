@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "@/App";
 import { emit, setApiForTests, type MeetingSummary } from "@/bridge";
-import { DETAIL, DOCUMENT, MEETING, SETTINGS, makeFakeApi } from "@/test/fakeApi";
+import { DETAIL, DOCUMENT, MEETING, SETTINGS, VOICES, makeFakeApi } from "@/test/fakeApi";
 
 afterEach(() => setApiForTests(null));
 
@@ -193,6 +193,24 @@ it("opens Documents from the rail and with Ctrl+D, which the window's own shortc
   expect(await screen.findByText("Launch moves to October 14.")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Documents" }));
   expect(screen.getByRole("heading", { level: 1, name: "Documents" })).toBeInTheDocument();
+});
+
+it.each([
+  ["Escape", () => userEvent.keyboard("{Escape}")],
+  ["Close settings", () => userEvent.click(screen.getByRole("button", { name: "Close settings" }))],
+  ["another page", () => userEvent.click(screen.getByRole("button", { name: "Documents" }))],
+  ["a meeting", () => userEvent.click(screen.getByRole("button", { name: /Weekly 1:1/ }))],
+  ["the setup page", () => userEvent.click(screen.getByRole("button", { name: "Change setup" }))],
+])("stops a voice's sample when Settings is left by %s", async (_how, leave) => {
+  const api = makeFakeApi({ voice_state: vi.fn(async () => VOICES) });
+  setApiForTests(api);
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Play Voice 2" }));
+  act(() => emit("voice.state", { ...VOICES, playing: "voice-2" }));
+  expect(api.stop_voice).not.toHaveBeenCalled();
+  await leave();
+  await waitFor(() => expect(api.stop_voice).toHaveBeenCalledTimes(1));
 });
 
 it("turns dark at once and saves it", async () => {

@@ -10,6 +10,8 @@ interface SetAsideProps {
   onStatus: (id: string, status: ItemStatus) => void;
   /** Open a promise's meeting; at the transcript line it cites, when given. */
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
+  /** Open the chat a task was said in. */
+  onOpenChat?: (chatId: string) => void;
   /** Where the focus goes when the last row leaves with it. */
   fallback: RefObject<HTMLElement | null>;
   now?: () => number;
@@ -25,7 +27,7 @@ interface Focused {
 // head and a Show/Hide toggle, collapsed each time the page opens, and left out with none set
 // aside. Each row puts its promise back in its list. Keep it rendered while the rows come and go,
 // even with none left: it hands the focus on when a row leaves with it.
-export function SetAside({ rows, onStatus, onOpenMeeting, fallback, now = Date.now }: SetAsideProps) {
+export function SetAside({ rows, onStatus, onOpenMeeting, onOpenChat, fallback, now = Date.now }: SetAsideProps) {
   const ids = useId();
   const [open, setOpen] = useState(false);
   const section = useRef<HTMLElement>(null);
@@ -101,6 +103,7 @@ export function SetAside({ rows, onStatus, onOpenMeeting, fallback, now = Date.n
               promise={promise}
               onStatus={onStatus}
               onOpenMeeting={onOpenMeeting}
+              onOpenChat={onOpenChat}
               now={now}
             />
           ))}
@@ -114,13 +117,15 @@ interface SetAsideRowProps {
   promise: OpenPromise;
   onStatus: (id: string, status: ItemStatus) => void;
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
+  /** Open the chat a task was said in. */
+  onOpenChat?: (chatId: string) => void;
   now: () => number;
 }
 
 /** One promise set aside: the task in muted ink, not struck through (it wasn't done), where a
  *  promise row's task sits; under it the list it goes back to and Put back | the time tab of the
  *  line it came from, on the rule | who, which meeting and when. */
-function SetAsideRow({ promise, onStatus, onOpenMeeting, now }: SetAsideRowProps) {
+function SetAsideRow({ promise, onStatus, onOpenMeeting, onOpenChat, now }: SetAsideRowProps) {
   const due = dueOf(promise);
   return (
     <li data-set-aside-id={promise.id} className="group/row sheet-row point-row">
@@ -152,7 +157,7 @@ function SetAsideRow({ promise, onStatus, onOpenMeeting, now }: SetAsideRowProps
           </p>
         </div>
       </div>
-      <PromisePlace promise={promise} onOpenMeeting={onOpenMeeting} now={now} />
+      <PromisePlace promise={promise} onOpenMeeting={onOpenMeeting} onOpenChat={onOpenChat} now={now} />
     </li>
   );
 }

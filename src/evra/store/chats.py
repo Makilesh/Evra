@@ -10,6 +10,7 @@ import dataclasses
 import json
 import sqlite3
 import threading
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -17,6 +18,11 @@ from evra.store.db import writing
 from evra.store.meetings import new_id, now_ms
 
 ChatMode = Literal["meetings", "general"]
+# a chat's two summaries: `meetings`, My meetings' own answers, read only by My meetings;
+# `whole`, the whole conversation, read by typed General and by the talk
+# `private`, in a chat continued from another, is no summary but the words of its My meetings
+# answers that must stay off the web (`lookup.carried_private`)
+SummaryKind = Literal["meetings", "whole", "private"]  # private: see `carried_private`
 MessageState = Literal[
     "sent",
     "asking",
@@ -27,7 +33,17 @@ MessageState = Literal[
     "stopped",
     "failed",
     "removed",
+    "cut",  # the owner cut Evra off: `text` is what had started to sound
+    "skipped",  # cut off before any sound: no text
 ]
+
+
+@dataclass(frozen=True)
+class Summary:
+    """A chat's older turns folded into `text`, up to message position `upto` (-1: none yet)."""
+
+    text: str = ""
+    upto: int = -1
 
 
 @dataclass(frozen=True)
@@ -39,8 +55,7 @@ class Chat:
     title_set: bool
     mode: ChatMode
     saved: bool
-    summary: str
-    summary_upto: int
+    summaries: Mapping[SummaryKind, Summary]  # `meetings` and `whole` always
 
 
 @dataclass(frozen=True)
@@ -66,10 +81,14 @@ class Message:
     seconds: float | None
     dropped: int
     meeting_ids: tuple[str, ...]
+    # said aloud, in ms (None = typed): how long the owner's words took, or Evra's sound was. A
+    # talk's answer has it from the start, 0 until it sounds: `interrupted` tells it by that
+    spoken_ms: int | None = None
 
 
 MESSAGE_FIELDS = frozenset(
     {
+        "mode",
         "state",
         "kind",
         "text",
@@ -85,6 +104,7 @@ MESSAGE_FIELDS = frozenset(
         "seconds",
         "dropped",
         "meeting_ids",
+        "spoken_ms",
     }
 )
 _JSON_FIELDS = ("answer", "coverage", "action")
@@ -113,11 +133,16 @@ class Chats(Protocol):
         state: MessageState,
         text: str = "",
         kind: str | None = None,
+        spoken_ms: int | None = None,
     ) -> Message: ...
     def update(self, message_id: str, **fields: Any) -> Message: ...
     def rename(self, chat_id: str, title: str, *, by_owner: bool) -> bool: ...
     def set_mode(self, chat_id: str, mode: ChatMode) -> None: ...
-    def fold(self, chat_id: str, summary: str, upto: int) -> None: ...
+    def fold(self, chat_id: str, kind: SummaryKind, text: str, upto: int) -> bool:
+        """Keep `text` as the chat's `kind` summary up to message position `upto`. False, and
+        nothing changed, when the one kept already runs further: a fold begun before it."""
+        ...
+
     def delete(self, chat_id: str) -> bool: ...
 
 
@@ -158,13 +183,19 @@ class ChatStore:
         row = self._conn.execute("SELECT * FROM conversation WHERE id = ?", (chat_id,)).fetchone()
         if row is None:
             raise KeyError(chat_id)
-        return _chat(row)
+        kept = self._conn.execute(
+            "SELECT * FROM conversation_summary WHERE conversation_id = ?", (chat_id,)
+        )
+        return _chat(row, kept)
 
     def list(self) -> list[Chat]:
         rows = self._conn.execute(
             "SELECT * FROM conversation ORDER BY updated_at DESC, rowid DESC"
         ).fetchall()
-        return [_chat(r) for r in rows]
+        kept: dict[str, builtins.list[sqlite3.Row]] = {}
+        for summary in self._conn.execute("SELECT * FROM conversation_summary"):
+            kept.setdefault(summary["conversation_id"], []).append(summary)
+        return [_chat(r, kept.get(r["id"], ())) for r in rows]
 
     def messages(self, chat_id: str) -> builtins.list[Message]:
         rows = self._conn.execute(
@@ -187,15 +218,17 @@ class ChatStore:
         state: MessageState,
         text: str = "",
         kind: str | None = None,
+        spoken_ms: int | None = None,
     ) -> Message:
         self.get(chat_id)
         message_id, now = new_id(), now_ms()
         with writing(self._conn):
             self._conn.execute(
                 "INSERT INTO message (id, conversation_id, position, created_at, role, mode, kind,"
-                " state, text) VALUES (?, ?, (SELECT COALESCE(MAX(position) + 1, 0) FROM message"
-                " WHERE conversation_id = ?), ?, ?, ?, ?, ?, ?)",
-                (message_id, chat_id, chat_id, now, role, mode, kind, state, text),
+                " state, text, spoken_ms)"
+                " VALUES (?, ?, (SELECT COALESCE(MAX(position) + 1, 0) FROM message"
+                " WHERE conversation_id = ?), ?, ?, ?, ?, ?, ?, ?)",
+                (message_id, chat_id, chat_id, now, role, mode, kind, state, text, spoken_ms),
             )
             self._conn.execute(
                 "UPDATE conversation SET updated_at = ? WHERE id = ?", (now, chat_id)
@@ -246,13 +279,17 @@ class ChatStore:
         with writing(self._conn):
             self._conn.execute("UPDATE conversation SET mode = ? WHERE id = ?", (mode, chat_id))
 
-    def fold(self, chat_id: str, summary: str, upto: int) -> None:
+    def fold(self, chat_id: str, kind: SummaryKind, text: str, upto: int) -> bool:
         self.get(chat_id)
         with writing(self._conn):
-            self._conn.execute(
-                "UPDATE conversation SET summary = ?, summary_upto = ? WHERE id = ?",
-                (summary, upto, chat_id),
+            cur = self._conn.execute(
+                "INSERT INTO conversation_summary (conversation_id, kind, text, upto)"
+                " VALUES (?, ?, ?, ?) ON CONFLICT (conversation_id, kind)"
+                " DO UPDATE SET text = excluded.text, upto = excluded.upto"
+                " WHERE excluded.upto >= conversation_summary.upto",
+                (chat_id, kind, text, upto),
             )
+        return cur.rowcount > 0
 
     def delete(self, chat_id: str) -> bool:
         with writing(self._conn):
@@ -260,13 +297,18 @@ class ChatStore:
         return cur.rowcount > 0
 
     def interrupted(self) -> int:
-        """After a crash or a quit: every question still being answered did not finish."""
+        """After a crash or a quit: every question still being answered did not finish. A talk's
+        answer (its `spoken_ms` is set) was skipped; a typed one failed."""
         with writing(self._conn):
-            cur = self._conn.execute(
+            skipped = self._conn.execute(
+                "UPDATE message SET state = 'skipped', text = ''"
+                " WHERE state IN ('asking', 'streaming') AND spoken_ms IS NOT NULL"
+            )
+            failed = self._conn.execute(
                 "UPDATE message SET state = 'failed', reason = 'interrupted'"
                 " WHERE state IN ('asking', 'streaming')"
             )
-        return cur.rowcount
+        return skipped.rowcount + failed.rowcount
 
     def _message(self, row: sqlite3.Row) -> Message:
         sources = self._conn.execute(
@@ -295,10 +337,15 @@ class ChatStore:
             seconds=row["seconds"],
             dropped=row["dropped_claims"],
             meeting_ids=tuple(s["meeting_id"] for s in sources),
+            spoken_ms=row["spoken_ms"],
         )
 
 
-def _chat(row: sqlite3.Row) -> Chat:
+def _summaries(kept: Iterable[tuple[SummaryKind, Summary]] = ()) -> dict[SummaryKind, Summary]:
+    return {"meetings": Summary(), "whole": Summary(), **dict(kept)}
+
+
+def _chat(row: sqlite3.Row, kept: Iterable[sqlite3.Row]) -> Chat:
     return Chat(
         id=row["id"],
         created_at=row["created_at"],
@@ -307,8 +354,7 @@ def _chat(row: sqlite3.Row) -> Chat:
         title_set=bool(row["title_set"]),
         mode=row["mode"],
         saved=True,
-        summary=row["summary"],
-        summary_upto=row["summary_upto"],
+        summaries=_summaries((k["kind"], Summary(k["text"], k["upto"])) for k in kept),
     )
 
 
@@ -336,7 +382,7 @@ class MemoryChats:
 
     def create(self, *, mode: ChatMode, title: str) -> Chat:
         now = now_ms()
-        chat = Chat(new_id(), now, now, title, False, mode, False, "", -1)
+        chat = Chat(new_id(), now, now, title, False, mode, False, _summaries())
         with self._lock:
             self._chats[chat.id] = chat
             self._messages[chat.id] = []
@@ -378,6 +424,7 @@ class MemoryChats:
         state: MessageState,
         text: str = "",
         kind: str | None = None,
+        spoken_ms: int | None = None,
     ) -> Message:
         now = now_ms()
         with self._lock:
@@ -385,7 +432,7 @@ class MemoryChats:
             items = self._messages[chat_id]
             msg = Message(
                 new_id(), chat_id, len(items), now, role, mode, kind, state, text,  # type: ignore[arg-type]
-                None, None, None, None, None, None, None, None, None, None, 0, (),
+                None, None, None, None, None, None, None, None, None, None, 0, (), spoken_ms,
             )  # fmt: skip
             items.append(msg)
             self._touch(chat_id, now)
@@ -420,11 +467,15 @@ class MemoryChats:
         with self._lock:
             self._chats[chat_id] = dataclasses.replace(self._chat(chat_id), mode=mode)
 
-    def fold(self, chat_id: str, summary: str, upto: int) -> None:
+    def fold(self, chat_id: str, kind: SummaryKind, text: str, upto: int) -> bool:
         with self._lock:
+            chat = self._chat(chat_id)
+            if upto < chat.summaries.get(kind, Summary()).upto:
+                return False
             self._chats[chat_id] = dataclasses.replace(
-                self._chat(chat_id), summary=summary, summary_upto=upto
+                chat, summaries={**chat.summaries, kind: Summary(text, upto)}
             )
+        return True
 
     def delete(self, chat_id: str) -> bool:
         with self._lock:

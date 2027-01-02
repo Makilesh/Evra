@@ -5,7 +5,7 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 ## Phases already planned (see BUILD.md §3)
 
 - **Phase 2 — Knowledge:** built on branch `knowledge` and merged into main as PR #20 on 2026-12-28 (PROGRESS 2026-12-25); what it leaves out is under "Documents, later".
-- **Phase 3 — Evra Live:** starts with **Solo mode** (voice conversation with Evra as a thinking partner, saved as a note); then wake phrase, answers from meetings + documents + web + LLM, high-quality TTS, overlay.
+- **Phase 3 — Evra Live:** starts with **Talk** (Solo mode inside the Assistant: a voice conversation with Evra as a thinking partner, with an optional note; later: talking over Evra); then wake phrase, answers from meetings + documents + web + LLM, high-quality TTS, overlay.
 - **Phase 4 — Google Meet bot:** joins only when the host admits it; speaks answers as an SME agent.
 
 ## Languages
@@ -25,7 +25,7 @@ Things we decided not to do yet. Move an item into `BUILD.md` when it is schedul
 
 ## Platforms and distribution
 
-- Installs made before 2027-01-02 keep Parakeet's November encoder, which drops more words: offer them the new one (DECISIONS 2027-01-02). Silero VAD still comes from a GitHub release address that can be overwritten; a weekly check that each pinned download still matches would tell us first.
+- Installs made before 2027-01-02 keep Parakeet's November encoder, which drops more words: offer them the new one (DECISIONS 2027-01-02). Silero VAD and Evra's voices still come from GitHub release addresses that can be overwritten; a weekly check that each pinned download still matches would tell us first.
 - macOS (catap / Core Audio taps, macOS 14.2+) and Linux (PipeWire/PulseAudio monitor).
 - Installer, auto-update (Velopack), code signing, opt-in crash reporting. The recommended approach is in `docs/superpowers/specs/2026-12-05-first-run-setup-design.md` §6: PyInstaller one-folder, Velopack per user, Trusted Signing or OV. Phase 2 of `docs/superpowers/plans/2026-12-05-first-run-setup.md`.
 - The installer's Start menu shortcut carries the taskbar ID (`APP_USER_MODEL_ID`) and `app.ico`, so a pinned Evra and its running window share one taskbar button (D27).
@@ -208,7 +208,8 @@ The spec is `docs/superpowers/specs/2026-12-01-assistant-page-design.md`; the de
 - **Deleting a meeting must reach unsaved chats:** when meeting deletion is built, it must also remove the answers that cite the meeting from chats kept in memory ("Don't save this chat"). Stored chats are handled by migration 0005's trigger in step 1.
 - **S16, automatic routing** between My meetings and General, once a routing test reaches about 95%.
 - **S17, a model tool loop,** behind S19 and a 50-case local tool test that includes questions needing no tool and a transcript line that tries to order one.
-- **Reminders while Evra is closed,** after the morning card (S14) and the tray (M6).
+- **Reminders while Evra is fully closed,** through Windows' own scheduler. The tray keeps Evra running for them first (`docs/superpowers/specs/2026-12-29-chat-tasks-design.md`).
+- **Remind me on a promise from a recorded meeting,** from its Promises row, and repeating reminders.
 - **Spoken replies** (Q9), with Phase 3's Solo mode.
 - **Ask back from code too:** the plan call asked back in 5 of 8 cases (DECISIONS "The plan call (A14) measured"). Code could catch two of the misses itself: a first question whose subject is only a pronoun, and a weekday with a person when none of that person's meetings fell on it. Measure it on the same cases.
 - **`truncate: false` for notes and asking too:** Ollama silently drops the oldest turns, or cuts one long message to half the context, when a prompt is too long (DECISIONS "The Assistant spike", Q5). The note job and asking count first and stay under their budget, but an undercount would be cut without a word. Send `truncate: false` there too, and read its 400 as `too_long`.
@@ -301,3 +302,45 @@ The full list (100 features, with links) is in `private/research/reports/`.
 - **Remove just as a read starts:** if the reader takes a document a moment before Remove's cancel registers, the read keeps a Word or PowerPoint file open and its copy stays until the next start's sweep. Delete the copy whenever a read ends and its row is gone, not only after a cancel (final re-review N1).
 - **Reading progress for Word, Markdown and text:** they have no pages, so the row only says Reading.
 - **Passage size and floor on real documents:** the made-up pages are all under 1,000 characters, so 1,600 against 1,000 is still unmeasured.
+
+## Evra's voice, later (2026-12-29)
+
+- Saying a sentence can't be abandoned halfway; its sound is dropped instead.
+- A voice file damaged after its download can't be repaired from the window: Play fails each time and Download doesn't come back. Check the files again after a failure, and offer the download when one is wrong.
+- Stop on a stalled download waits for the connection's own timeout, up to 60 s (first-run setup too).
+- Said oddly, meaning still clear: "5.30pm", "UTC+5:30", "Jan 5-Jan 9", "2-for-1", "1,5 hours". Said wrong but rare: "on 3/4" is three quarters and "6/7 Jan" is six over seven. Talk's instructions should ask for month names and whole words.
+- First-run setup calls two kinds of damaged archive (a broken first block, a cut-short file) "stopped unexpectedly"; the voices' download says damaged.
+
+## Talk, later (2026-12-30)
+
+- Kokoro as a second voice engine, with a word list whose licence is clear (DECISIONS "Kokoro is left out").
+- Keep a sentence still being spoken when End talk or Record is pressed: the listener would have to hand over the unfinished stretch.
+- Other voices or a radio near the microphone keep joining the question. A limit on how long a question may grow before Evra answers would help.
+- "Uhh", "Ummm", "Err" and "Mm" with a full stop end a turn after 0.7 s, as finished words do.
+- The player adds about a tenth of a second or more between two pieces, since each opens its own stream (`speech/player.py`); not measured yet.
+- `list_mics` is empty when a sound device is busy on both tries: say that it is busy instead.
+- Typed words that land between two spoken stretches of one turn can show twice until the chat is opened again.
+- Two unlikely orders in `useTalk.ts` when a call goes unanswered for 18 s: a "couldn't start" line that is wrong, and a late `busy` that ends a running talk.
+- `talk_end` names no talk, so a late one could end the talk after it.
+- Refuse a database newer than the code, saying so, instead of opening it. A version from before Talk shows a chat holding a cut or skipped answer as if it were still being written.
+- When meetings can be deleted: an answer stored by a talk just after its meeting went must be stored as removed (`talk/keeper.py`).
+- A topic with several points takes a talk in My meetings 11 to 13 s: try saying the first point while the rest is written.
+
+## Tasks and reminders, later (2027-01-02)
+
+- Change under a task moves its reminder only. Its words, its due day and who it is for are changed by saying so in the chat.
+- Take "remind" and "add a promise" out of the planner (A14), and measure the plans again.
+- Once a chat is deleted, writing its note again can bring back a next step whose task was undone there (in the note only, with no reminder).
+- When meetings can be deleted: a chat's note must lose the lines copied from that meeting's answers also when the chat was deleted first, and so must the answers on that note's Ask tab.
+- A reminder asked for in a talk that a recording or closing Evra ends at once is found only with the next typed reply in that chat, and not at all once Evra has closed.
+- A task saved in a chat that the note's model misses is not added to the chat's note. A yes given more than three turns after Evra's idea is not found.
+- A Windows shutdown that another program cancels leaves Evra hidden without its icon, and so without notifications, until it is started again.
+- "At midnight", "this weekend" and "the night before" are not read: Evra asks for a time.
+- The installer must write its own start command (`ui/startup.py` uses this Python).
+
+## Web searches, later (2027-01-02)
+- The guard that keeps meeting words off the web compares words as written: a name written in small letters in a My meetings answer gets past it. So does a name in a General answer that repeated a My meetings answer deleted since.
+- The web guard misses a name spelled another way (Søren and Soren, Müller and Mueller), and what was only in the summary of a chat continued, or in a choice clicked, before the guard existed.
+- A capital at the start of a sentence makes a name of an ordinary word ("Budget is fixed."), so a harmless search for it is held back.
+- A reply cut off while it is still being written keeps its words, but not its sources and searches.
+- Spoken news takes up to 10 s: two searches and a long read. A smaller token budget for a talk's sources would shorten it.

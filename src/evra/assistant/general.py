@@ -21,6 +21,7 @@ from evra.llm.prompt_files import load_part
 from evra.llm.provider import GEMMA_SAMPLING, LlmCancelled, LlmProvider, Sampling
 from evra.notes.context import as_data
 from evra.web.gather import Source
+from evra.web.marker import Opening
 
 log = structlog.get_logger(__name__)
 
@@ -59,26 +60,44 @@ class GeneralResult:
     load_seconds: float
     prompt_version: str
     cut: bool = False  # ended at GENERAL_OUTPUT_TOKENS, mid-answer
+    asked: bool = False  # for another search, in place of an answer (A23)
 
 
-def general_user(
-    question: str, now: datetime, steer: Steer | None = None, sources: Sequence[Source] = ()
-) -> str:
-    """The last message: today and the time, the steer line if any, then the question as typed
-    (General's own question is the one thing that is not passed through `as_data`), then each
-    source as `<source n title site>` with its text, all through `as_data`."""
-    lines = [f"Now: {long_date(now.date())}, {now:%H:%M}."]
-    line = STEER_LINES[steer] if steer else ""
-    if line:
-        lines.append(line)
-    lines.append(question)
+NO_MORE_SEARCHES = (
+    "(These are all the sources there will be. Answer from them. Say plainly what they do not hold,"
+    " then give what you know of it yourself, marked as possibly out of date.)"
+)
+
+
+def source_lines(sources: Sequence[Source], in_full: str) -> list[str]:
+    """The question `in_full`, as it was searched for, then each source as `<source n title
+    site>` with its text, all through `as_data`."""
+    lines = [f"(Asked in full: {as_data(in_full)})"] if in_full else []
     for source in sources:
         title = as_data(source.title[:SOURCE_TITLE_CHARS]).replace('"', "'")
         site = as_data(source.site).replace('"', "'")
         lines.append(f'<source n="{source.n}" title="{title}" site="{site}">')
         lines.append(as_data(source.text))
         lines.append("</source>")
-    return "\n".join(lines)
+    return lines
+
+
+def general_user(
+    question: str,
+    now: datetime,
+    steer: Steer | None = None,
+    sources: Sequence[Source] = (),
+    in_full: str = "",
+) -> str:
+    """The last message: today and the time, the steer line if any, then the question as typed
+    (General's own question is the one thing that is not passed through `as_data`), then the
+    sources."""
+    lines = [f"Now: {long_date(now.date())}, {now:%H:%M}."]
+    line = STEER_LINES[steer] if steer else ""
+    if line:
+        lines.append(line)
+    lines.append(question)
+    return "\n".join([*lines, *(source_lines(sources, in_full) if sources else ())])
 
 
 def answer_general(
@@ -94,15 +113,23 @@ def answer_general(
     steer: Steer | None = None,
     sources: Sequence[Source] = (),
     web_on: bool = False,
+    may_search: bool = False,
+    in_full: str = "",
 ) -> GeneralResult:
     """Stream the answer, calling `on_delta(text, thinking)` for each chunk that carries any. A
     stop gives the text so far (state "stopped", zero counts); an answer cut at its length limit
     is `cut`. Other LlmErrors propagate. `sources` (numbered, looked up by the caller) go in the
     last message; the caller then passes A23's `general_web_system` (or, with `web_on` and no
-    sources, A24's `general_no_lookup_system`)."""
+    sources, A24's `general_no_lookup_system`). With `sources` and no answer in them the model may
+    ask for another search instead (`asked`, with no text), unless told it is the last
+    (not `may_search`)."""
     part = "a23_general_web" if sources else "a24_general_no_lookup" if web_on else "a16_general"
     version = load_part(part).version
-    messages = compose(system, turns, general_user(question, now, steer, sources)).messages
+    last = general_user(question, now, steer, sources, in_full)
+    if sources and not may_search:
+        last += "\n" + NO_MORE_SEARCHES
+    messages = compose(system, turns, last).messages
+    opening = Opening()
     started = time.perf_counter()
     written: list[str] = []
     done = None
@@ -117,9 +144,12 @@ def answer_general(
     )
     try:
         for chunk in stream:
-            if chunk.text or chunk.thinking:
-                written.append(chunk.text)
-                on_delta(chunk.text, chunk.thinking)
+            text = opening.feed(chunk.text) if sources else chunk.text
+            if opening.asked:
+                break
+            if text or chunk.thinking:
+                written.append(text)
+                on_delta(text, chunk.thinking)
             cut = cut or chunk.truncated
             if chunk.done:
                 done = chunk
@@ -128,6 +158,9 @@ def answer_general(
         state: Literal["answered", "stopped"] = "stopped"
     else:
         state = "answered"
+        if sources and (held := opening.end()):
+            written.append(held)
+            on_delta(held, "")
     finally:
         close = getattr(stream, "close", None)  # a reader that quits early must free Ollama
         if close is not None:
@@ -143,6 +176,7 @@ def answer_general(
         load_seconds=done.load_seconds if done else 0.0,
         prompt_version=version,
         cut=cut and state == "answered",
+        asked=opening.asked and state == "answered",
     )
     log.info(
         "general_answered",

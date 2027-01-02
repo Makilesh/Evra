@@ -489,3 +489,155 @@ it("prepare warms the model for the mode, and a failed warm-up stays quiet", asy
   await waitFor(() => expect(prepare_assistant).toHaveBeenCalledTimes(2));
   expect(prepare_assistant.mock.calls).toEqual([["general"], ["meetings"]]);
 });
+
+it.each(["cut", "skipped"] as const)("a talk's %s answer is over: it stays as it landed", async (state) => {
+  const { result } = await opened({});
+  const landed = { ...STREAMING, state, stage: null, text: state === "cut" ? "Reci" : "", seq: 0 };
+  act(() => updated(landed));
+  act(() => result.current.stop("a1"));
+  expect(shown(result)).toEqual(landed);
+});
+
+// --- Turns of a talk ---
+
+/** `talk.turn`: a question stored, its answer still to come. */
+const turn = (question: Partial<ChatMessage> & { id: string }, answer: Partial<ChatMessage> & { id: string }) => {
+  const asked = chatMessage({ role: "user", state: "sent", spoken: true, ...question });
+  emit("talk.turn", { chat_id: asked.chat_id, question: asked, answer: chatMessage({ spoken: true, chat_id: asked.chat_id, seq: 1, ...answer }) });
+};
+const texts = (result: Hook) => result.current.open?.messages.map((m) => m.text);
+const EMPTY: OpenChat = { chat: CHAT, messages: [], meter: null };
+
+it("a talk's turn joins the open chat, and grows in place", async () => {
+  const { result } = await opened({ open_chat: vi.fn(async () => EMPTY) });
+  act(() => turn({ id: "q2", text: "I should wait." }, { id: "a2" }));
+  act(() => turn({ id: "q2", text: "I should wait. Until January." }, { id: "a2", seq: 2 }));
+  act(() => turn({ id: "q2", text: "I should wait. Until January." }, { id: "a2", seq: 2 })); // told twice
+  expect(result.current.open?.messages.map((m) => [m.id, m.text, m.seq])).toEqual([
+    ["q2", "I should wait. Until January.", 0],
+    ["a2", "", 2],
+  ]);
+});
+
+it("a talk's turn in another chat leaves the open one alone", async () => {
+  const { result } = await opened();
+  const before = result.current.open;
+  act(() => turn({ id: "q2", chat_id: "c2", text: "Elsewhere" }, { id: "a2" }));
+  expect(result.current.open).toBe(before);
+});
+
+it("a turn told while its chat is being read is kept, with its longest question", async () => {
+  const reading = held<OpenChat>();
+  const { result } = mounted({ open_chat: vi.fn(() => reading.promise) });
+  await settled(result);
+  let done: Promise<void> = Promise.resolve();
+  act(() => {
+    done = result.current.showTalk("c1");
+  });
+  act(() => turn({ id: "q2", text: "First. And more." }, { id: "a2" }));
+  act(() => turn({ id: "q3", text: "Second." }, { id: "a3" }));
+  await act(async () => {
+    // read before the first grew and the second came
+    reading.answer({ ...EMPTY, messages: [chatMessage({ id: "q2", role: "user", state: "sent", text: "First." }), chatMessage({ id: "a2" })] });
+    await done;
+  });
+  expect(result.current.open?.messages.map((m) => m.id)).toEqual(["q2", "a2", "q3", "a3"]);
+  expect(texts(result)).toEqual(["First. And more.", "", "Second.", ""]);
+});
+
+it("typed words show at once, until their own turn takes their place", async () => {
+  const { result } = await opened({ open_chat: vi.fn(async () => EMPTY) });
+  act(() => void result.current.type("What now?"));
+  expect(result.current.typed.map((m) => [m.role, m.state, m.text])).toEqual([["user", "sent", "What now?"]]);
+  // said before them, and stored first: they still wait
+  act(() => turn({ id: "q2", text: "What now?" }, { id: "a2" }));
+  expect(result.current.typed).toHaveLength(1);
+  act(() => turn({ id: "q3", text: "What now?", spoken: false }, { id: "a3" }));
+  expect(result.current.typed).toEqual([]);
+  // the same words again: a turn known already does not take them
+  act(() => void result.current.type("What now?"));
+  act(() => turn({ id: "q3", text: "What now?", spoken: false }, { id: "a3", seq: 2 }));
+  expect(result.current.typed).toHaveLength(1);
+});
+
+it("typed words that Python joined to another turn are not shown twice", async () => {
+  const { result } = await opened({ open_chat: vi.fn(async () => EMPTY) });
+  act(() => {
+    result.current.type("no");
+    result.current.type("What now?");
+    result.current.type("And then?");
+  });
+  act(() => turn({ id: "q2", text: "I know." }, { id: "a2" })); // holds no typed words
+  expect(result.current.typed).toHaveLength(3);
+  act(() => turn({ id: "q4", text: "There is no time." }, { id: "a4" })); // nor these: "no" is said within
+  expect(result.current.typed).toHaveLength(3);
+  act(() => turn({ id: "q3", text: "no What now? I mean today." }, { id: "a3" })); // two, and more said
+  expect(result.current.typed.map((m) => m.text)).toEqual(["And then?"]);
+  act(() => turn({ id: "q5", text: "One more thing. And then?" }, { id: "a5" })); // said before it
+  expect(result.current.typed).toEqual([]);
+});
+
+it("typed words that are not taken go again", async () => {
+  const { result } = await opened();
+  let takeBack = () => {};
+  act(() => {
+    takeBack = result.current.type("One");
+    result.current.type("Two");
+  });
+  act(() => takeBack());
+  expect(result.current.typed.map((m) => m.text)).toEqual(["Two"]);
+});
+
+it("reading the chat again finds the turns that were never told", async () => {
+  const stored = [
+    chatMessage({ id: "q2", role: "user", state: "sent", text: "Typed" }),
+    chatMessage({ id: "a2", state: "answered", text: "Yes.", spoken: true }),
+  ];
+  const open_chat = vi.fn(async () => EMPTY);
+  const { result } = await opened({ open_chat });
+  act(() => void result.current.type("Typed"));
+  open_chat.mockResolvedValue({ ...EMPTY, messages: stored });
+  await act(() => result.current.reread());
+  expect(result.current.open?.messages).toEqual(stored);
+  expect(result.current.typed).toEqual([]);
+});
+
+it("reading again never takes the page from a chat being opened", async () => {
+  const other: OpenChat = { chat: { ...CHAT, id: "c2", title: "Other" }, messages: [], meter: null };
+  const second = held<OpenChat>();
+  const again = held<OpenChat>();
+  const open_chat = vi.fn(async (): Promise<OpenChat> => OPEN);
+  const { result } = await opened({ open_chat });
+  open_chat.mockImplementationOnce(() => second.promise).mockImplementationOnce(() => again.promise);
+  let opening: Promise<void> = Promise.resolve();
+  let reading: Promise<void> = Promise.resolve();
+  act(() => {
+    opening = result.current.openChat("c2");
+    reading = result.current.reread();
+  });
+  await act(async () => {
+    second.answer(other);
+    await opening;
+    again.answer(OPEN);
+    await reading;
+  });
+  expect(result.current.open?.chat.id).toBe("c2");
+});
+
+it("typed words leave with their chat", async () => {
+  const { result } = await opened();
+  act(() => void result.current.type("Typed"));
+  await act(() => result.current.openChat(null));
+  expect(result.current.typed).toEqual([]);
+});
+
+it("typed words whose talk ended before it opened are followed to their chat", async () => {
+  const stored = [chatMessage({ id: "q2", role: "user", state: "sent", text: "Typed" }), chatMessage({ id: "a2", state: "skipped" })];
+  const { result } = mounted({ open_chat: vi.fn(async () => ({ ...EMPTY, messages: stored })) });
+  await settled(result);
+  act(() => void result.current.type("Typed"));
+  await act(async () => turn({ id: "q2", text: "Typed", spoken: false }, { id: "a2", state: "skipped" }));
+  await waitFor(() => expect(result.current.open?.chat.id).toBe("c1"));
+  expect(texts(result)).toEqual(["Typed", ""]);
+  expect(result.current.typed).toEqual([]);
+});

@@ -181,11 +181,13 @@ class Worker:
         gen.kill(graceful=True)
         return True
 
-    def stop(self) -> None:
+    def stop(self, *, graceful: bool = True) -> None:
+        """End the process: once it has answered what it was sent (5 s at most), or, when not
+        `graceful`, at once."""
         with self._lock:
             gen, self._gen = self._gen, None
         if gen is not None:
-            gen.kill(graceful=True)
+            gen.kill(graceful=graceful)
 
     def _submit(self, op: str, payload: Any) -> tuple[_Generation, Future[Any], int]:
         future: Future[Any] = Future()

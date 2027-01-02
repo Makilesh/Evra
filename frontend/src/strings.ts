@@ -13,7 +13,11 @@ import type {
   SetupRefusal,
   SetupStepKind,
   Stage,
+  TalkEnding,
+  TalkRefusal,
+  TalkState,
   Theme,
+  VoiceState,
 } from "@/bridge";
 
 const APP = __APP_NAME__;
@@ -128,6 +132,7 @@ export const strings = {
   searchShortcut: "Ctrl K",
   today: "Today",
   yesterday: "Yesterday",
+  tomorrow: "Tomorrow",
   noMeetings: "No meetings yet.",
   noMatches: "No meetings match.",
   liveNow: "Recording",
@@ -183,6 +188,11 @@ export const strings = {
   assistantNoModel: "The Assistant needs an AI model, and none is set up.",
   promisesNoModel: "Promises come from notes, and with no AI model set up, meetings get no note.",
   writeNote: "Write note",
+  // --- The note of a talk, from its chat ---
+  writeTalkNote: "Write the note",
+  openTalkNote: "Open the note",
+  updateTalkNote: "Update the note",
+  talkNoteRefused: "The note can't be written right now. Try again once nothing is being recorded or written.",
   writingNoteDetail: "The note is being written on this PC. It appears here once, complete.",
   retry: "Retry",
   dismiss: "Dismiss",
@@ -199,6 +209,25 @@ export const strings = {
   /** A row set aside, within its Undo time; and the Promises page's section of them. */
   setAside: "Set aside",
   undo: "Undo",
+  // --- A task said in a chat, under its turn ---
+  taskAdded: "Added to Promises",
+  taskChanged: "Changed in Promises",
+  /** "by Friday" and "on Friday" read on; "Friday" too. */
+  taskDue: (due: string) => `Due ${due}`,
+  reminderAt: (when: string) => `Reminder ${when}`,
+  taskOutsideChat: "Kept though this chat is not saved",
+  change: "Change",
+  changeReminder: (task: string) => `Change the reminder: ${task}`,
+  undoTask: (task: string) => `Undo: ${task}`,
+  whenToRemind: "When should I remind you?",
+  whenExample: "tomorrow at 9",
+  setReminder: "Set",
+  /** On a row that a clicked notification opened. */
+  remindAgain: "Remind me again",
+  inAnHour: "in an hour",
+  tomorrowMorning: "tomorrow",
+  timeUnreadable: "I couldn't read a time in that. Try “tomorrow at 9” or “Friday at 15:00”.",
+  taskNotChanged: "That couldn't be changed. Try again.",
   /** The Set aside section's toggle, and its name for screen readers. */
   showSetAside: (n: number) => `Show ${n}`,
   showSetAsideLabel: (n: number) => `Show ${n} set aside`,
@@ -206,7 +235,7 @@ export const strings = {
   hideSetAsideLabel: "Hide set aside",
   putBack: "Put back",
   putBackLabel: (text: string) => `Put back: ${text}`,
-  noPromises: "No open promises. Action items from your 1:1s show up here until you tick them done.",
+  noPromises: "No open promises. Action items from your 1:1s and your chats show up here until you tick them done.",
   promisesUnread: `${APP} couldn't read your promises. Open the page again to try once more.`,
   renameEverywhere: (name: string) => `Rename ${name} everywhere`,
   removeFromAll: (name: string) => `Remove ${name} from all meetings`,
@@ -266,8 +295,43 @@ export const strings = {
   webAnswers: "Web answers",
   webAnswersHelp:
     "General can look things up on Wikipedia, Open-Meteo (weather) and Frankfurter (exchange rates), and read links you paste. Only the search words leave this PC, never your meetings.",
-  webAnswersOn: "On",
-  webAnswersOff: "Off",
+  switchOn: "On",
+  switchOff: "Off",
+  reminders: "Reminders",
+  remindersHelp: "Of the tasks you mention in a chat. Each comes once, and waits while you record or talk.",
+  reminderTime: "With a day but no time, remind me at",
+  keepInTray: `Keep ${APP} by the clock when I close it, while a reminder waits`,
+  startWithWindows: `Start ${APP} by the clock when I sign in to Windows`,
+  talk: "Talk",
+  talkHelp: `${APP}'s voice, for talking with it. The voices run on this PC.`,
+  voicesMissing: "The voices aren't downloaded yet.",
+  downloadVoices: (size: string) => `Download voices (${size})`,
+  /** The voices' download, for screen readers. */
+  voicesProgress: "Voices download",
+  voicesFailures: {
+    offline: "Couldn't reach the download. Check your internet connection.",
+    disk: "Not enough disk space for the voices.",
+    checksum: "The download was damaged. Try again.",
+    error: "The download stopped unexpectedly. Try again.",
+  } as Record<Exclude<VoiceState["download"]["reason"], "">, string>,
+  /** Read out as the download gets there; a failure is read out by its own line. */
+  voicesPhases: {
+    idle: "Download stopped.",
+    running: "Downloading the voices.",
+    stopping: "",
+    failed: "",
+    ready: "The voices are ready.",
+  } as Record<VoiceState["download"]["state"] | "ready", string>,
+  voice: "Voice",
+  play: "Play",
+  playVoice: (name: string) => `Play ${name}`,
+  stopVoice: (name: string) => `Stop ${name}`,
+  voiceProblems: {
+    no_speaker: "Couldn't play the voice. Check your speaker in Windows.",
+    recording: "You can hear a voice once the recording or talk ends.",
+    error: "Couldn't play the voice. Try again.",
+  },
+  talkStartsIn: "Talk starts in",
   meetingsFolder: "Meetings folder",
   meetingsFolderHelp: "Your meetings are kept here, and only here.",
   openFolder: "Open folder",
@@ -358,6 +422,7 @@ export const strings = {
   /** Under a General answer, one line per pasted link that could not be read. */
   skippedLink: (site: string, why: string) => `Couldn't read ${site || "a link"}: ${skipReason(why)}.`,
   sources: "Sources",
+  searchedFor: (searches: { tool: string; text: string }[]) => `Searched for: ${searches.map(searchText).join(" · ")}`,
   /** Open-Meteo's licence (CC BY 4.0) asks for this beside weather. */
   weatherCredit: "Weather data by Open-Meteo.com",
   webAnswersOffHint: "Web answers are off. Turn them on in Settings.",
@@ -393,6 +458,51 @@ export const strings = {
   starterCatchUp: (name: string) => `Catch me up on ${name}`,
   starterOpenFromLast: (name: string) => `What's still open from my last 1:1 with ${name}?`,
   generalStarters: ["Draft a short agenda for a 1:1", "Explain something in plain words"],
+  // --- Talk, in the box's place (DESIGN.md, Talk) ---
+  talkOpening: "Starting…",
+  talkWords: {
+    opening: "Starting",
+    listening: "Listening",
+    thinking: "Thinking",
+    speaking: "Speaking",
+  } as Record<Exclude<TalkState["state"], "ended">, string>,
+  talkSearching: { web: "Searching the web", meetings: "Looking in your meetings" },
+  talkEndingWord: "Ending",
+  talkMicOpening: "Turning the microphone on",
+  talkMicOn: (mic: string) => (mic ? `Microphone on: ${mic}` : "Microphone on"),
+  talkMicStillOn: "Microphone still on: keep talking if you weren't done",
+  talkMicIgnored: `Microphone ignored while ${APP} speaks`,
+  talkMicClosing: "Turning the microphone off",
+  talkProblems: {
+    no_speaker: `${APP} couldn't speak, so its answer is only shown. Check your speaker in Windows.`,
+    voice: `${APP} couldn't speak, so its answer is only shown.`,
+    not_caught: `${APP} didn't catch that. Say it again, or type it.`,
+  } as Record<Exclude<TalkState["problem"], "">, string>,
+  /** On the strip's My meetings, in Settings, and as a line when the box was on it. */
+  typeInstead: "Type instead",
+  typeInsteadPlaceholder: "Type instead…",
+  talkNotSent: "That wasn't sent. Press Enter to try again.",
+  /** A talk that was left and still runs, over whatever else is open. */
+  talkStill: (title: string) => `Still talking in "${title}"`,
+  endTalk: "End talk",
+  endingTalk: "Ending…",
+  skip: "Skip",
+  stopSpeaking: "Stop speaking",
+  escKey: "Esc",
+  talkNeedsVoice: `${APP} needs its voice first.`,
+  notNow: "Not now",
+  talkEnded: {
+    owner: "Talk ended.",
+    silence: "Talk ended: nothing was said for two minutes.",
+    recording: "Talk ended: a recording started.",
+    mic: "Talk ended: the microphone went away.",
+    model: "Talk ended: the AI model stopped answering.",
+    recogniser: "Talk ended: speech recognition didn't start. Press Talk to try again.",
+    closing: "Talk ended.",
+  } as Record<TalkEnding, string>,
+  /** An answer the owner cut off while it was said, or before any of it was. */
+  talkCut: "Cut off",
+  talkSkipped: "Skipped",
   /** The / picker: step one's commands, each with its line. */
   commands: "Commands",
   commandLines: [
@@ -603,9 +713,9 @@ export function size(mb: number): string {
   return mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`;
 }
 
-/** Bytes in the same units. */
+/** Bytes in the same units; "0 MB" only for none at all. */
 export function sizeOfBytes(bytes: number): string {
-  return size(bytes / 1_000_000);
+  return bytes === 0 ? "0 MB" : size(bytes / 1_000_000);
 }
 
 let engineKind: EngineKind = "external";
@@ -712,5 +822,47 @@ export function assistantRefusalText(reason: AssistantRefusal, busyChat?: { titl
       return strings.assistantInvalid;
     case "unknown":
       return strings.assistantUnknown;
+  }
+}
+
+/** One web search, in words: news and weather searches are only a topic or a place. */
+function searchText({ tool, text }: { tool: string; text: string }): string {
+  if (tool === "weather") return `weather in ${text}`;
+  if (tool === "news") return text === "headlines" ? "news headlines" : `news on ${text}`;
+  return text;
+}
+
+/** The word for how a talk goes. */
+export function talkWord({ state, searching }: Pick<TalkState, "state" | "searching">, ending: boolean): string {
+  if (searching && !ending) return strings.talkSearching[searching];
+  return ending || state === "ended" ? strings.talkEndingWord : strings.talkWords[state];
+}
+
+/** What a screen reader hears of a talk: the word, and what went wrong; never its levels. */
+export function talkStateText(talk: Pick<TalkState, "state" | "problem" | "searching">, ending: boolean): string {
+  const word = talkWord(talk, ending);
+  return talk.problem && !ending ? `${word}. ${strings.talkProblems[talk.problem]}` : word;
+}
+
+/** Why a talk didn't start. "no_voice" has the download in the box's place, and "mic" Windows' own
+ *  words; "ended" was the owner's wish, so there is nothing to say. */
+export function talkRefusalText(reason: TalkRefusal | undefined, busyChat?: { title: string }): string {
+  switch (reason) {
+    case "busy":
+      return busyChat ? strings.assistantBusy(busyChat.title) : `${APP} is busy with something else. Try again in a moment.`;
+    case "recording":
+      return "You can talk once the recording ends.";
+    case "note":
+      return "You can talk once the note is written.";
+    case "unknown":
+      return strings.assistantUnknown;
+    case "no_model":
+      return strings.assistantNoModel;
+    case "no_speech_model":
+      return `${APP} can't hear you yet: its speech models aren't downloaded. Get them with Change setup in Settings.`;
+    case "recogniser":
+      return "The talk couldn't start: speech recognition didn't load. Try again.";
+    default:
+      return "The talk couldn't start. Try again.";
   }
 }

@@ -663,17 +663,17 @@
     }
   }
 
-  /* The box: the switch, the field and Send in one row, the / picker directly above the field. */
+  /* The box: the switch, the field, Talk and Send in one row, the / picker directly above the field. */
   .assistant-box {
     container: assistant-box / inline-size;
   }
 
   .box-grid {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     grid-template-areas:
-      ". picker ."
-      "switch field send";
+      ". picker . ."
+      "switch field talk send";
     column-gap: 8px;
     align-items: end;
   }
@@ -681,15 +681,114 @@
   /* Narrower than 34rem, the switch has its own row above. */
   @container assistant-box (width < 34rem) {
     .box-grid {
-      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-columns: minmax(0, 1fr) auto auto;
       grid-template-areas:
-        "switch switch"
-        "picker picker"
-        "field send";
+        "switch switch switch"
+        "picker picker picker"
+        "field talk send";
     }
 
     .box-grid > [role="radiogroup"] {
       margin-bottom: 8px;
+    }
+  }
+
+  /* A talk's strip, in the box's place. Every colour in it comes from these, so that listening
+     can turn it to the ink: the sign that the microphone takes what is said. */
+  .talk-strip {
+    --strip: var(--band);
+    --strip-ink: var(--ink);
+    --strip-paper: var(--pad);
+    --strip-muted: var(--muted);
+    --strip-soft: var(--band-deep);
+    --strip-quiet: color-mix(in oklab, var(--ink) 80%, var(--band-deep));
+    --strip-line: var(--rule);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px 16px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: var(--strip);
+    color: var(--strip-ink);
+    caret-color: var(--strip-line);
+  }
+
+  @media (max-height: 600px) {
+    .talk-strip {
+      row-gap: 8px;
+      padding-block: 10px;
+    }
+  }
+
+  .talk-strip[data-state="listening"] {
+    --strip: var(--ink);
+    --strip-ink: var(--pad);
+    --strip-paper: var(--ink);
+    --strip-muted: color-mix(in oklab, var(--pad) 74%, var(--ink));
+    --strip-soft: color-mix(in oklab, var(--pad) 16%, var(--ink));
+    --strip-quiet: var(--strip-muted);
+    --strip-line: var(--pad);
+  }
+
+  /* A talk in another chat: its mark, its words and End talk in one row at any width. */
+  .talk-strip.talk-elsewhere {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .talk-strip :focus-visible {
+    outline-color: var(--strip-line);
+  }
+
+  .talk-soft {
+    background: var(--strip-soft);
+  }
+
+  .talk-main {
+    background: var(--strip-ink);
+    color: var(--strip-paper);
+  }
+
+  .talk-soft:is(button):not([aria-disabled="true"]):hover {
+    background: color-mix(in oklab, var(--strip-ink) 14%, var(--strip-soft));
+  }
+
+  .talk-main:not([aria-disabled="true"]):hover {
+    background: color-mix(in oklab, var(--strip-ink) 88%, var(--strip));
+  }
+
+  /* Its mark: twelve bars, 4px at rest. Without motion they stand still, highest in the middle. */
+  .talk-mark {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    width: 81px;
+    height: 34px;
+  }
+
+  .talk-mark i {
+    width: 4px;
+    height: calc(4px + 14px * var(--shape));
+    border-radius: 2px;
+    background: var(--strip-line);
+  }
+
+  /* Narrower than 34rem, the switch has its own row, and a line that may wrap keeps two lines'
+     room, so the strip stays as tall from state to state; a short window has none to spare. */
+  @container assistant-box (width < 34rem) {
+    .talk-strip {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .talk-switch {
+      grid-column: 1 / -1;
+      justify-self: start;
+    }
+
+    @media (min-height: 601px) {
+      .talk-line {
+        min-height: 40px;
+      }
     }
   }
 
@@ -760,6 +859,28 @@
   }
 }
 
+/* A talk's mark: a swell that runs along the bars while Evra thinks, and one all through them
+   while it speaks. */
+@keyframes talk-think {
+  0%,
+  35%,
+  100% {
+    height: 4px;
+  }
+  15% {
+    height: 17px;
+  }
+}
+
+@keyframes talk-speak {
+  from {
+    height: calc(4px + 8px * var(--shape));
+  }
+  to {
+    height: calc(4px + 26px * var(--shape));
+  }
+}
+
 @keyframes run-down {
   from {
     top: -28px;
@@ -820,6 +941,24 @@
   .line-row[data-highlighted],
   .line-row[data-highlighted] .line-time {
     animation: land 1400ms var(--ease-out);
+  }
+
+  .talk-strip {
+    transition: background-color 200ms var(--ease-out);
+  }
+
+  /* listening, it follows the microphone (TalkStrip.tsx sets --h); else at rest */
+  .talk-mark i {
+    height: calc(4px + 30px * var(--h, 0));
+    transition: height 120ms var(--ease-out);
+  }
+
+  [data-state="thinking"] .talk-mark i {
+    animation: talk-think 1500ms ease-in-out calc(var(--i) * 90ms) infinite;
+  }
+
+  [data-state="speaking"] .talk-mark i {
+    animation: talk-speak 420ms ease-in-out calc(var(--i) * -130ms) infinite alternate;
   }
 
   .progress-mid > span {

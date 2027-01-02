@@ -1,11 +1,11 @@
 """One reply on the Assistant page (spec §5.1-§5.5, §5.9): old turns folded first when the budget
-needs it (S20), then a General answer streamed (A16), or My meetings' plan (stored, a starter's,
-a command's or A14's) and the answer its kind takes: the rows with no answer call, points checked
-against the notes or lines code found first (A15), the prep brief (A13 v3), or asking back,
-offering General and declining by code. A topic or a detail also searches every Ready document
-(the passages take their share of the evidence first); a list, a catch-up, an ask-back and General
-never do. A proposed action is only recorded in this step. Logs carry modes, kinds, states, codes
-and counts, never a question, a name, a passage or an answer."""
+needs it (S20) and one step does it, then a General answer streamed (A16), or My meetings' plan
+(stored, a starter's, a command's or A14's) and the answer its kind takes: the rows with no answer
+call, points checked against the notes or lines code found first (A15), the prep brief (A13 v3),
+or asking back, offering General and declining by code. A topic or a detail also searches every
+Ready document (the passages take their share of the evidence first); a list, a catch-up, an
+ask-back and General never do. A proposed action is only recorded in this step. Logs carry modes,
+kinds, states, codes and counts, never a question, a name, a passage or an answer."""
 
 from __future__ import annotations
 
@@ -25,14 +25,14 @@ from evra.assistant.commands import Preset, code_plan, parse_command, preset_pla
 from evra.assistant.compose import (
     EVIDENCE_TOKENS,
     Turn,
+    due_fold,
     fold,
     general_no_lookup_system,
     general_system,
     general_web_system,
     history_turns,
-    needs_fold,
-    positioned_turns,
-    to_fold,
+    newest_turns,
+    summary_kind,
 )
 from evra.assistant.dates import DateRange
 from evra.assistant.general import GeneralResult, Steer, answer_general, sounds_like_meetings
@@ -48,6 +48,7 @@ from evra.assistant.grounded import (
     passage_cost,
     with_passages,
 )
+from evra.assistant.lookup import Lookup
 from evra.assistant.lookups import Scope, list_answer, list_promises, meetings_in, scope_of
 from evra.assistant.plan import CheckedPlan, make_plan, meetings_system, plan_lists
 from evra.config import LlmSettings
@@ -59,24 +60,25 @@ from evra.llm.schemas import PlanKind
 from evra.notes.errors import NoteError
 from evra.notes.job import failure_reason
 from evra.notes.semantic import Embedder
-from evra.store.chats import Chat, ChatMode, Message, MessageState
+from evra.store.chats import Chat, ChatMode, Message, MessageState, Summary, SummaryKind
 from evra.store.people import Person, PersonStore
 from evra.store.speakers import SpeakerStore
-from evra.web.gather import Source, WebSources
-from evra.web.plan import plan_web
+from evra.web.gather import WebSources
 
 log = structlog.get_logger(__name__)
 
 Stage = Literal["loading", "folding", "planning", "searching", "reading", "checking", "writing"]
 AnswerKind = Literal[
-    "list", "topic", "detail", "catchup", "general", "ask_back", "decline", "answer"
-]  # "general": My meetings' "This isn't in your meetings"; "answer": a General-mode answer
+    "list", "topic", "detail", "catchup", "general", "ask_back", "decline", "answer", "reminded"
+]  # "general": My meetings' "This isn't in your meetings"; "answer": a General-mode answer;
+# "reminded": what code says of the reminder it set, in either mode
 ASK_PEOPLE = 6  # an ask-back `who` offers every label by name, at most this many
 ASK_MEETINGS = 5  # an ask-back `which_meeting` offers the newest meetings in scope
 _KINDS: dict[PlanKind, AnswerKind] = {  # research and draft are answered as topics in this step
     "list": "list", "topic": "topic", "research": "topic", "draft": "topic", "detail": "detail",
     "catchup": "catchup", "general": "general", "ask_back": "ask_back", "decline": "decline",
 }  # fmt: skip
+NOT_FOUND_ONLINE = "I searched the web, but couldn't find that."
 _ASKS: dict[str, Ask] = {"who": "who", "when": "when", "which_meeting": "which_meeting"}
 
 
@@ -88,6 +90,7 @@ class Request:
     person_id: str | None = None
     steer: Steer | None = None
     plan: CheckedPlan | None = None  # a stored plan run again (a choice or a chip)
+    sought: bool = False  # a talk's: looked for in the meetings even when the plan says elsewhere
 
 
 @dataclass(frozen=True)
@@ -142,15 +145,15 @@ def run_reply(
     *,
     on_stage: Callable[[Stage, int | None, AnswerKind | None], None],
     on_delta: Callable[[str, str], None],
-    on_fold: Callable[[str, int], None],
+    on_fold: Callable[[SummaryKind, str, int], object],
     cancel: Cancel,
 ) -> Outcome:
     """Answer `request` in `chat`, whose earlier messages are `history`. Reports each stage as it
     starts with its count and, once the plan has picked it, the answer's kind (`on_stage`;
     the window words "reading" by it), a General answer's pieces as they come (`on_delta`), and
-    a new summary with the position it runs to (`on_fold`). An LlmError or NoteError ends it
-    "failed" with its reason's code; a stop ends it "stopped" with the stop's reason, a General
-    answer keeping what it had written."""
+    a new summary: which, its text and the position it runs to (`on_fold`). An LlmError or
+    NoteError ends it "failed" with its reason's code; a stop ends it "stopped" with the stop's
+    reason, a General answer keeping what it had written."""
     reply = _Reply(deps, request, on_stage=on_stage, cancel=cancel)
     outcome = reply.run(chat, history, on_delta=on_delta, on_fold=on_fold)
     log.info(
@@ -196,46 +199,69 @@ class _Reply:
         history: Sequence[Message],
         *,
         on_delta: Callable[[str, str], None],
-        on_fold: Callable[[str, int], None],
+        on_fold: Callable[[SummaryKind, str, int], object],
     ) -> Outcome:
         try:
-            summary, upto = self._fold(chat, history, on_fold)
             if self.request.mode == "general":
-                turns = history_turns(history, mode="general", after=upto)
+                kept = self._fold(chat, history, "general", on_fold)
+                turns = newest_turns(history_turns(history, mode="general", after=kept.upto))
                 names = self._names()
-                return self._general(self.request.text, summary, turns, names, on_delta)
+                looking = self._lookup(chat, history)
+                return self._general(self.request.text, kept.text, turns, names, on_delta, looking)
             with closing(self.deps.connect()) as conn:
-                return self._meetings(conn, history, summary, upto, on_delta)
+                return self._meetings(conn, chat, history, on_delta, on_fold)
         except (LlmError, NoteError) as exc:
             return self._ended(exc)
 
     def _fold(
-        self, chat: Chat, history: Sequence[Message], on_fold: Callable[[str, int], None]
-    ) -> tuple[str, int]:
-        """The fewest oldest turns folded into the summary once the turns or the summary are past
-        their budget (S20): the summary to use and the position it runs to."""
-        pairs = positioned_turns(history, mode=self.request.mode, after=chat.summary_upto)
-        turns = [turn for turn, _ in pairs]
-        if not needs_fold(chat.summary, turns):
-            return chat.summary, chat.summary_upto
+        self,
+        chat: Chat,
+        history: Sequence[Message],
+        mode: ChatMode,
+        on_fold: Callable[[SummaryKind, str, int], object],
+    ) -> Summary:
+        """The summary an answer in `mode` reads, its oldest turns folded in first once it is
+        past its budget (S20). One too far behind for a single fold is read as it is, with the
+        newest turns that fit: the answer does not wait, and the service folds after it."""
+        kind = summary_kind(mode)
+        kept = chat.summaries[kind]
+        due = due_fold(history, kind, kept)
+        if due is None or due.more:
+            return kept
         self.on_stage("folding", None)
-        count = to_fold(turns)
-        build = general_system if self.request.mode == "general" else meetings_system
-        summary = fold(
+        build = general_system if mode == "general" else meetings_system
+        text = fold(
             self.deps.provider,
             model=self.deps.llm.model,
-            system=build(today=self.now.date(), summary=chat.summary),  # the block it replaces
-            summary=chat.summary,
-            turns=turns[:count],
+            system=build(today=self.now.date()),
+            summary=kept.text,
+            turns=due.turns,
             cancel=self.cancel,
         )
-        upto = pairs[count - 1][1] if count else chat.summary_upto
-        on_fold(summary, upto)
-        return summary, upto
+        if not text:  # nothing came back: nothing is lost
+            return kept
+        on_fold(kind, text, due.upto)
+        return Summary(text, due.upto)
 
     def _names(self) -> list[str]:
         with closing(self.deps.connect()) as conn:
             return [p.name for p in PersonStore(conn).list_people()]
+
+    def _lookup(self, chat: Chat, history: Sequence[Message]) -> Lookup | None:
+        """What looks the question up, with Web answers on."""
+        if self.deps.web is None:
+            return None
+        return Lookup(
+            self.deps.provider,
+            self.deps.web,
+            model=self.deps.llm.model,
+            chat=chat,
+            messages=history,
+            question=self.request.text,
+            now=self.now,
+            cancel=self.cancel,
+            on_stage=self.on_stage,
+        )
 
     def _general(
         self,
@@ -244,35 +270,14 @@ class _Reply:
         turns: Sequence[Turn],
         names: Sequence[str],
         on_delta: Callable[[str, str], None],
+        looking: Lookup | None = None,
     ) -> Outcome:
         """General (A16), streamed, with "writing" at the first piece; "Ask My meetings instead"
-        when the question sounds like the meetings (RULING 16). With Web answers on (General mode
-        only, never My meetings), the question is planned (A22) and looked up first, and the
-        answer is written from the sources (A23)."""
+        when the question sounds like the meetings (RULING 16). `looking` (General mode
+        only, never My meetings) looks the question up first, and the answer is written from the
+        sources (A23), after another search if it asks for one."""
         self.kind = self.planned = "answer"
         writing = False
-        sources: tuple[Source, ...] = ()
-        tried = False  # a lookup ran: with no source, A24 says it read nothing (not "none made")
-        web_failed = False
-        skipped: list[dict[str, str]] = []
-        web = self.deps.web
-        looking = web is not None and self.request.mode == "general"
-        if web is not None and looking:
-            self.on_stage("planning", None)
-            plan, planned = plan_web(
-                self.deps.provider,
-                model=self.deps.llm.model,
-                question=question,
-                now=self.now,
-                cancel=self.cancel,
-            )  # a stop or a provider error ends the reply in `run`, as the answer call's does
-            self.calls.append(_plan_call(planned))
-            if plan.count:
-                tried = True
-                self.on_stage("searching", plan.count)
-                gathered = web.gather(plan, self.cancel)
-                sources, web_failed = gathered.sources, gathered.web_down
-                skipped = gathered.skipped_links
 
         def delta(text: str, thinking: str) -> None:
             nonlocal writing
@@ -281,64 +286,94 @@ class _Reply:
                 self.on_stage("writing", None)
             on_delta(text, thinking)
 
-        day = self.now.date()
-        if sources:
-            system = general_web_system(today=day, summary=summary)
-        elif looking:
-            system = general_no_lookup_system(today=day, summary=summary, tried=tried)
-        else:
-            system = general_system(today=day, summary=summary)
-        result = answer_general(
-            self.deps.provider,
-            model=self.deps.llm.model,
-            system=system,
-            turns=turns,
-            question=question,
-            now=self.now,
-            on_delta=delta,
-            cancel=self.cancel,
-            steer=self.request.steer,
-            sources=sources,
-            web_on=looking,
-        )
-        self.calls.append(result)
+        def write() -> GeneralResult:
+            day = self.now.date()
+            if looking is None:
+                system = general_system(today=day, summary=summary)
+            elif looking.sources:
+                system = general_web_system(today=day, summary=summary)
+            else:
+                system = general_no_lookup_system(
+                    today=day, summary=summary, tried=looking.tried, held_back=looking.held_back
+                )
+            result = answer_general(
+                self.deps.provider,
+                model=self.deps.llm.model,
+                system=system,
+                turns=turns,
+                question=question,
+                now=self.now,
+                on_delta=delta,
+                cancel=self.cancel,
+                steer=self.request.steer,
+                sources=looking.sources if looking else (),
+                web_on=looking is not None,
+                may_search=looking is not None and looking.may_search,
+                in_full=looking.in_full if looking else "",
+            )
+            self.calls.append(result)
+            return result
+
+        if looking is not None:
+            self._search(looking)
+        result = write()
+        if result.asked and looking is not None and looking.may_search:
+            self._search(looking)
+            result = write()
+        silent = result.state == "answered" and not result.text.strip()
+        if looking is not None and looking.tried and silent:  # or it asked for a third search
+            result = dataclasses.replace(result, text=NOT_FOUND_ONLINE)
+            delta(NOT_FOUND_ONLINE, "")
         offer = {"offer": "meetings"} if sounds_like_meetings(question, names) else None
         reason = (self.cancel.reason or "stopped") if result.state == "stopped" else None
         reason = "cut_off" if result.cut else reason  # kept, with a line saying it was cut
-        if reason is None and web_failed:  # every lookup failed: answered from the model alone
+        if (
+            reason is None and looking is not None and looking.web_failed
+        ):  # every lookup failed: answered from the model alone
             reason = "web_failed"
-        shown = {"sources": [s.view() for s in sources]} if sources else {}
-        shown = {**shown, "skipped": skipped} if skipped else shown
+        shown = looking.shown() if looking is not None else {}
         answer = {**(offer or {}), **shown} or None
         return self._outcome(result.state, "answer", answer, text=result.text, reason=reason)
+
+    def _search(self, looking: Lookup) -> None:
+        """A stop or a provider error ends the reply in `run`, as the answer call's does."""
+        made = len(looking.calls)
+        try:
+            looking.search()
+        finally:
+            self.calls += [_plan_call(call) for call in looking.calls[made:]]
 
     def _meetings(
         self,
         conn: sqlite3.Connection,
+        chat: Chat,
         history: Sequence[Message],
-        summary: str,
-        upto: int,
         on_delta: Callable[[str, str], None],
+        on_fold: Callable[[SummaryKind, str, int], object],
     ) -> Outcome:
         """The plan, from the request, a starter, a command or the plan call; then its answer."""
         people = PersonStore(conn).list_people()
-        system = meetings_system(today=self.now.date(), summary=summary)
-        turns = history_turns(history, mode="meetings", after=upto)
         request = self.request
         plan = request.plan
+        command = None
+        if plan is None and request.preset is None:
+            command = parse_command(conn, request.text, self.now)
+        if command is not None and command.general is not None:  # General, this once
+            whole = self._fold(chat, history, "general", on_fold)
+            read = history_turns(history, mode="general", after=whole.upto)
+            names = [p.name for p in people]
+            return self._general(command.general, whole.text, newest_turns(read), names, on_delta)
+        kept = self._fold(chat, history, "meetings", on_fold)
+        system = meetings_system(today=self.now.date(), summary=kept.text)
+        turns = newest_turns(history_turns(history, mode="meetings", after=kept.upto))
         if plan is None and request.preset is not None:
             if request.person_id is None and request.preset in ("catch_up", "open_from_last"):
                 return self._ask_back(conn, _waiting_plan(request.preset), "who", people)
             plan = preset_plan(conn, request.preset, request.person_id, self.now)
-        if plan is None:
-            command = parse_command(conn, request.text, self.now)
-            if command is not None and command.general is not None:  # General, this once
-                general_turns = history_turns(history, mode="general", after=upto)
-                names = [p.name for p in people]
-                return self._general(command.general, summary, general_turns, names, on_delta)
-            if command is not None and command.ask_who:
+        if command is not None:
+            if command.ask_who:
                 return self._ask_back(conn, _waiting_plan("catch_up"), "who", people)
-            plan = None if command is None else command.plan
+            plan = command.plan
         if plan is None:
             self.on_stage("planning", None)
             rows = answer_json.last_rows(history)
@@ -384,6 +419,11 @@ class _Reply:
             reason = None if plan.decline == "none" else plan.decline
             return self._outcome("answered", "decline", None, reason=reason)
         if plan.kind == "general":
+            if self.request.sought:
+                detail = dataclasses.replace(plan, kind="detail")
+                found = self._grounded(conn, detail, people, system, turns)
+                if found.state != "not_found":
+                    return found
             return self._outcome("answered", "general", {"offer": "general"})
         if plan.kind == "ask_back":  # one that says nothing more asks who
             ask = _ASKS.get(plan.ask, "who")

@@ -115,7 +115,7 @@ export function MeetingView({
   }
   const { meeting, note, utterances } = detail;
   const person = detail.with ?? null;
-  const line = [meetingLine(meeting, now()), person ? strings.withPerson(person.name) : strings.oneOnOne].join(" · ");
+  const line = [meetingLine(meeting, now()), meeting.talk ? strings.talk : person ? strings.withPerson(person.name) : strings.oneOnOne].join(" · ");
   const settled = note !== null && !stage;
 
   // Arrow keys cycle the tabs, as Windows tab strips do; Tab leaves the strip.
@@ -155,15 +155,19 @@ export function MeetingView({
         <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
           <div className="min-w-0 flex-[1_1_20rem]">
             <Title title={meeting.title} onRename={onRename} />
-            <DateLine
-              meeting={meeting}
-              person={person}
-              people={people}
-              onSetPerson={onSetPerson}
-              onRenamePerson={onRenamePerson}
-              onRemovePerson={onRemovePerson}
-              now={now}
-            />
+            {meeting.talk ? (
+              <p className="mt-2 text-[13px] leading-5 text-muted tabular-nums">{line}</p>
+            ) : (
+              <DateLine
+                meeting={meeting}
+                person={person}
+                people={people}
+                onSetPerson={onSetPerson}
+                onRenamePerson={onRenamePerson}
+                onRemovePerson={onRemovePerson}
+                now={now}
+              />
+            )}
             {meeting.state === "failed" && meeting.duration_ms !== null && ( // cut short when Evra closed
               <p className="mt-2 text-[13px] leading-5 text-muted">
                 {strings.cutShort(formatTime(meeting.started_at + meeting.duration_ms))}
@@ -316,7 +320,7 @@ function Title({ title, onRename }: { title: string; onRename: (title: string) =
   if (!editing) {
     return (
       <div className="flex items-start gap-2">
-        <h1 className={DISPLAY_TITLE}>{keepNumbersWhole(title)}</h1>
+        <h1 tabIndex={-1} className={DISPLAY_TITLE}>{keepNumbersWhole(title)}</h1>
         <button type="button" aria-label={strings.renameMeeting} {...opener} className={RENAME_PENCIL}>
           <PencilIcon />
         </button>

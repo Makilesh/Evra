@@ -12,11 +12,12 @@ from evra.assistant.answer_json import ask_answer, coverage, date_choices, point
 from evra.assistant.commands import code_plan, starters
 from evra.assistant.compose import general_system
 from evra.assistant.grounded import Point
+from evra.assistant.lookup import CHOSEN
 from evra.assistant.plan import meetings_system
 from evra.llm.provider import ChatMessage
 from evra.services.ask import PREFILL_SCHEMA, PREFILL_USER, AskService
 from evra.services.assistant import MAX_TEXT, PREPARE_EVERY_S
-from evra.store.chats import ChatStore
+from evra.store.chats import ChatStore, Summary
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore
 from tests.unit.assistant.reply_harness import plan_reply, rows
@@ -192,7 +193,7 @@ def test_chats_are_listed_opened_and_renamed(h: Harness) -> None:
     assert [c["id"] for c in listed] == [newer, older]
     assert all(set(c) == CHAT_KEYS and not c["replying"] and c["saved"] for c in listed)
     opened = service.open_chat(older)
-    assert opened is not None and set(opened) == {"chat", "messages", "meter"}
+    assert opened is not None and set(opened) == {"chat", "messages", "meter", "note_id"}
     assert (opened["chat"], opened["meter"]) == (listed[1], None)
     assert [(m["role"], m["text"]) for m in opened["messages"]] == [
         ("user", "Hi?"),
@@ -249,6 +250,50 @@ def test_regenerate_only_the_last_general_answer(h: Harness) -> None:
     assert service.regenerate(answer["id"], "again") == INVALID
 
 
+def test_a_spoken_answer_given_again_is_a_typed_one(h: Harness) -> None:
+    """So the window no longer calls it spoken, and a restart in the middle fails it as typed."""
+    _, ids = h.chat("general", "Pune", [("Should I move?", "Said half.")])
+    conn = connect(h.paths.db_path)
+    ChatStore(conn).update(ids[-1], state="cut", spoken_ms=700)
+    conn.close()
+    redo = h.service(Fake(streams=["Written."])).regenerate(ids[-1], "again")
+    assert (redo["answer"]["state"], redo["answer"]["spoken"]) == ("asking", False)
+    h.ended()
+    assert h.last(ids[-1])["spoken"] is False
+
+
+def test_continue_chat_stores_no_answer_for_a_skipped_one(h: Harness) -> None:
+    chat_id, ids = h.chat("general", "Pune", [("Rent.", "How much?"), ("A lot.", "")])
+    conn = connect(h.paths.db_path)
+    ChatStore(conn).update(ids[-1], state="skipped", spoken_ms=0)
+    conn.close()
+    new = h.service(Fake()).continue_chat(chat_id)["chat"]
+    conn = connect(h.paths.db_path)
+    summaries = ChatStore(conn).get(new["id"]).summaries
+    conn.close()
+    whole = "Question: Rent.\nAnswer: How much?\n\nThe owner said: A lot."
+    assert summaries == {"meetings": Summary(), "whole": Summary(whole), "private": Summary()}
+
+
+def test_continue_chat_carries_each_answer_to_who_may_read_it(h: Harness) -> None:
+    chat_id, _ = h.chat("general", "Mixed", [("Move?", "Why?")])
+    conn = connect(h.paths.db_path)
+    store = ChatStore(conn)
+    store.add(chat_id, role="user", mode="meetings", state="sent", text="Promised?")
+    store.add(chat_id, role="assistant", mode="meetings", state="answered", text="The deck.")
+    store.fold(chat_id, "meetings", "Old meetings.", -1)
+    store.fold(chat_id, "whole", "Old talk.", 1)
+    new = h.service(Fake()).continue_chat(chat_id)["chat"]
+    kept = store.get(new["id"]).summaries
+    conn.close()
+    promised = "Question: Promised?\nAnswer: The deck."
+    assert kept == {
+        "meetings": Summary(f"Old meetings.\n\n{promised}"),
+        "whole": Summary(f"Old talk.\n\n{promised}"),
+        "private": Summary("(meetings) old"),  # marked: it used the meetings
+    }
+
+
 def test_general_once_in_my_meetings_is_kept_as_general(h: Harness) -> None:
     """`/general …` in a My meetings chat answers in General, once: its answer is General's
     from the start, so My meetings' history leaves it out (it is not evidence)."""
@@ -292,6 +337,10 @@ def test_choose_runs_without_a_plan_call(h: Harness) -> None:
     # a chip runs the plan its answer keeps, the same way
     assert listed["chips"][0] == {"chip": "only_overdue"}
     overdue = service.choose(chosen["answer"]["id"], "chip", 0, "Only overdue")
+    conn = connect(h.paths.db_path)
+    kinds = [ChatStore(conn).message(m["question"]["id"]).kind for m in (asked, chosen, overdue)]
+    conn.close()
+    assert kinds == [None, CHOSEN, CHOSEN]  # not the owner's words: see `lookup`
     h.ended(3)
     [only] = h.last(overdue["answer"]["id"])["lists"]
     assert only["overdue"] is True
@@ -333,7 +382,9 @@ def test_continue_chat_carries_a_summary(h: Harness) -> None:
     turns = [(f"Q{n} {side}", f"A{n} {side}") for n in range(4)]
     chat_id, _ = h.chat("meetings", "Budget talk", turns)
     conn = connect(h.paths.db_path)
-    ChatStore(conn).fold(chat_id, "Earlier: hiring.", 1)  # the first turn is folded already
+    ChatStore(conn).fold(
+        chat_id, "meetings", "Earlier: hiring.", 1
+    )  # the first turn is folded already
     conn.close()
     provider = Fake(streams=["Folded again."])
     service = h.service(provider)
@@ -352,7 +403,7 @@ def test_continue_chat_carries_a_summary(h: Harness) -> None:
     conn = connect(h.paths.db_path)
     stored = ChatStore(conn).get(new["id"])
     conn.close()
-    assert (stored.summary, stored.summary_upto) == (carried, -1)
+    assert stored.summaries["meetings"] == Summary(carried)
     opened = service.open_chat(new["id"])
     assert opened is not None and (opened["messages"], opened["meter"]) == ([], 1.0)
     # its first reply folds what it carries
@@ -360,11 +411,12 @@ def test_continue_chat_carries_a_summary(h: Harness) -> None:
     h.ended()
     assert h.last(asked["answer"]["id"])["stages"][0] == {"stage": "folding", "count": None}
     [(fold_messages, *_)] = provider.stream_calls
-    assert fold_messages[0].content == meetings_system(today=NOW.date(), summary=carried)
+    assert fold_messages[0].content == meetings_system(today=NOW.date())
+    assert carried in fold_messages[1].content  # there once, not in the system message too
     conn = connect(h.paths.db_path)
     folded = ChatStore(conn).get(new["id"])
     conn.close()
-    assert (folded.summary, folded.summary_upto) == ("Folded again.", -1)
+    assert folded.summaries["meetings"] == Summary("Folded again.")
     for bad, reason in [(5, "invalid"), ("nope", "unknown")]:
         assert service.continue_chat(bad) == {"ok": False, "reason": reason}
 

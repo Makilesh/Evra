@@ -15,6 +15,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import time
 from typing import Any
 
 import structlog
@@ -30,7 +31,9 @@ from evra.llm.provider import (
     LlmTooLong,
     LlmUnavailable,
 )
+from evra.notes.agreed import sort_points
 from evra.notes.align import align
+from evra.notes.chat_tasks import add_tasks, linker
 from evra.notes.context import MeetingContext
 from evra.notes.extract import ALL_KINDS, ITEM_SECTIONS, Extraction, ItemKind, extract_items
 from evra.notes.mapreduce import write_long_note
@@ -55,6 +58,7 @@ from evra.notes.writer import (
 from evra.store.meetings import Utterance
 from evra.store.notepad import NotepadStore
 from evra.store.notes import Missing, NoteStore
+from evra.tasks.when import MORNING
 
 log = structlog.get_logger(__name__)
 
@@ -281,9 +285,12 @@ def write_and_save(
     settings: LlmSettings,
     semantic: SemanticCheck | None = None,
     on_stage: Callable[[str], None] = _quiet,
+    morning: time = MORNING,
 ) -> SavedNote:
     """Link the typed notes, then write the note on the meeting's shared context (RB1), which
-    names who the 1:1 was with (C6), and save it with its records."""
+    names who the 1:1 was with (C6), and save it with its records. A talk's is sorted by whose
+    idea each point was first (`sort_points`), and its dated next steps become tasks, reminded of
+    at `morning` on a day with no time."""
     if not utterances:
         raise NoTranscript("no transcript")
     meeting_id = str(meeting["id"])
@@ -303,6 +310,17 @@ def write_and_save(
         context=context,
         names=context.names,
     )
+    talk = context.owner_said is not None
+    if talk:
+        result, extraction = sort_points(
+            provider,
+            model=model,
+            utterances=utterances,
+            template=template,
+            result=result,
+            extraction=extraction,
+            saved=linker(conn, dict(meeting)),
+        )
     if result.note.kept == 0 and not extraction.items:  # never replace a usable note with nothing
         raise NothingSupported(result.note.dropped + extraction.dropped)
     generation_id = NoteStore(conn).save_generation(
@@ -320,4 +338,6 @@ def write_and_save(
         items_dropped=extraction.dropped - extraction.drop_reasons.get("duplicate", 0),
         missing=Missing(kinds=extraction.failed_kinds, parts=extraction.failed_parts),
     )
+    if talk:
+        add_tasks(conn, generation_id, morning=morning)
     return SavedNote(result, extraction, generation_id)

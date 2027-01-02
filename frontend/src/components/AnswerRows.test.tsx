@@ -390,6 +390,22 @@ it("lists an answer's sources and opens one", async () => {
   expect(api.open_link).toHaveBeenCalledWith("https://en.wikipedia.org/wiki/Okapi");
 });
 
+it("shows the searches made for an answer", async () => {
+  const searches = [
+    { tool: "wikipedia", text: "Arthur Mensch" },
+    { tool: "weather", text: "Oslo" },
+    { tool: "news", text: "headlines" },
+  ];
+  const looked = chatMessage({ id: "a1", kind: "answer", state: "answered", text: "He is 34.", searches });
+  await openChat({ chat: CHAT, messages: [QUESTION, looked], meter: null });
+  expect(exchange(QUESTION.text)).toHaveTextContent("Searched for: Arthur Mensch · weather in Oslo · news headlines");
+});
+
+it("has no searches line for an answer made without one", async () => {
+  await openChat({ chat: CHAT, messages: [QUESTION, chatMessage({ id: "a1", kind: "answer", state: "answered", text: "Hi." })], meter: null });
+  expect(exchange(QUESTION.text)).not.toHaveTextContent("Searched for");
+});
+
 it("a General answer with sources is labelled as from the web, one without as not", async () => {
   const web = chatMessage({
     id: "a1",
@@ -656,4 +672,14 @@ it.each([
   const coverage = { ...NOTES, read: 0, source, documents: 2 };
   await openChat(meetingsChat(question, answered({ id: "a1", state: "not_found", coverage })));
   expect(within(exchange(question.text)).getByText(line)).toBeInTheDocument();
+});
+
+it("a talk's lookup shows the words said, then its points, also when it was cut off", async () => {
+  const points = [{ text: "Launch moves to October 14.", meetings: [], lines: [] }];
+  const text = "Let me look. It's the fourteenth.";
+  await openChat({ chat: CHAT, meter: null, messages: [QUESTION, answered({ id: "a1", coverage: NOTES, text, points, spoken: true, state: "cut" })] });
+  const answer = exchange(QUESTION.text);
+  expect(within(answer).getByText(text)).toBeInTheDocument();
+  expect(within(answer).getByText("Launch moves to October 14.")).toBeInTheDocument();
+  expect(within(answer).getByText("Cut off")).toBeInTheDocument();
 });

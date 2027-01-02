@@ -45,6 +45,7 @@ class StoredItem:
     due: str | None
     citations: tuple[str, ...]  # utterance ids, and "user"
     status: str  # open | done | dismissed; a decision or a question is always open
+    remind_at: int | None = None  # of the chat's task that it is, while still to come
 
 
 @dataclass(frozen=True)
@@ -54,12 +55,15 @@ class Promise:
     due: str | None
     due_on: str | None  # the date `due` names, ISO, read against its meeting's day
     owner: Literal["You", "Them"]
-    meeting_id: str
-    meeting_title: str
-    started_at: int
+    meeting_id: str | None  # None: a task said in a chat (`TaskStore.promises`)
+    meeting_title: str  # or its chat's, "" once that is gone
+    started_at: int  # when it was said, for a chat's
     person: Person | None
     utterance_id: str | None
     start_ms: int | None
+    chat_id: str | None = None
+    who: str | None = None  # the name said in the chat, when it is no person's the owner named
+    remind_at: int | None = None  # a reminder still to come
 
 
 @dataclass(frozen=True)
@@ -73,6 +77,19 @@ class Record:
     person: Person | None
     utterance_id: str | None
     start_ms: int | None
+
+
+@dataclass(frozen=True)
+class Step:
+    """A next step of a talk's note that is no task yet, with the words for when it is due."""
+
+    id: str
+    text: str
+    owner: str
+    due: str
+    said_ms: int
+    chat_id: str
+    answer_id: str | None  # the answer to the words it was said in
 
 
 @dataclass(frozen=True)
@@ -135,6 +152,8 @@ class ItemStore:
         ).fetchone()
         for item in items:
             owner = _speaker(pair, item.owner)
+            if owner is None and item.owner is not None and item.owner not in ("You", "Them"):
+                owner = SpeakerStore(self._conn).named(meeting_id, item.owner)
             citations = json.dumps(list(item.citations))
             if item.kind == "action_item":
                 # a promise is a 1:1's task that You or Them took on (`_speaker`)
@@ -142,7 +161,7 @@ class ItemStore:
                 self._conn.execute(
                     "INSERT INTO action_item (id, meeting_id, generation_id, text,"
                     " owner_speaker_id, due, due_on, status, confidence, citations_json,"
-                    " status_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " status_changed_at, task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         new_id(),
                         meeting_id,
@@ -150,11 +169,16 @@ class ItemStore:
                         item.text,
                         owner,
                         item.due,
-                        None if started is None else _due_on(item.due, started["started_at"]),
+                        None
+                        if started is None
+                        else _due_on(
+                            item.due, self._said_ms(item.due, citations, started["started_at"])
+                        ),
                         status,
                         item.confidence,
                         citations,
                         changed_at,
+                        item.task_id,
                     ),
                 )
                 continue
@@ -165,11 +189,66 @@ class ItemStore:
                 (new_id(), meeting_id, generation_id, item.text, owner, citations),
             )
 
+    def _said_ms(self, due: str | None, citations_json: str, started_at: int) -> int:
+        """When an item's due phrase was said. A talk's chat can run over days: the day of the
+        cited line with the phrase, or of the last one. For a recorded meeting, its start."""
+        rows = self._conn.execute(
+            "SELECT text, said_at FROM utterance WHERE said_at IS NOT NULL"
+            " AND id IN (SELECT value FROM json_each(?)) ORDER BY seq DESC",
+            (citations_json,),
+        ).fetchall()
+        phrase = (due or "").casefold()
+        with_it = [r["said_at"] for r in rows if phrase in r["text"].casefold()]
+        return int((with_it or [r["said_at"] for r in rows] or [started_at])[0])
+
+    def _answer_to(self, citations_json: str) -> str | None:
+        """The last answer to the owner's last cited message: a task said there stands under it."""
+        row = self._conn.execute(
+            "SELECT a.id FROM message a JOIN (SELECT q.conversation_id, q.position FROM utterance u"
+            " JOIN message q ON q.id = u.message_id AND q.role = 'user'"
+            " WHERE u.id IN (SELECT value FROM json_each(?)) ORDER BY q.position DESC LIMIT 1) q"
+            " ON a.conversation_id = q.conversation_id AND a.position > q.position"
+            " WHERE a.role = 'assistant' AND NOT EXISTS (SELECT 1 FROM message n"
+            " WHERE n.conversation_id = a.conversation_id AND n.role = 'user'"
+            " AND n.position > q.position AND n.position < a.position)"
+            " ORDER BY a.position DESC LIMIT 1",
+            (citations_json,),
+        ).fetchone()
+        return None if row is None else str(row["id"])
+
+    def unlinked_steps(self, generation_id: str) -> list[Step]:
+        """The open next steps of a talk's note that someone took on by a time, and that are not
+        yet a task. None once its chat is deleted: what was undone there is not known any more."""
+        rows = self._conn.execute(
+            "SELECT i.id, i.text, i.due, i.citations_json, s.label, m.started_at, m.conversation_id"
+            " FROM action_item i JOIN speaker s ON s.id = i.owner_speaker_id"
+            " JOIN meeting m ON m.id = i.meeting_id"
+            " WHERE i.generation_id = ? AND m.mode = 'solo' AND i.task_id IS NULL"
+            " AND m.conversation_id IS NOT NULL"
+            " AND i.due IS NOT NULL AND i.status = 'open' ORDER BY i.rowid",
+            (generation_id,),
+        ).fetchall()
+        return [
+            Step(
+                r["id"],
+                r["text"],
+                r["label"],
+                r["due"],
+                self._said_ms(r["due"], r["citations_json"], r["started_at"]),
+                r["conversation_id"],
+                self._answer_to(r["citations_json"]),
+            )
+            for r in rows
+        ]
+
+    def link_task(self, item_id: str, task_id: str) -> None:
+        self._conn.execute("UPDATE action_item SET task_id = ? WHERE id = ?", (task_id, item_id))
+
     def fill_due_dates(self) -> int:
         """Read `due_on` for every action item with a due phrase and no date yet (notes saved
         before the column existed); the count of those it found a date for."""
         rows = self._conn.execute(
-            "SELECT a.id, a.due, m.started_at FROM action_item a"
+            "SELECT a.id, a.due, a.citations_json, m.started_at FROM action_item a"
             " JOIN meeting m ON m.id = a.meeting_id"
             " WHERE a.due IS NOT NULL AND a.due_on IS NULL"
         ).fetchall()
@@ -177,7 +256,8 @@ class ItemStore:
         for r in rows:
             try:  # it runs at every start: a row no date can be read for never fails it
                 day = _local_day(r["started_at"])
-                due_on = None if day is None else _due_on(r["due"], r["started_at"])
+                said_ms = self._said_ms(r["due"], r["citations_json"], r["started_at"])
+                due_on = None if day is None else _due_on(r["due"], said_ms)
             except (OverflowError, OSError, ValueError, TypeError):
                 day = None
             if day is None:
@@ -198,10 +278,22 @@ class ItemStore:
         found: list[StoredItem] = []
         for kind in ALL_KINDS:
             table, column = _TABLES[kind]
-            due, status = ("i.due", "i.status") if kind == "action_item" else ("NULL", "'open'")
+            due, status, task = "NULL", "'open'", ""
+            remind_at = "NULL"
+            if kind == "action_item":  # one that is a chat's task is as that task is
+                due = "CASE WHEN t.id IS NULL THEN i.due ELSE t.due END"
+                status = (
+                    "CASE WHEN t.status = 'undone' THEN 'dismissed'"
+                    " ELSE COALESCE(t.status, i.status) END"
+                )
+                remind_at = "CASE WHEN r.sent_at IS NULL THEN r.at END"
+                task = (
+                    " LEFT JOIN task t ON t.id = i.task_id LEFT JOIN reminder r ON r.task_id = t.id"
+                )
             rows = self._conn.execute(
                 f"SELECT i.id, i.text, i.citations_json, {due} AS due, {status} AS status,"
-                f" s.label AS owner FROM {table} i LEFT JOIN speaker s ON s.id = i.{column}"
+                f" {remind_at} AS remind_at, s.label AS owner"
+                f" FROM {table} i LEFT JOIN speaker s ON s.id = i.{column}{task}"
                 " WHERE i.generation_id = ? ORDER BY i.rowid",
                 (generation_id,),
             ).fetchall()
@@ -214,6 +306,7 @@ class ItemStore:
                     r["due"],
                     tuple(json.loads(r["citations_json"])),
                     r["status"],
+                    r["remind_at"],
                 )
                 for r in rows
             ]
@@ -221,9 +314,15 @@ class ItemStore:
 
     def set_status(self, item_id: str, status: str) -> bool:
         """Tick an action item done, dismiss it, or open it again. Only those three values, and
-        only action items; the time of the change is kept."""
+        only action items; the time of the change is kept. One that is a chat's task changes
+        with it."""
         if status not in STATUSES:
             return False
+        self._conn.execute(
+            "UPDATE task SET status = ?, status_changed_at = ? WHERE status != 'undone'"
+            " AND id = (SELECT task_id FROM action_item WHERE id = ?)",
+            (status, now_ms(), item_id),
+        )
         cursor = self._conn.execute(
             "UPDATE action_item SET status = ?, status_changed_at = ? WHERE id = ?",
             (status, now_ms(), item_id),
@@ -250,7 +349,8 @@ class ItemStore:
             " JOIN generation g ON g.id = a.generation_id AND g.is_current = 1"
             " JOIN speaker s ON s.id = a.owner_speaker_id"
             " JOIN meeting m ON m.id = a.meeting_id"
-            f" WHERE a.status = ? AND s.label IN ('You', 'Them') ORDER BY {order}",
+            " WHERE a.status = ? AND (s.label IN ('You', 'Them') OR m.mode = 'solo')"
+            f" AND a.task_id IS NULL ORDER BY {order}",  # a chat's task is listed as that
             (status,),
         ).fetchall()
         cited = {r["id"]: json.loads(r["citations_json"]) for r in rows}
@@ -272,6 +372,7 @@ class ItemStore:
                     person=people.get(r["meeting_id"]),
                     utterance_id=line,
                     start_ms=None if line is None else starts[line],
+                    who=None if r["owner"] in ("You", "Them") else r["owner"],  # named in a talk
                 )
             )
         return promises

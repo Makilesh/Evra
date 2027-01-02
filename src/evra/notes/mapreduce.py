@@ -283,13 +283,16 @@ def _extraction(
     grounder: Grounder,
     names: Mapping[str, str] | None,
     combined: CombinedNote | None,
+    owner_said: str | None = None,
 ) -> Extraction:
     """The digests' records through extract.py's steps (RB25): owners, one check of them all,
     A3's pruning (only when its reply is used), the repeats across parts, the restated tasks.
     The records carry the parts' calls only when there is no A3 note to carry them (RB29)."""
     raw, ids = _records(numbered)
     reasons: Counter[str] = Counter()
-    checked = check_items(raw, grounder=grounder, names=names, reasons=reasons)
+    checked = check_items(
+        raw, grounder=grounder, names=names, reasons=reasons, owner_said=owner_said
+    )
     repeats = answered = 0
     if combined is not None:
         checked, repeats, answered = prune(checked, ids, combined)
@@ -392,6 +395,7 @@ def write_long_note(
         grounder=grounder,
         names=names,
         combined=None if combined is None else combined.value,
+        owner_said=context.owner_said,
     )
     read = {p.window.index for p in parts}
     lost = tuple((w.start_ms, w.end_ms) for w in split_windows(utterances) if w.index not in read)

@@ -347,6 +347,20 @@ export function useEvra() {
     [flushNotes],
   );
 
+  /** The note of a chat's talk: the meeting it is written in, or null when it can't be now. */
+  const writeChatNote = useCallback(
+    async (chatId: string): Promise<string | null> => {
+      await flushNotes();
+      const reply = await getApi()
+        .then((api) => api.write_chat_note(chatId))
+        .catch(() => null);
+      if (!reply?.ok || !reply.meeting_id) return null;
+      void refreshMeetings();
+      return reply.meeting_id;
+    },
+    [flushNotes, refreshMeetings],
+  );
+
   // One question at a time (Python refuses another while one is answered). The reply only says
   // the question was taken; its answer arrives as `question.updated`.
   const ask = useCallback(async (meetingId: string, text: string): Promise<AskRefusal | null> => {
@@ -442,6 +456,18 @@ export function useEvra() {
     [saveSetting],
   );
 
+  /** The Reminders row: each of its three settings is saved on its own. */
+  const setReminders = useCallback(
+    (change: Partial<Pick<SettingsInfo, "remind_at" | "in_tray" | "with_windows">>) =>
+      saveSetting(change, async () => {
+        const api = await getApi();
+        if (change.remind_at !== undefined) return api.set_reminder_time(change.remind_at);
+        if (change.in_tray !== undefined) return api.set_in_tray(change.in_tray);
+        return api.set_with_windows(change.with_windows === true);
+      }),
+    [saveSetting],
+  );
+
   const setNoteModel = useCallback(
     (model: string) => saveSetting({ note_model: model }, async () => (await getApi()).set_note_model(model)),
     [saveSetting],
@@ -485,6 +511,7 @@ export function useEvra() {
     startRecording,
     stopRecording,
     writeNote,
+    writeChatNote,
     ask,
     prepareAsk,
     rename,
@@ -496,6 +523,7 @@ export function useEvra() {
     setTheme,
     setOwnerName,
     setWebAnswers,
+    setReminders,
     setNoteModel,
     loadNoteModels,
     reloadSettings,

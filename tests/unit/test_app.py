@@ -16,7 +16,7 @@ def test_build_app_creates_dirs_logs_and_migrated_db(tmp_path: Path) -> None:
     app = build_app(paths, debug=False)
     assert paths.db_path.exists()
     conn = connect(paths.db_path)
-    assert current_version(conn) == 7
+    assert current_version(conn) == 10
     conn.close()
     assert (paths.log_dir / "evra.log").exists()
     assert app.api.app_info()["name"] == "Evra"
@@ -47,6 +47,7 @@ def test_run_app_opens_window_with_file_url(tmp_path: Path) -> None:
         storage_dir: Path,
         theme: str,
         title_bar: object = None,
+        tray: object = None,
     ) -> None:
         calls.append((url, storage_dir))
         assert isinstance(title_bar, TitleBar)  # the page colours the window's title bar
@@ -73,6 +74,7 @@ def test_the_window_opens_in_the_saved_theme(tmp_path: Path) -> None:
         storage_dir: Path,
         theme: str,
         title_bar: object = None,
+        tray: object = None,
     ) -> None:
         themes.append(theme)
 
@@ -103,6 +105,7 @@ def test_window_failure_is_logged_and_exits_1(
         storage_dir: Path,
         theme: str,
         title_bar: object = None,
+        tray: object = None,
     ) -> None:
         raise RuntimeError("webview2 missing")
 
@@ -167,6 +170,7 @@ def test_closing_the_window_shuts_the_meeting_service_down(
         storage_dir: Path,
         theme: str,
         title_bar: object = None,
+        tray: object = None,
     ) -> None:
         return None
 
@@ -278,6 +282,7 @@ def test_closing_the_window_shuts_the_assistant_down(
         storage_dir: Path,
         theme: str,
         title_bar: object = None,
+        tray: object = None,
     ) -> None:
         return None
 
@@ -342,6 +347,7 @@ def test_closing_the_window_stops_the_document_reader_before_the_meetings(
         storage_dir: Path,
         theme: str,
         title_bar: object = None,
+        tray: object = None,
     ) -> None:
         return None
 
@@ -350,3 +356,119 @@ def test_closing_the_window_stops_the_document_reader_before_the_meetings(
         dev=False, debug=False, paths=paths, web_dir=_built_ui(tmp_path), opener=fake_opener
     )
     assert (code, closed) == (0, ["documents", "meetings"])
+
+
+def test_the_voices_reach_the_window_and_wait_for_the_microphone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Built without starting the voice worker or a sound; a recording or a mic check refuses a
+    sample, and choices are saved with the other settings."""
+    from evra.config import load_settings
+    from evra.services import voices as voices_module
+    from evra.services.meetings import MeetingService
+
+    paths = AppPaths.under(tmp_path)
+    app = build_app(paths, debug=False)
+    state = app.api.voice_state()
+    assert state is not None and (state["ready"], state["download_mb"]) == (False, 103)
+    assert app.api.play_voice("voice-1") == {"ok": False, "reason": "not_ready"}
+    assert app.api.set_voice("voice-2") == {"ok": True}
+    assert load_settings(paths.settings_file).talk.voice == "voice-2"
+    assert app.voices._worker._worker.alive is False  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(voices_module, "is_ready", lambda spec, models_dir: True)
+    refused = {"ok": False, "reason": "recording"}
+    for busy in ("loading", "recording", "stopping"):
+        monkeypatch.setattr(app.service, "state", lambda busy=busy: {"state": busy})
+        assert app.api.play_voice("voice-1") == refused
+    monkeypatch.setattr(app.service, "state", lambda: {"state": "idle"})
+    monkeypatch.setattr(MeetingService, "checking_mic", property(lambda self: True))
+    assert app.api.play_voice("voice-1") == refused
+    monkeypatch.setattr(MeetingService, "checking_mic", property(lambda self: False))
+    with app.service._hush():  # the meeting service holds this very voice quiet
+        assert app.api.play_voice("voice-1") == refused
+
+
+def test_closing_the_window_quiets_the_voice_before_the_meetings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from evra.services.meetings import MeetingService
+    from evra.services.talk import TalkService
+    from evra.services.voices import VoiceService
+
+    closed: list[str] = []
+    monkeypatch.setattr(TalkService, "shutdown", lambda self: closed.append("talk"))
+    monkeypatch.setattr(VoiceService, "shutdown", lambda self: closed.append("voices"))
+    monkeypatch.setattr(MeetingService, "shutdown", lambda self: closed.append("meetings"))
+    code = run_app(
+        dev=False,
+        debug=False,
+        paths=AppPaths.under(tmp_path / "home"),
+        web_dir=_built_ui(tmp_path),
+        opener=lambda **_: None,
+    )
+    assert (code, closed) == (0, ["talk", "voices", "meetings"])
+
+
+def test_a_talk_shares_the_slot_the_microphone_and_the_unsaved_chats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Built without starting a worker, a sound or a microphone."""
+    from evra.services import voices as voices_module
+    from evra.services.talk import TalkService
+
+    app = build_app(AppPaths.under(tmp_path), debug=False)
+    assert app.api.talk_state() == app.talk.state()
+    assert app.talk._slot is app.assistant._slot and app.talk._memory is app.assistant._memory
+    assert app.talk._synthesizer is app.voices._worker
+    assert app.assistant._talk() is app.talk and app.service._talk() is app.talk
+    assert app.api.talk_start(None) == {"ok": False, "reason": "no_voice"}
+    monkeypatch.setattr(voices_module, "is_ready", lambda spec, models_dir: True)
+    monkeypatch.setattr(TalkService, "running", property(lambda self: True))
+    assert app.api.play_voice("voice-1") == {"ok": False, "reason": "recording"}
+
+
+def test_a_running_talk_holds_the_reader_up_and_keeps_the_voice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from evra.services.documents import DocumentService
+    from evra.services.talk import TalkService
+
+    asked: list[bool] = []
+    monkeypatch.setattr(  # it may ask at once, so all it asks must be there
+        DocumentService, "start", lambda self: asked.append(self.reader._busy())
+    )
+    app = build_app(AppPaths.under(tmp_path), debug=False)
+    assert asked == [False]
+    assert (app.documents.reader._busy(), app.voices._talking()) == (False, False)
+    monkeypatch.setattr(TalkService, "running", True)
+    assert (app.documents.reader._busy(), app.voices._talking()) == (True, True)
+
+
+def test_a_recording_still_starting_as_the_window_closes_is_stopped_once_it_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its microphone must never stay open unseen: a stop while it loads does nothing."""
+    import threading
+
+    app = build_app(AppPaths.under(tmp_path), debug=False)
+    monkeypatch.setattr("evra.app.SETTLES_S", 0.0)
+    state, looks, stopped = ["loading"], [0], threading.Event()
+
+    def stop() -> dict[str, object]:
+        if state[0] == "recording":  # as the real one
+            state[0] = "processing"
+            stopped.set()
+        return {"ok": True}
+
+    def look() -> dict[str, str]:
+        looks[0] += 1
+        if looks[0] == 5:
+            state[0] = "recording"
+        return {"state": state[0]}
+
+    monkeypatch.setattr(app.service, "state", look)
+    monkeypatch.setattr(app.service, "stop", stop)
+    app.tray.is_hidden = True
+    app.tray._hidden()
+    assert stopped.is_set() and state == ["processing"]

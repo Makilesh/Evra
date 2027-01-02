@@ -15,6 +15,7 @@ from evra.store.db import connect
 from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
 from evra.store.notes import NoteStore
+from evra.store.tasks import TaskStore, Timing
 from tests.unit.test_bridge import FakeWindow, _api, _meeting
 
 CHANGED = build_emit_script("promises.changed", {})
@@ -71,6 +72,9 @@ def test_open_promises_are_listed_by_direction_as_json(tmp_path: Path) -> None:
         "person": priya,
         "utterance_id": line,
         "start_ms": 65_000,
+        "chat_id": None,
+        "who": None,
+        "remind_at": None,
     }
     friday = resolve_due("by Friday", datetime.fromtimestamp(shared["started_at"] / 1000).date())
     assert friday is not None
@@ -146,3 +150,38 @@ def test_a_promise_set_aside_is_listed_apart(tmp_path: Path) -> None:
     assert api.set_item_status(quote, "open") == {"ok": True}
     listed = api.list_promises()
     assert ([p["id"] for p in listed["you"]], listed["set_aside"]) == ([quote], [])
+
+
+def test_a_chats_task_is_listed_ticked_reminded_of_and_undone(tmp_path: Path) -> None:
+    api, db = _api(tmp_path)
+    conn = connect(db)
+    mine = TaskStore(conn).add(text="Call the bank", timing=Timing(ask=True), message_id="a1")
+    theirs = TaskStore(conn).add(text="Send the numbers", timing=Timing(), who="Arjun")
+    conn.close()
+    lists = api.list_promises()
+    [you], [them] = lists["you"], lists["them"]
+    assert (you["id"], you["meeting_id"], you["chat_id"]) == (mine.id, None, None)
+    assert (them["who"], them["person"]) == ("Arjun", None)
+    assert api.set_item_status(theirs.id, "dismissed") == {"ok": True}
+    assert [p["id"] for p in api.list_promises()["set_aside"]] == [theirs.id]
+    assert api.remind_of_task(mine.id, "when she calls") == {"ok": False, "reason": "unreadable"}
+    assert api.remind_of_task("nobody", "tomorrow")["reason"] == "unknown"
+    assert api.remind_of_task(mine.id, 3)["reason"] == "invalid"  # type: ignore[arg-type]
+    reply = api.remind_of_task(mine.id, "tomorrow at 9")
+    assert reply["ok"] and not reply["task"]["ask"]
+    assert api.list_promises()["you"][0]["remind_at"] == reply["task"]["remind_at"]
+    assert api.undo_task(mine.id) == {"ok": True} and api.undo_task(mine.id) == {"ok": False}
+    assert api.list_promises()["you"] == []
+
+
+def test_reminder_settings_are_saved_one_at_a_time(tmp_path: Path) -> None:
+    api, _ = _api(tmp_path)
+    shown = api.get_settings()
+    assert (shown["remind_at"], shown["in_tray"]) == ("09:00", True)
+    assert api.set_reminder_time("08:30") == {"ok": True}
+    assert api.set_in_tray(False) == {"ok": True}
+    shown = api.get_settings()
+    assert (shown["remind_at"], shown["in_tray"]) == ("08:30", False)
+    for wrong in ("25:00", "", None, 9):
+        assert api.set_reminder_time(wrong) == {"ok": False}  # type: ignore[arg-type]
+    assert api.set_in_tray("no") == {"ok": False}  # type: ignore[arg-type]

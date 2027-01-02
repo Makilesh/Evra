@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from evra.store.chats import Chats, ChatStore, MemoryChats
+from evra.store.chats import Chats, ChatStore, MemoryChats, Summary
 from evra.store.db import connect
 from evra.store.migrate import migrate
 from tools.assistant_fixture import FIXTURE, load_fixture
@@ -120,16 +120,31 @@ def test_rename_by_owner_wins(chats: Chats) -> None:
 
 def test_set_mode_and_fold(chats: Chats) -> None:
     chat = chats.create(mode="meetings", title="t")
-    assert chat.summary == "" and chat.summary_upto == -1
+    assert chat.summaries == {"meetings": Summary(), "whole": Summary()}
     chats.set_mode(chat.id, "general")
     assert chats.get(chat.id).mode == "general"
 
 
 def test_fold_is_kept(chats: Chats) -> None:
     chat = chats.create(mode="meetings", title="t")
-    chats.fold(chat.id, "They talked about the budget.", 5)
-    got = chats.get(chat.id)
-    assert (got.summary, got.summary_upto) == ("They talked about the budget.", 5)
+    chats.fold(chat.id, "whole", "They talked about the budget.", 5)
+    budget = Summary("They talked about the budget.", 5)
+    assert chats.get(chat.id).summaries == {"meetings": Summary(), "whole": budget}
+    chats.fold(chat.id, "meetings", "One promise.", 3)
+    chats.fold(chat.id, "meetings", "Two promises.", 7)  # its own again, the other left alone
+    want = {"meetings": Summary("Two promises.", 7), "whole": budget}
+    assert chats.get(chat.id).summaries == want
+    assert [c.summaries for c in chats.list()] == [want]
+
+
+def test_a_stale_fold_changes_nothing(chats: Chats) -> None:
+    chat = chats.create(mode="general", title="t")
+    assert chats.fold(chat.id, "whole", "To five.", 5) is True
+    assert chats.fold(chat.id, "whole", "To three.", 3) is False
+    assert chats.get(chat.id).summaries["whole"] == Summary("To five.", 5)
+    assert chats.fold(chat.id, "whole", "Shorter.", 5) is True  # the same turns, said shorter
+    assert chats.fold(chat.id, "meetings", "Its own.", 1) is True  # the other's upto is its own
+    assert chats.get(chat.id).summaries["whole"] == Summary("Shorter.", 5)
 
 
 def test_list_newest_first(chats: Chats) -> None:
@@ -162,9 +177,11 @@ def test_delete_chat_removes_sources_in_sqlite(conn: sqlite3.Connection) -> None
     chat = store.create(mode="meetings", title="t")
     msg = store.add(chat.id, role="assistant", mode="meetings", state="answered")
     store.update(msg.id, meeting_ids=("m1",))
+    store.fold(chat.id, "whole", "S", 0)
     store.delete(chat.id)
     assert conn.execute("SELECT COUNT(*) FROM message_meeting").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM message").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM conversation_summary").fetchone()[0] == 0
 
 
 def test_interrupted_marks_asking_and_streaming(conn: sqlite3.Connection) -> None:
@@ -177,6 +194,42 @@ def test_interrupted_marks_asking_and_streaming(conn: sqlite3.Connection) -> Non
     assert [m.state for m in got] == ["sent", "failed", "failed", "answered"]
     assert [m.reason for m in got] == [None, "interrupted", "interrupted", None]
     assert store.interrupted() == 0
+
+
+def test_spoken_ms_is_kept(chats: Chats) -> None:
+    chat = chats.create(mode="general", title="t")
+    typed = chats.add(chat.id, role="user", mode="general", state="sent", text="typed")
+    said = chats.add(
+        chat.id, role="user", mode="general", state="sent", text="said", spoken_ms=1200
+    )
+    answer = chats.add(chat.id, role="assistant", mode="general", state="asking", spoken_ms=0)
+    assert [m.spoken_ms for m in (typed, said, answer)] == [None, 1200, 0]
+    cut = chats.update(answer.id, state="cut", text="What had sounded.", spoken_ms=800)
+    assert (cut.state, cut.text, cut.spoken_ms) == ("cut", "What had sounded.", 800)
+    assert chats.messages(chat.id) == [typed, said, cut]
+
+
+def test_a_restart_skips_a_talks_unfinished_answer(conn: sqlite3.Connection) -> None:
+    """Told by the answer's own spoken_ms: one typed after the owner's spoken words still fails."""
+    store = ChatStore(conn)
+    chat = store.create(mode="general", title="t")
+    store.add(chat.id, role="user", mode="general", state="sent", text="said", spoken_ms=900)
+    asking = store.add(chat.id, role="assistant", mode="general", state="asking", spoken_ms=0)
+    speaking = store.add(
+        chat.id, role="assistant", mode="general", state="streaming", text="half", spoken_ms=0
+    )
+    done = store.add(
+        chat.id, role="assistant", mode="general", state="cut", text="Said.", spoken_ms=700
+    )
+    typed = store.add(chat.id, role="assistant", mode="general", state="streaming", text="half")
+    assert store.interrupted() == 3
+    got = [store.message(m.id) for m in (asking, speaking, done, typed)]
+    assert [(m.state, m.text, m.reason) for m in got] == [
+        ("skipped", "", None),
+        ("skipped", "", None),
+        ("cut", "Said.", None),
+        ("failed", "half", "interrupted"),
+    ]
 
 
 def test_memory_chats_never_touch_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

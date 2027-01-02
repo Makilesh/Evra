@@ -2,6 +2,57 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2027-01-02 - Kokoro checked and left out, part 7 of Talk (branch `solo-mode`, not merged)
+
+- Its word list comes partly from `espeak-ng` (GPL) and partly from unnamed sources, so it did not pass the licence gate (DECISIONS). No code was written; Pocket's four voices stay.
+
+## 2027-01-02 - The note of a talk, and tasks said aloud, part 6 of Talk (branch `solo-mode`, not merged)
+
+- **Built** (plan `docs/superpowers/plans/2027-01-02-talk-6-note-and-spoken-tasks.md`): "Write the note" after a talk, and in the head of any saved chat with a talk in it. The note has the owner's decisions, next steps and open questions; what Evra suggested and the owner didn't agree to stands apart. Next steps and the chat's tasks are one thing, with one tick and one reminder. A task said aloud is saved like a typed one, and a reminder is confirmed aloud.
+- **Measured** (gemma4:12b): 12 of 12 suggestions agreed to are kept as the owner's, 0 of 12 others (wanted: at least 9, and none); 15 to 21 s a note. Last word to first sound over 20 spoken turns: median 1.99 s with tasks being found, 2.22 s without (worst 3.12 and 2.91 s), so they cost no time; A30 takes 0.75 to 2 s while Evra speaks.
+- **Reviewed** by a fresh reader: 10 findings, 8 fixed and 2 in BACKLOG. The worst: a next step could be taken for another task with similar words ("Send the contract" for "Send the quote"), which also skipped the check for a yes; an owner's "I don't want to raise prices" counted as having said "raise prices" first; and a reminder asked for just before the talk ended was lost.
+
+## 2027-01-02 - Talk in My meetings, part 5 of Talk (branch `solo-mode`, not merged)
+
+- **Built** (plan `docs/superpowers/plans/2027-01-02-talk-5-my-meetings.md`): in My meetings Evra says "Let me look.", looks the question up as a typed one is, and says only what was found. The points, with their meetings, are in the chat under the words said. The strip's switch works during a talk, and Settings decides which side a talk starts in.
+- **Measured** (gemma4:12b, 20 turns on the made-up meetings, `tools/bakeoff_look.py`, three runs): all 10 that need the meetings looked up and none of the other 10; the right fact said 10 of 10 times. "Let me look." after 1.0 s, the answer after 8.3, 7.3 and 7.3 s median and 12.9 s at worst (wanted: 8 s median, so one run missed it slightly).
+- **Reviewed** by a fresh reader: 14 findings, 13 fixed and one in BACKLOG (deleting a meeting, which Evra can't do yet). The two worst: Evra could have confirmed a name or number that only the question held, and, back in General, a web search could have been written from an answer that repeated a meeting.
+
+## 2027-01-02 - Tasks and reminders in typed chats, part 4 of Talk (branch `solo-mode`, not merged)
+
+- **Built** (plan `docs/superpowers/plans/2027-01-02-talk-4-tasks.md`): a task or promise said in a typed chat goes to Promises, shown under the turn with Change and Undo. "Remind me" is answered with the time Evra set. Each reminder is one Windows notification, held while recording or talking. Closing the window keeps Evra by the clock while one waits, and only one copy runs. Settings has a Reminders row. Migration 0009.
+- **Measured** (gemma4:12b): 29 of 30 tasks caught, 0 of 30 other messages saved; the next answer starts no later (0.45 s either way).
+- **Reviewed** by a fresh reader: 15 findings, 13 fixed, one fixed in part (times that were guessed) and one left in BACKLOG (a shutdown that is cancelled). The worst: a click on a notification would have frozen Evra, and the microphone could have opened just after the window was closed.
+- **Run once for real** on made-up data, from the X to the notification (DECISIONS "Reminders come from the tray").
+
+## 2027-01-02 - Better web search, typed and spoken, part 3 of Talk (branch `solo-mode`, not merged)
+
+- **Built** (plan `docs/superpowers/plans/2027-01-02-talk-3-web-search.md`): Evra writes the search from the conversation, tries once more when the answer isn't there, and shows the searches under the answer. A talk uses the web when Web answers is on. Names and numbers known only from My meetings are never searched for.
+- **Measured** (gemma4:12b): subject in the search for 23 of 24 follow-ups (0 before; target 22); 20 of 24 answered right (13 without); 23 or 24 of 24 standalone plans (24 before); in a talk 9, 10 and 10 of 10 looked up over three runs (target 9), none of 10 others (target at most 1); first word after 5.0 to 5.6 s median (target 6).
+- **Reviewed** by a fresh reader: 14 findings, 13 fixed and 1 accepted (a call that asks for a search counts no tokens). The second look found 7 more: 4 fixed, 3 small ones kept in BACKLOG or accepted. The worst were ways a meeting's name or number could have reached a search; each has a test, and 40,000 random numbers in random groupings were all held back.
+- **Open:** the owner's check with a real microphone. Next: part 4, tasks and reminders in typed chats.
+
+## 2026-12-30 - Talk in General, part 2 of Talk (branch `solo-mode`, not merged)
+
+- **Built** (plan `docs/superpowers/plans/2026-12-30-talk-2-general.md`): Talk beside Send opens a strip in the box's place, in the same chat. Evra listens, notices the end of a turn, answers aloud as a thinking partner, and listens again. Esc skips or stops it; what was heard is what the chat keeps. Record always wins. Two silent minutes end a talk. General only, without the web; My meetings is shown and can't be chosen yet.
+- **Also changed for typed chats:** My meetings and General no longer share one summary of a chat, and a summary far behind is caught up in steps (DECISIONS, two entries; migration 0008).
+- **Checked with made-up devices, model and recogniser:** more than 1,700 talks in random orders with coughs, database errors and a window that hung: no words lost, Record never refused, slowest start 0.19 s. The window's side: 1,200 random runs of late, lost and refused messages.
+- **Measured with gemma4:12b:** the partner on 20 fresh made-up turns: 20 ended as wanted, all 6 weak reasons challenged, longest 50 words, none opening with praise. One fact was garbled (six feet in metres).
+- **Replies in a long talk** (gemma4:12b, the model's part only): first text after 0.29-0.31 s at 44 turns; after a fold 1.46 s if the chat isn't read ahead yet, 0.18 s once it is.
+- **Timed from end to end** (2027-01-02, `tools/bakeoff_talk.py`: a made-up owner in Voice 4, the real recogniser, gemma4:12b and Voice 1, no microphone or speaker, so what those add is not counted). Last word to Evra's first sound, 20 turns: median 2.03 s, worst 3.40 s (wanted 2 and 3). The slow ones are turns the recogniser ended with a comma or a word that wasn't said, which Evra waits 1.6 s on. Skip to silence: within one 20 ms block. Between spoken pieces: 0.30 s median, 0.38 s worst. Turns with a pause of 0.5 to 1.2 s in the middle: 2 of 20 cut short (wanted at most 2), both at 1.2 s; 2.13 s median to the first sound.
+- **Found by it:** the pinned speech model could no longer be downloaded, and gave no text for some clear sentences. Both fixed (DECISIONS 2027-01-02).
+- **Still open:** the owner's own check with a real microphone and speakers.
+
+## 2026-12-29 - Evra's voice, part 1 of Talk (branch `solo-mode`, not merged)
+
+- **Built** (plan `docs/superpowers/plans/2026-12-29-talk-1-voice.md`, design approved the same day): Settings has a Talk row that downloads the voices (103 MB, only when asked, never during first-run setup), plays each of the four, keeps the one chosen, and says where a talk will start. Talking itself comes in part 2.
+  - Pocket speaks in a worker process of its own (`evra.workers.tts`), which starts with the first sample and leaves after five idle minutes.
+  - `evra.speech.spoken` turns digits, money, dates, times, units and ranges into words first, because Pocket misreads them.
+  - A sample stops at once, and always before a recording or the mic check opens the microphone.
+- **Found and fixed on the way:** very short replies ("OK") ran on for 12-20 s in about a third of takes (DECISIONS "Evra's voice: how it is made and played").
+- **Measured** on this laptop (Steam and Brave open, 4 voices, clauses of 7-9 words, 40 takes each way): text to sound 0.49 s median and 0.71 s worst alone, 0.50 s and 0.82 s while gemma4:12b writes; one word 0.16 s; the model writes 39.4 tokens a second beside the voice against 41.8 alone; the voice worker takes 620 MB and loads in 0.8 s.
+- **Checked:** `tools/check.py` passes; the row in Light and Dark and at 720 px, in a browser with stand-in data. Not yet checked: a real speaker (how fast it goes silent, the end of a sentence, unplugging a headset), which is the owner's to hear.
+
 ## 2026-12-29 - Answers from a meeting and a document together (branch `documents-answers`, not merged)
 
 - **Found:** the bake-off now saves each dropped point and why. Points were dropped because the check read only a passage's own words, never its document's name (c02, d09), and because a question's meeting half often found no note, so the model wrote "the documents don't say" and lost that half (c04, c05).

@@ -1,5 +1,5 @@
 // Times and dates as the window shows them (en dash between two dates: "16–22 Nov").
-import type { MeetingSummary, OpenPromise } from "@/bridge";
+import type { ChatTask, MeetingSummary, OpenPromise } from "@/bridge";
 import { strings } from "@/strings";
 
 const DAY_MS = 86_400_000;
@@ -36,12 +36,13 @@ function startOfDay(epochMs: number): number {
   return day.getTime();
 }
 
-/** The heading a meeting is listed under: Today, Yesterday, or its date ("Tue 3 Nov", "Mon 3 Nov
+/** The heading a meeting is listed under: Today, Yesterday (Tomorrow, for a reminder), or its date ("Tue 3 Nov", "Mon 3 Nov
  *  2025" in another year). Every day reads differently, so no two days share a heading. */
 export function dayLabel(epochMs: number, now: number): string {
   const days = Math.round((startOfDay(now) - startOfDay(epochMs)) / DAY_MS);
   if (days === 0) return strings.today;
   if (days === 1) return strings.yesterday;
+  if (days === -1) return strings.tomorrow;
   return formatDay(epochMs, now);
 }
 
@@ -79,6 +80,12 @@ export function dateRange(from: string | null, to: string | null, now: number): 
   if (first.getMonth() !== last.getMonth()) return `${dayMonth(first)}–${dayMonth(last)}${year}`;
   if (first.getDate() === last.getDate()) return `${dayMonth(first)}${year}`;
   return `${first.getDate()}–${dayMonth(last)}${year}`;
+}
+
+/** When a chat's task is due, by the day Python read; in the owner's words when it read none. */
+export function dueWhen(task: ChatTask, now: number): string | null {
+  if (task.due_at !== null) return chatTime(task.due_at, now);
+  return task.due_on !== null ? dayLabel(isoDay(task.due_on).getTime(), now) : task.due;
 }
 
 /** A promise's due date once: a task that says it already needs no second (as the note shows it). */

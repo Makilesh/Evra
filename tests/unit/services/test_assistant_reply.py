@@ -26,7 +26,7 @@ from evra.notes.context import estimate_tokens
 from evra.services import assistant_reply
 from evra.services.assistant import GIVE_WAY_S
 from evra.services.views import meeting_list
-from evra.store.chats import ChatStore
+from evra.store.chats import ChatStore, Summary
 from evra.store.db import connect
 from evra.store.items import ItemStore
 from tests.unit.assistant.reply_harness import brief_reply, plan_reply, points_reply, rows
@@ -107,6 +107,7 @@ def test_list_answer_arrives_with_its_rows(h: Harness) -> None:
         "chat": {**chat, "replying": False},
         "messages": [question, final],
         "meter": None,
+        "note_id": None,
     }
     # the title is proposed on the chat as stored, under My meetings' own block (RULING 21)
     [named] = provider.title_calls
@@ -285,6 +286,18 @@ def test_recording_stops_the_reply(h: Harness) -> None:
     assert h.last(again["answer"]["id"])["text"] == "Done."
 
 
+def test_a_title_is_made_of_answered_turns_only(h: Harness) -> None:
+    chat_id, ids = h.chat("general", "Pune", [("A lot.", "")])
+    conn = connect(h.paths.db_path)
+    ChatStore(conn).update(ids[-1], state="skipped", spoken_ms=0)
+    conn.close()
+    provider = Fake(streams=["Why?"], titles=["Moving to Pune"])
+    h.service(provider).ask(chat_id, "general", "Move?")
+    h.ended()
+    system = general_system(today=NOW.date())
+    assert provider.title_calls == [compose(system, [Turn("Move?", "Why?")], A19).messages]
+
+
 def test_title_proposed_once_and_renamed_titles_kept(h: Harness) -> None:
     provider = Fake(
         streams=["A monad wraps a value.", "A functor maps."], titles=["Monads in brief"]
@@ -410,7 +423,10 @@ def test_a_fold_is_kept_with_the_chat(h: Harness) -> None:
     conn = connect(h.paths.db_path)
     chat = ChatStore(conn).get(chat_id)
     conn.close()
-    assert (chat.summary, chat.summary_upto) == ("We talked at length.", 7)  # four turns folded
+    assert chat.summaries == {  # four turns folded
+        "meetings": Summary(),
+        "whole": Summary("We talked at length.", 7),
+    }
     stages = h.last(reply["answer"]["id"])["stages"]
     assert [s["stage"] for s in stages] == ["folding", "writing"]
     answered = provider.stream_calls[1][0]

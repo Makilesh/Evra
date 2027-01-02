@@ -42,9 +42,10 @@ class FakeWeb:
     def __init__(self, gathered: Gathered | None = None, *, stop: str | None = None) -> None:
         self.gathered = gathered or Gathered((SOURCE,), 1, 0)
         self.stop = stop
+        self.budget_s = 20.0
         self.plans: list[WebPlan] = []
 
-    def gather(self, plan: WebPlan, cancel: Cancel) -> Gathered:
+    def gather(self, plan: WebPlan, cancel: Cancel, *, spent_s: float = 0.0) -> Gathered:
         self.plans.append(plan)
         if self.stop:
             cancel.set(self.stop)
@@ -64,7 +65,7 @@ def test_web_off_answers_as_before(db: Db) -> None:
     outcome, seen = run(provider, db[0], GENERAL, web=None)
     assert provider.calls == []
     assert [s for s, _ in seen.stages] == ["writing"]
-    assert outcome.prompt_version == "a16-v1"
+    assert outcome.prompt_version == "a16-v2"
 
 
 def test_empty_plan_answers_without_lookup(db: Db) -> None:
@@ -82,7 +83,7 @@ def test_empty_plan_answers_without_lookup(db: Db) -> None:
     system = provider.stream_calls[0][0][0].content
     assert "no internet" not in system.lower() and "No web lookup was made" in system
     assert "Never say you are offline or cannot browse" in system
-    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a24-v2"
+    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a24-v3"
 
 
 def test_web_off_keeps_the_no_internet_prompt(db: Db) -> None:
@@ -109,12 +110,15 @@ def test_plan_then_lookup_then_answer(db: Db) -> None:
              "url": "https://en.wikipedia.org/wiki/Okapi", "site": "en.wikipedia.org", "date": ""},
             {"n": 2, "tool": "rates", "title": "USD to INR", "url": "https://x.org/",
              "site": "x.org", "date": "2026-12-08"},
-        ]
+        ],
+        "searches": [
+            {"tool": "wikipedia", "text": "Okapi"}, {"tool": "rates", "text": "USD to INR"},
+        ],
     }  # fmt: skip
     messages = provider.stream_calls[0][0]
     assert "You have no internet" not in messages[0].content
     assert '<source n="1" title="Okapi"' in messages[-1].content
-    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a23-v1"
+    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a23-v3"
     assert outcome.reason is None
 
 
@@ -127,7 +131,8 @@ def test_a_refused_link_is_not_web_failed_and_is_listed_as_skipped(db: Db, code:
     gathered = Gathered((), 1, 1, (Failure("page", "https://intra.example/a.pdf", code),))
     outcome, _ = run(provider, db[0], GENERAL, web=FakeWeb(gathered))  # type: ignore[arg-type]
     assert outcome.reason is None
-    assert outcome.answer == {"skipped": [{"site": "intra.example", "why": code}]}
+    assert outcome.answer is not None
+    assert outcome.answer["skipped"] == [{"site": "intra.example", "why": code}]
     view = message_view(connect(db[0]), stored(1, outcome))
     assert view["skipped"] == [{"site": "intra.example", "why": code}] and view["sources"] == []
 
@@ -148,7 +153,8 @@ def test_a_timed_out_lookup_with_all_failed_is_web_failed_and_still_lists_the_li
     failures = (Failure("page", "https://a.example/x", "timeout"),)
     outcome, _ = run(provider, db[0], GENERAL, web=FakeWeb(Gathered((), 1, 1, failures)))  # type: ignore[arg-type]
     assert outcome.reason == "web_failed"
-    assert outcome.answer == {"skipped": [{"site": "a.example", "why": "timeout"}]}
+    assert outcome.answer is not None
+    assert outcome.answer["skipped"] == [{"site": "a.example", "why": "timeout"}]
 
 
 def test_some_failed_offline_is_not_web_failed(db: Db) -> None:
@@ -234,8 +240,32 @@ def test_the_meetings_general_command_never_looks_up(db: Db) -> None:
     assert provider.calls == [] and web.plans == []  # no A22 plan call, no gather
     assert [s for s, _ in seen.stages] == ["writing"]
     assert (outcome.state, outcome.kind) == ("answered", "answer")
-    assert outcome.prompt_version == "a16-v1"
+    assert outcome.prompt_version == "a16-v2"
     assert "You have no internet" in provider.stream_calls[0][0][0].content
     assert outcome.answer is None or "sources" not in outcome.answer
     view = message_view(connect(db[0]), stored(1, outcome))
     assert view["sources"] == []
+
+
+def test_an_answer_that_is_not_in_the_sources_is_searched_for_once_more(db: Db) -> None:
+    provider = FakeProvider(
+        [web_plan(wikipedia=["Okapi"]), web_plan(wikipedia=["Okapi price"])],
+        streams=["[web]", "It has no price [1]."],
+    )
+    outcome, seen = run(provider, db[0], GENERAL, web=FakeWeb())  # type: ignore[arg-type]
+    assert [s for s, _ in seen.stages] == [
+        "planning", "searching", "planning", "searching", "writing",
+    ]  # fmt: skip
+    assert outcome.text == "It has no price [1]." and outcome.answer is not None
+    assert [s["text"] for s in outcome.answer["searches"]] == ["Okapi", "Okapi price"]
+    first, second = (call[0][-1].content for call in provider.stream_calls)
+    assert second.startswith(first) and "These are all the sources" in second
+
+
+def test_asking_to_search_a_third_time_says_plainly_that_it_was_not_found(db: Db) -> None:
+    provider = FakeProvider(
+        [web_plan(wikipedia=["Okapi"]), web_plan(wikipedia=["Okapi price"])],
+        streams=["[web]", "[web]"],
+    )
+    outcome, _ = run(provider, db[0], GENERAL, web=FakeWeb())  # type: ignore[arg-type]
+    assert outcome.text == "I searched the web, but couldn't find that."

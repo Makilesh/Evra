@@ -1,10 +1,13 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
-import type { NoteModels, SetupRun } from "@/bridge";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setApiForTests, type NoteModels, type SetupRun } from "@/bridge";
 import { SettingsView } from "@/components/SettingsView";
 import { strings } from "@/strings";
-import { SETTINGS } from "@/test/fakeApi";
+import { SETTINGS, VOICES, VOICES_MISSING, makeFakeApi } from "@/test/fakeApi";
+
+beforeEach(() => setApiForTests(makeFakeApi()));
+afterEach(() => setApiForTests(null));
 
 function view(extra: Partial<Parameters<typeof SettingsView>[0]> = {}) {
   const props = {
@@ -15,6 +18,7 @@ function view(extra: Partial<Parameters<typeof SettingsView>[0]> = {}) {
     onTheme: vi.fn(),
     onOwnerName: vi.fn(),
     onWebAnswers: vi.fn(),
+    onReminders: vi.fn(),
     onNoteModel: vi.fn(),
     onLoadModels: vi.fn(),
     onOpenFolder: vi.fn(async () => true),
@@ -182,4 +186,48 @@ it("turns web answers on and off", async () => {
   expect(screen.getByRole("switch", { name: strings.webAnswers })).toHaveAttribute("aria-checked", "true");
   await userEvent.click(screen.getByRole("switch", { name: strings.webAnswers }));
   expect(props.onWebAnswers).toHaveBeenLastCalledWith(false);
+});
+
+describe("Talk", () => {
+  it("comes after Web answers", async () => {
+    view();
+    await screen.findByRole("heading", { name: "Talk" });
+    const rows = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(rows.indexOf("Talk")).toBe(rows.indexOf("Web answers") + 1);
+  });
+
+  it("isn't offered with no AI model set up", async () => {
+    const api = makeFakeApi({ voice_state: vi.fn(async () => VOICES) });
+    setApiForTests(api);
+    view({ settings: { ...SETTINGS, setup_profile: "transcripts" } });
+    await screen.findByText(VOICES.credits[0]); // the voices are read by now
+    expect(screen.queryByText("Talk")).toBeNull();
+  });
+
+  it("credits the voices in About once they are on this PC, not before", async () => {
+    setApiForTests(makeFakeApi({ voice_state: vi.fn(async () => VOICES) }));
+    const { unmount } = view();
+    const about = within(screen.getByRole("region", { name: "About" }));
+    expect(await about.findAllByRole("listitem")).toHaveLength(VOICES.credits.length);
+    for (const credit of VOICES.credits) expect(about.getByText(credit)).toBeInTheDocument();
+    unmount();
+    setApiForTests(makeFakeApi({ voice_state: vi.fn(async () => VOICES_MISSING) }));
+    view();
+    await screen.findByText("The voices aren't downloaded yet.");
+    expect(screen.queryByText(VOICES.credits[0])).toBeNull();
+  });
+});
+
+it("saves each reminder setting on its own, a time only once it is left", async () => {
+  const { props } = view();
+  const time = screen.getByLabelText(strings.reminderTime);
+  expect(time).toHaveValue("09:00");
+  fireEvent.change(time, { target: { value: "08:30" } });
+  expect(props.onReminders).not.toHaveBeenCalled();
+  fireEvent.blur(time);
+  expect(props.onReminders).toHaveBeenLastCalledWith({ remind_at: "08:30" });
+  await userEvent.click(screen.getByRole("switch", { name: strings.keepInTray }));
+  expect(props.onReminders).toHaveBeenLastCalledWith({ in_tray: false });
+  await userEvent.click(screen.getByRole("switch", { name: strings.startWithWindows }));
+  expect(props.onReminders).toHaveBeenLastCalledWith({ with_windows: true });
 });

@@ -1,8 +1,10 @@
+import threading
 from typing import Any
 
 import numpy as np
 import pytest
 
+from evra.audio import devices_lock
 from evra.capture.mic import MicSource
 from evra.capture.sources import MIC_PRIVACY_HINT, MicUnavailableError
 
@@ -102,3 +104,37 @@ def test_is_active_follows_the_stream() -> None:
     assert mic.is_active()
     sd.stream.active = False  # type: ignore[union-attr]
     assert not mic.is_active()
+
+
+def test_a_stream_that_does_not_start_is_closed() -> None:
+    class Dead(FakeStream):
+        def start(self) -> None:
+            raise FakePortAudioError("Error starting stream")
+
+    sd = FakeSd()
+    streams: list[Dead] = []
+
+    def open_dead(**kwargs: Any) -> Dead:
+        streams.append(Dead(False, **kwargs))
+        return streams[-1]
+
+    sd.InputStream = open_dead  # type: ignore[method-assign]
+    with pytest.raises(MicUnavailableError):
+        MicSource(backend=sd).start()
+    assert streams[0].closed
+
+
+def test_closing_waits_for_the_sound_devices_however_long(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A running recording must close its stream: giving up would leave it open."""
+    monkeypatch.setattr(devices_lock, "RECORD_WAIT_S", 0.01)
+    sd = FakeSd()
+    mic = MicSource(backend=sd, wait=devices_lock.DeviceWait())
+    mic.start()
+    stopping = threading.Thread(target=mic.stop, daemon=True)
+    with devices_lock.SOUND_DEVICES:
+        stopping.start()
+        stopping.join(0.1)
+        assert stopping.is_alive()
+        assert sd.stream is not None and not sd.stream.closed
+    stopping.join(10)
+    assert sd.stream.closed

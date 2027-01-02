@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 from evra.notes.brief import BRIEF_MEETINGS, BriefSource
@@ -16,7 +17,7 @@ from evra.notes.templates import load_template
 from evra.notes.title import NOTE_CHARS, as_lines, note_text
 from evra.store.items import ItemStore, StoredItem
 from evra.store.meetings import MeetingStore
-from evra.store.notes import NoteStore, StoredNote
+from evra.store.notes import SUGGESTIONS, NoteStore, StoredNote
 from evra.store.people import OWNER_NAME, Person
 from evra.store.speakers import THEM, SpeakerStore
 
@@ -81,9 +82,11 @@ def open_records_text(items: Sequence[StoredItem], template_id: str) -> str:
 
 def note_with_records(note: StoredNote, items: Sequence[StoredItem]) -> str:
     """A note as a brief reads it: its points as lines, as the title reads them, then its records
-    still open. "" for a note with neither."""
+    still open. "" for a note with neither. What Evra suggested in a talk and the owner did not
+    agree to is no part of it."""
     records = open_records_text(items, note.template)
-    return "\n".join(part for part in (note_text(note), records) if part)
+    owned = replace(note, blocks=tuple(b for b in note.blocks if b.section != SUGGESTIONS))
+    return "\n".join(part for part in (note_text(owned), records) if part)
 
 
 def brief_sources(

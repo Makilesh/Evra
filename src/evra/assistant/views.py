@@ -22,6 +22,8 @@ from evra.store.documents import DocumentStore
 from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore, Utterance
 from evra.store.speakers import SpeakerStore, names_for
+from evra.store.tasks import TaskStore
+from evra.tasks.turn import task_view
 
 _RECORDS: dict[str, Literal["decision", "open_question"]] = {
     "decisions": "decision",
@@ -50,17 +52,19 @@ def message_view(
     stages: Sequence[Mapping[str, Any]] | None = None,
     cpu: bool = False,
     seq: int = 0,
+    said: int | None = None,
 ) -> dict[str, Any]:
     """A question or an answer as the thread shows it. While an answer is written, `live_text` is
     its text sent so far, `stage` the step it is on and `stages` the steps taken so far
     ({"stage", "count"}); once it is stored, its stages are the ones kept in its answer (RULING
     22). `cpu` is the notice that the model is partly on the CPU (spec §5.9), shown live only.
     `seq` counts the reply's live events the view reflects, so the window adds each later delta
-    once; anything stored is 0. A My meetings answer's own text is "": the window draws it from
-    the points and lists."""
+    once; anything stored is 0. `said`, given only while an answer is being spoken, is how many
+    characters of its text have started to sound (a `cut` answer's text is that part already).
+    A My meetings answer's own text is "": the window draws it from the points and lists."""
     answer = message.answer or {}
     taken = answer.get("stages") if stages is None else stages
-    return {
+    view = {
         "id": message.id,
         "chat_id": message.chat_id,
         "role": message.role,
@@ -79,13 +83,17 @@ def message_view(
         "choices": list(answer.get("choices") or []),
         "chips": list(answer.get("chips") or []),
         "sources": [dict(s) for s in answer.get("sources") or []],
+        "searches": [dict(s) for s in answer.get("searches") or []],
         "skipped": [dict(s) for s in answer.get("skipped") or []],
+        "tasks": [task_view(t) for t in TaskStore(conn).of_message(message.id)],
         "offer": answer.get("offer"),  # RULING 16: "general" | "meetings", absent for none
         "dropped": message.dropped,
         "cpu": cpu,
         "model": message.model,
         "seq": seq,
+        "spoken": message.spoken_ms is not None,
     }
+    return view if said is None else {**view, "said": said}
 
 
 def _points(conn: sqlite3.Connection, points: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

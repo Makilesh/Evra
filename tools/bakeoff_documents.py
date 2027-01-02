@@ -521,7 +521,7 @@ def _ask(
             Request(mode="meetings", text=question),
             on_stage=lambda stage, n, kind: None,
             on_delta=lambda text, thinking: None,
-            on_fold=lambda summary, upto: None,
+            on_fold=lambda kind, text, upto: None,
             cancel=Cancel(),
         )
     return outcome, time.perf_counter() - started, seen

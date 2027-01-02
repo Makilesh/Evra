@@ -15,6 +15,7 @@ DEVICE_BUSY_HINT = (
     "Another app may be using the output device exclusively: close it, or turn off "
     "exclusive mode in Sound settings > device properties > Advanced, then retry."
 )
+DEVICES_BUSY_HINT = "Unplug or switch off a headset that isn't responding, then press Record again."
 
 
 class CaptureError(RuntimeError):
@@ -29,6 +30,12 @@ class MicUnavailableError(CaptureError):
 
 class LoopbackUnavailableError(CaptureError):
     pass
+
+
+def devices_busy() -> MicUnavailableError:
+    return MicUnavailableError(
+        "Windows is still busy with another sound device.", DEVICES_BUSY_HINT
+    )
 
 
 class AudioSource(Protocol):

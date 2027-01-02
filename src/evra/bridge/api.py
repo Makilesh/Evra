@@ -22,16 +22,20 @@ import structlog
 
 from evra.bridge.events import EventBus
 from evra.capture.devices import MicList, list_mics
-from evra.config import LlmSettings, Settings, Theme, clean_owner_name
+from evra.config import LlmSettings, Settings, Theme, clean_owner_name, clock_time
 from evra.llm.ollama import is_cloud_model_name
 from evra.services.people import people_list
 from evra.services.views import clean_title, meeting_detail, meeting_list
 from evra.store.db import connect, writing
 from evra.store.items import ItemStore
-from evra.store.meetings import MeetingStore
+from evra.store.meetings import MeetingStore, now_ms
 from evra.store.notepad import LineIn, NotepadStore
 from evra.store.people import NameRefused, Person, PersonStore
 from evra.store.speakers import SpeakerStore
+from evra.store.tasks import TaskStore, as_promise
+from evra.tasks.save import retimed
+from evra.tasks.turn import task_view
+from evra.ui.startup import start_with_windows, starts_with_windows
 from evra.ui.titlebar import TitleBar
 
 log = structlog.get_logger(__name__)
@@ -154,6 +158,8 @@ class Control(Protocol):
 
     def write_note(self, meeting_id: str) -> dict[str, Any]: ...
 
+    def write_chat_note(self, chat_id: str) -> dict[str, Any]: ...
+
     def state(self) -> dict[str, Any]: ...
 
     @property
@@ -168,6 +174,8 @@ class Control(Protocol):
     def set_owner_name(self, name: str) -> bool: ...
 
     def set_web_answers(self, on: bool) -> bool: ...
+
+    def change_settings(self, change: Callable[[Settings], Settings]) -> bool: ...
 
     def choose_mic(self, mic_name: str) -> bool: ...
 
@@ -242,6 +250,42 @@ class DocumentControl(Protocol):
     def open(self, document_id: object) -> dict[str, bool]: ...
 
 
+class VoiceControl(Protocol):
+    """Evra's voices (`evra.services.voices.VoiceService`)."""
+
+    def state(self) -> dict[str, Any]: ...
+
+    def download(self) -> dict[str, Any]: ...
+
+    def stop_download(self) -> dict[str, Any]: ...
+
+    def play(self, voice_id: str) -> dict[str, Any]: ...
+
+    def stop_playing(self) -> dict[str, Any]: ...
+
+    def set_voice(self, voice_id: str) -> dict[str, Any]: ...
+
+    def set_starts_in(self, where: str) -> dict[str, Any]: ...
+
+
+class TalkControl(Protocol):
+    """A hands-free conversation (`evra.services.talk.TalkService`)."""
+
+    def start(
+        self, chat_id: object, save: object, mic_name: str, mode: object = None
+    ) -> dict[str, Any]: ...
+
+    def set_mode(self, mode: object) -> dict[str, Any]: ...
+
+    def say(self, text: object) -> dict[str, Any]: ...
+
+    def skip(self) -> dict[str, Any]: ...
+
+    def end(self) -> dict[str, Any]: ...
+
+    def state(self) -> dict[str, Any]: ...
+
+
 class OwnerOllama(Protocol):
     """The Ollama the owner installed (`evra.setup.engine.Engine`)."""
 
@@ -264,6 +308,8 @@ class BridgeApi:
         setup: Setup | None = None,
         ollama: OwnerOllama | None = None,
         documents: DocumentControl | None = None,
+        voices: VoiceControl | None = None,
+        talk: TalkControl | None = None,
         pick_files: Callable[[], list[str] | None] = lambda: None,
         title_bar: TitleBar | None = None,
         mic_lister: Callable[[], MicList] = list_mics,
@@ -281,6 +327,8 @@ class BridgeApi:
         self._setup = setup
         self._ollama = ollama
         self._documents = documents
+        self._voices = voices
+        self._talk = talk
         self._pick_files = pick_files
         self._title_bar = title_bar
         self._db_path = db_path
@@ -356,6 +404,13 @@ class BridgeApi:
             return {"ok": False}
         return self._control.write_note(meeting_id)
 
+    def write_chat_note(self, chat_id: str) -> dict[str, Any]:
+        """Write the note of a saved chat with a talk in it, or write it again with what was said
+        since: {"ok", "meeting_id"}. Its progress is told as any note's."""
+        if not isinstance(chat_id, str):
+            return {"ok": False}
+        return self._control.write_chat_note(chat_id)
+
     def ask_meeting(self, meeting_id: str, question: str) -> dict[str, Any]:
         if self._asker is None or not isinstance(meeting_id, str) or not isinstance(question, str):
             return {"ok": False, "reason": "invalid"}
@@ -391,25 +446,61 @@ class BridgeApi:
         if not isinstance(item_id, str) or not isinstance(status, str):
             return {"ok": False}
         with self._db() as conn:
-            saved = ItemStore(conn).set_status(item_id, status)
+            saved = ItemStore(conn).set_status(item_id, status) or TaskStore(conn).set_status(
+                item_id, status
+            )
         if saved:
             self._bus.emit("promises.changed", {})
         return {"ok": saved}
 
     def list_promises(self) -> dict[str, list[dict[str, Any]]]:
-        """Every open promise across the 1:1s, newest meeting first: what the owner promised
-        ("you") and what the other person did ("them"); then those set aside as not promises,
-        the most recently set aside first ("set_aside"; each one's owner says the list it goes
-        back to). Each names who the 1:1 was with ({"id", "name"}, or null) and the first
-        transcript line it cites."""
+        """Every open promise across the 1:1s and the chats, the newest said first: what the
+        owner promised ("you") and what the other person did ("them"); then those set aside as
+        not promises, the most recently set aside first ("set_aside"; each one's owner says the
+        list it goes back to). Each names who the 1:1 was with ({"id", "name"}, or null) and the
+        first transcript line it cites; a chat's names its chat (`chat_id`) and no meeting."""
         with self._db() as conn:
             items = ItemStore(conn)
-            promises, aside = items.open_promises(), items.set_aside_promises()
+            tasks = TaskStore(conn)
+            promises = [*items.open_promises(), *map(as_promise, tasks.open())]
+            aside = [*map(as_promise, tasks.set_aside()), *items.set_aside_promises()]
+        promises.sort(key=lambda p: p.started_at, reverse=True)  # stable: a note keeps its order
         return {
             "you": [asdict(p) for p in promises if p.owner == "You"],
             "them": [asdict(p) for p in promises if p.owner == "Them"],
             "set_aside": [asdict(p) for p in aside],
         }
+
+    def undo_task(self, task_id: str) -> dict[str, Any]:
+        """Take back what a chat's turn did to a task: one it added goes with its reminder, one it
+        changed or dropped is as it was before."""
+        if not isinstance(task_id, str):
+            return {"ok": False}
+        with self._db() as conn:
+            undone = TaskStore(conn).undo(task_id)
+        if undone:
+            self._bus.emit("promises.changed", {})
+        return {"ok": undone}
+
+    def remind_of_task(self, task_id: str, words: str) -> dict[str, Any]:
+        """Set when to be reminded of a chat's task, in the owner's words ("tomorrow at 9").
+        "unreadable" when code can't tell a time from them: nothing is changed."""
+        if not isinstance(task_id, str) or not isinstance(words, str) or len(words) > 200:
+            return {"ok": False, "reason": "invalid"}
+        with self._db() as conn:
+            store = TaskStore(conn)
+            try:
+                task = store.get(task_id)
+            except KeyError:
+                return {"ok": False, "reason": "unknown"}
+            timing = retimed(
+                task, "", words.strip(), now_ms(), morning=self._control.settings.reminders.morning
+            )
+            if timing.ask or timing.remind_at is None or not words.strip():
+                return {"ok": False, "reason": "unreadable"}
+            task = store.change(task.id, text=task.text, timing=timing)
+        self._bus.emit("promises.changed", {})
+        return {"ok": True, "task": task_view(task)}
 
     def rename_meeting(self, meeting_id: str, title: str) -> dict[str, Any]:
         cleaned = clean_title(title) if isinstance(title, str) else None
@@ -572,6 +663,9 @@ class BridgeApi:
             "setup_profile": settings.setup.profile,
             "owner_name": settings.owner_name,
             "web_answers": settings.web_answers,
+            "remind_at": f"{settings.reminders.morning:%H:%M}",
+            "in_tray": settings.reminders.in_tray,
+            "with_windows": starts_with_windows(),
             "data_dir": str(self._db_path.parent),
             "version": self._version,
             # the owner's own Ollama is installed, so Evra can start it when it isn't running
@@ -600,6 +694,30 @@ class BridgeApi:
         saved = self._control.set_web_answers(on)
         log.info("web_answers_set", on=on, saved=saved)
         return {"ok": saved}
+
+    def set_reminder_time(self, clock: str) -> dict[str, Any]:
+        """When a reminder comes on a day said with no time: "HH:MM". Those already set stay."""
+        morning = clock_time(clock)
+        if morning is None:
+            return {"ok": False}
+        return {"ok": self._change_reminders(morning=morning)}
+
+    def set_in_tray(self, on: bool) -> dict[str, Any]:
+        """Closing the window keeps Evra by the clock while a reminder waits, or not."""
+        if not isinstance(on, bool):
+            return {"ok": False}
+        return {"ok": self._change_reminders(in_tray=on)}
+
+    def set_with_windows(self, on: bool) -> dict[str, Any]:
+        """Start Evra by the clock when the owner signs in to Windows, or not."""
+        if not isinstance(on, bool):
+            return {"ok": False}
+        return {"ok": start_with_windows(on)}
+
+    def _change_reminders(self, **changes: object) -> bool:
+        return self._control.change_settings(
+            lambda s: s.model_copy(update={"reminders": s.reminders.model_copy(update=changes)})
+        )
 
     def set_title_bar(self, dark: bool) -> dict[str, Any]:
         """The page turned dark (or light): the window's title bar takes its colours."""
@@ -677,6 +795,90 @@ class BridgeApi:
         if self._setup is None:
             return {"ok": False}
         return self._setup.skip()
+
+    # --- Evra's voices (Settings, Talk): changes come as `voice.state` events, a sample that
+    # could not be heard as `voice.failed`. The service knows which voices and places exist.
+
+    def voice_state(self) -> dict[str, Any] | None:
+        return None if self._voices is None else self._voices.state()
+
+    def download_voices(self) -> dict[str, Any]:
+        """Download what is missing of the voices: the owner pressed the button."""
+        if self._voices is None:
+            return {"ok": False, "reason": "invalid"}
+        return self._voices.download()
+
+    def stop_voice_download(self) -> dict[str, Any]:
+        if self._voices is None:
+            return {"ok": False, "reason": "invalid"}
+        return self._voices.stop_download()
+
+    def play_voice(self, voice_id: str) -> dict[str, Any]:
+        """Play a voice's sample, instead of the one playing. Choosing it is `set_voice`."""
+        if self._voices is None or not isinstance(voice_id, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._voices.play(voice_id)
+
+    def stop_voice(self) -> dict[str, Any]:
+        if self._voices is None:
+            return {"ok": False, "reason": "invalid"}
+        return self._voices.stop_playing()
+
+    def set_voice(self, voice_id: str) -> dict[str, Any]:
+        if self._voices is None or not isinstance(voice_id, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._voices.set_voice(voice_id)
+
+    def set_talk_starts_in(self, where: str) -> dict[str, Any]:
+        """Where a talk starts: "general" or "meetings"."""
+        if self._voices is None or not isinstance(where, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._voices.set_starts_in(where)
+
+    # --- Talk, a hands-free conversation in a chat: how it goes comes as `talk.state`,
+    # `talk.level` and `talk.turn` events, its answers as `assistant.updated`. Content: no logs.
+
+    def talk_start(
+        self, chat_id: str | None, save: bool = True, mode: str | None = None
+    ) -> dict[str, Any]:
+        """Turn the microphone on: the owner pressed Talk, in a chat or for a new one (`chat_id`
+        null), on the side they picked by hand (`mode`) or the one in Settings.
+        Returns {"ok": true, "chat"} once it listens, or a refusal: `invalid`, `recording`, `note`,
+        `busy` (naming the chat that is being answered), `unknown`, `no_model`, `no_voice`,
+        `no_speech_model`, `mic` (with its `error` and `hint`), or `ended` when the owner ended it
+        before it had opened."""
+        if self._talk is None or not _optional_str(chat_id) or not isinstance(save, bool):
+            return {"ok": False, "reason": "invalid"}
+        return self._talk.start(chat_id, save, self._control.mic_name, mode)
+
+    def talk_say(self, text: str) -> dict[str, Any]:
+        """Type instead of speaking: one more turn, answered aloud."""
+        if self._talk is None or not isinstance(text, str):
+            return {"ok": False, "reason": "invalid"}
+        return self._talk.say(text)
+
+    def talk_mode(self, mode: str) -> dict[str, Any]:
+        """Move a running talk's switch: "general" or "meetings"."""
+        if self._talk is None:
+            return {"ok": False, "reason": "invalid"}
+        return self._talk.set_mode(mode)
+
+    def talk_skip(self) -> dict[str, Any]:
+        """Cut the answer off while it is thought of or spoken; nothing while listening."""
+        if self._talk is None:
+            return {"ok": False, "reason": "invalid"}
+        return self._talk.skip()
+
+    def talk_end(self) -> dict[str, Any]:
+        if self._talk is None:
+            return {"ok": False, "reason": "invalid"}
+        return self._talk.end()
+
+    def talk_state(self) -> dict[str, Any] | None:
+        """The last `talk.state`, for a window that opens or reloads."""
+        return None if self._talk is None else self._talk.state()
+
+    # --- documents -------------------------------------------------------------------------
 
     def list_documents(self) -> list[dict[str, Any]]:
         return [] if self._documents is None else self._documents.list()

@@ -17,6 +17,7 @@ from evra.services.views import meeting_summary
 from evra.store.items import ItemStore, Promise, Record
 from evra.store.meetings import MeetingStore
 from evra.store.speakers import SpeakerStore
+from evra.store.tasks import TaskStore, as_promise
 
 What = Literal["promises", "decisions", "open_questions", "meetings"]
 _LOOKUPS: tuple[What, ...] = ("promises", "decisions", "open_questions", "meetings")
@@ -76,7 +77,8 @@ def meetings_in(conn: sqlite3.Connection, scope: Scope) -> list[dict[str, Any]]:
 
 
 def _promise_line(p: Promise) -> str:
-    who = "You" if p.owner == "You" else (p.person.name if p.person is not None else "Them")
+    them = p.person.name if p.person is not None else p.who or "Them"
+    who = "You" if p.owner == "You" else them
     due = p.due_on or p.due
     return f"{who}: {p.text}" + (f" (due {due})" if due else "")
 
@@ -84,18 +86,27 @@ def _promise_line(p: Promise) -> str:
 def list_promises(
     conn: sqlite3.Connection, scope: Scope, *, side: str, overdue: bool, today: date
 ) -> ListAnswer:
-    """Open promises in scope. Overdue means `due_on` is before today; a due date code couldn't
-    read is never overdue, and is listed in its own words."""
+    """Open promises in scope, a chat's tasks too: by the day they were said and the person who
+    does them or whom they are for, and out of a scope of meetings. Overdue means `due_on` is
+    before today; a due date code couldn't read is never overdue, and is listed in its own words."""
     in_scope = {m["id"] for m in meetings_in(conn, scope)}
     owners = {"you": ("You",), "them": ("Them",)}.get(side, ("You", "Them"))
+    days = scope.dates
+    said = [
+        p
+        for p in map(as_promise, TaskStore(conn).open())
+        if not scope.meeting_ids
+        and (days is None or days.start <= _day(p.started_at) <= days.end)
+        and (not scope.person_ids or (p.person is not None and p.person.id in scope.person_ids))
+    ]
+    noted = [p for p in ItemStore(conn).open_promises() if p.meeting_id in in_scope]
     kept = [
         p
-        for p in ItemStore(conn).open_promises()
-        if p.meeting_id in in_scope
-        and p.owner in owners
+        for p in sorted([*noted, *said], key=lambda p: p.started_at, reverse=True)
+        if p.owner in owners
         and (not overdue or (p.due_on is not None and p.due_on < today.isoformat()))
     ]
-    meeting_ids = tuple(dict.fromkeys(p.meeting_id for p in kept))
+    meeting_ids = tuple(dict.fromkeys(p.meeting_id for p in kept if p.meeting_id is not None))
     return ListAnswer(
         what="promises",
         ids=tuple(p.id for p in kept),

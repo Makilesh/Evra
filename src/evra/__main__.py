@@ -27,6 +27,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--dev", action="store_true", help="load the Vite dev server (development)")
     run.add_argument("--debug", action="store_true", help="DEBUG logs and WebView devtools")
     run.add_argument(
+        "--in-tray", action="store_true", help="start by the clock, with no window (Windows' start)"
+    )
+    run.add_argument(
         "--data-dir",
         type=Path,
         default=None,
@@ -92,7 +95,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         from evra.app import run_app  # keeps `evra --version` fast
         from evra.paths import resolve_paths
 
-        return run_app(dev=args.dev, debug=args.debug, paths=resolve_paths(args.data_dir))
+        return run_app(
+            dev=args.dev,
+            debug=args.debug,
+            paths=resolve_paths(args.data_dir),
+            in_tray=args.in_tray,
+        )
     if args.command == "capture-test":
         from evra.capture.capture_test import capture_test_command
         from evra.paths import resolve_paths

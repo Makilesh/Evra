@@ -29,7 +29,11 @@ Evra: local-first Windows meeting-notes app (Python app process + model workers 
 - Regenerate the 60-minute test call: `uv run python tools/make_long_fixture.py gemma4:12b` (needs Ollama)
 - Make the assistant's test meetings: `uv run python tools/make_assistant_fixture.py gemma4:12b [--only m3 m5]` (needs Ollama)
 - Assistant bake-off: `uv run python tools/bakeoff_assistant.py gemma4:12b [--plans [--documents]] [--questions] [--show]` (needs Ollama) · `uv run python tools/bakeoff_assistant.py --check` (no Ollama)
-- Web answers bake-off: `uv run python tools/bakeoff_web.py --models gemma4:12b qwen3.5:9b [--answers] [--show]` (needs Ollama; `--answers` also needs the internet)
+- Talk, timed from end to end: `uv run python tools/bakeoff_talk.py [--only replies] [--turns 5] [--show]` (needs Ollama and the speech models; no microphone or speaker; run nothing heavy beside it)
+- Talk in My meetings: `uv run python tools/bakeoff_look.py gemma4:12b [--runs 3] [--show]` (needs Ollama)
+- Tasks bake-off: `uv run python tools/bakeoff_tasks.py gemma4:12b [--fresh] [--show]` (needs Ollama)
+- Note of a talk, whose decision is it: `uv run python tools/bakeoff_talk_note.py gemma4:12b [--only 1 5] [--show]` (needs Ollama)
+- Web answers bake-off: `uv run python tools/bakeoff_web.py --models gemma4:12b qwen3.5:9b [--answers | --follow-ups | --talk] [--show]` (needs Ollama; `--answers` and `--talk` also need the internet)
 
 ## Rules (full list: BUILD.md §11)
 - Work milestone by milestone (BUILD.md §10); plans live in `docs/superpowers/plans/`.

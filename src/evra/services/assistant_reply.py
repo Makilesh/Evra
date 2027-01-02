@@ -2,11 +2,12 @@
 each stage to the window as it starts. Its text goes out in batches every BATCH_S, and is kept,
 so a chat opened meanwhile shows the text sent so far; each live event carries the next count
 (`seq`), so the window adds every later batch once. The outcome is stored with the stages it
-took (RULING 22), then sent. After a chat's first answer, a title is proposed (A19).
+took (RULING 22), then sent. After a chat's first answer, a title is proposed (A19). After one that
+did not wait for a summary far behind, the summary is brought up to date, a step at a time.
 
 A watcher ends the reply once a recording starts. The owner's Stop shows "Stopped" at once. A
-question that arrives while the title is written takes the slot from it. Logs carry the mode,
-kind, state, stages, seconds and counts, never a question, an answer or a title."""
+question that arrives during the title call or those folds takes the slot from them. Logs carry
+the mode, kind, state, stages, seconds and counts, never a question, an answer or a title."""
 
 from __future__ import annotations
 
@@ -18,11 +19,21 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
+from datetime import time as time_of_day
 from typing import Any, Literal
 
 import structlog
 
-from evra.assistant.compose import general_system, history_turns
+from evra.assistant.compose import (
+    NOT_HEARD,
+    compose,
+    due_fold,
+    fold,
+    general_system,
+    history_turns,
+    newest_turns,
+    summary_kind,
+)
 from evra.assistant.plan import meetings_system
 from evra.assistant.reply import AnswerKind, Deps, Outcome, Request, Stage, run_reply
 from evra.assistant.title import propose_title
@@ -30,23 +41,36 @@ from evra.assistant.views import message_view
 from evra.config import LlmSettings
 from evra.documents.search import DocumentSearch
 from evra.llm.cancel import Cancel
-from evra.llm.provider import ChatChunk, ChatMessage, ChatResult, LlmError, LlmProvider, Sampling
+from evra.llm.provider import (
+    ChatChunk,
+    ChatMessage,
+    ChatResult,
+    LlmCancelled,
+    LlmError,
+    LlmProvider,
+    Sampling,
+)
 from evra.notes.ask import ask_settings
 from evra.notes.errors import NoteError
 from evra.notes.job import failure_reason
 from evra.notes.semantic import Embedder
 from evra.services.meetings import Emit
-from evra.store.chats import Chat, Chats, ChatStore, MemoryChats, Message, MessageState
+from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message, MessageState
+from evra.tasks.find import asks_to_be_reminded
+from evra.tasks.turn import TurnTasks, asks_more, reminder_words, tasks_of_turn
+from evra.tasks.when import MORNING
 from evra.web.gather import WebSources
 
 log = structlog.get_logger(__name__)
 
 BATCH_S = 0.1  # the spike's Q7: an event every 100 ms costs the window about a millisecond
 WATCH_S = 0.25
+READ_AHEAD = "..."  # the last message of a call made only so that Ollama holds the chat
 GPU_ALL = 0.999  # less of the model than this in VRAM: answers will be slow (spec §5.9)
-KEPT: tuple[MessageState, ...] = ("answered", "unchecked")  # an answer the history keeps
-# "reply" while it is written, "stored" once its outcome is, "title" while A19 runs, then "over"
-Phase = Literal["reply", "stored", "title", "over"]
+KEPT: tuple[MessageState, ...] = ("answered", "unchecked")  # an answer that names its chat
+# "reply" while it is written, "stored" once its outcome is, "title" while A19 runs, "folding"
+# while its chat's summary catches up, then "over"
+Phase = Literal["reply", "stored", "title", "folding", "over"]
 
 
 def assistant_settings(llm: LlmSettings) -> LlmSettings:
@@ -82,6 +106,11 @@ class Env:
     ended: Callable[[Reply], None]  # the service lets go of the reply and frees the slot
     web: Callable[[], WebSources | None] = lambda: None  # asked per reply: Web answers on or off
     documents: Callable[[], DocumentSearch | None] = lambda: None  # what My meetings searches
+    note_busy: Callable[[], bool] = lambda: False  # a note is being made, or waits for the slot
+    # answers whose question was not read for tasks, since another question came: by chat.
+    # shortcut: kept while Evra runs, as a closed app reads none of them; store it if that is missed
+    unread: dict[str, list[str]] = dataclasses.field(default_factory=dict)
+    morning: Callable[[], time_of_day] = lambda: MORNING  # a reminder's time on a day with none
 
 
 @dataclass(frozen=True)
@@ -123,6 +152,7 @@ class Reply:
         self._stages: list[dict[str, Any]] = []
         self._kind: AnswerKind | None = None
         self._cpu = False
+        self._tasks_read = False  # before the answer, since a reminder was asked for
         self._deltas = 0
         self._over = threading.Event()  # the reply's thread is done: the watcher ends
         self.finished = threading.Event()  # and the slot is free again
@@ -134,6 +164,12 @@ class Reply:
     @property
     def answer_id(self) -> str:
         return self.job.answer.id
+
+    @property
+    def replying(self) -> bool:
+        """False once only its chat's summary is still being brought up to date."""
+        with self._lock:
+            return self._phase not in ("folding", "over")
 
     def start(self) -> None:
         """Start the watcher, then the reply. Raises if a thread can't start; then none runs."""
@@ -164,8 +200,9 @@ class Reply:
         return True
 
     def give_way(self) -> bool:
-        """A question arrived. Once the answer is stored, the title call (running or to come)
-        gives way to it and the chat keeps its title. False while the answer is written."""
+        """A question arrived. Once the answer is stored, the title call and the folds after it
+        (running or to come) give way to it; the chat keeps its title and the folds done. False
+        while the answer is written."""
         with self._lock:
             if self._phase == "reply":
                 return False
@@ -175,11 +212,20 @@ class Reply:
         return True
 
     def end(self, reason: str) -> None:
-        """End whatever runs, the title call included (a recording, a delete)."""
+        """End whatever runs, the title call and the folds included (a recording, a delete)."""
         with self._lock:
             self._halt = self._halt or reason
             cancel = self._cancel
         cancel.set(reason)
+
+    def close(self) -> None:
+        """The app is closing: end the title call or the folds under way, and start none. An
+        answer still being written is left to end with the app."""
+        with self._lock:
+            self._halt = self._halt or "closing"
+            writing, cancel = self._phase == "reply", self._cancel
+        if not writing:
+            cancel.set("closing")
 
     def view(self, conn: sqlite3.Connection, message: Message) -> dict[str, Any]:
         """The answer as it is now: while it is written, its state, its text so far and its
@@ -197,6 +243,7 @@ class Reply:
         started = time.monotonic()
         outcome: Outcome | None = None
         titled = False
+        seconds: float | None = None  # the answer's and its title's, not the folds' after them
         try:
             with closing(self._env.connect()) as conn:
                 memory = self._env.memory
@@ -206,6 +253,11 @@ class Reply:
                 stored = self._store(conn, chats, outcome)
                 if provider is not None and stored is not None and self._names_the_chat(stored):
                     titled = self._title(chats, provider, settings)
+                if provider is not None and stored is not None:
+                    self._find_tasks(conn, chats, provider, settings, stored)
+                seconds = time.monotonic() - started
+                if provider is not None and stored is not None:
+                    self._catch_up(chats, provider, settings, stored)
         except Exception as exc:  # never leave the slot taken
             log.warning("assistant_reply_failed", error=type(exc).__name__)
         finally:
@@ -214,7 +266,8 @@ class Reply:
                 self._phase = "over"
             self._env.ended(self)
             self._env.emit("chats.changed", {})  # its chat is no longer replying, maybe renamed
-            self._log(outcome, time.monotonic() - started, titled)
+            took = time.monotonic() - started if seconds is None else seconds
+            self._log(outcome, took, titled)
             self.finished.set()
 
     def _reply(
@@ -235,6 +288,9 @@ class Reply:
                 web=self._env.web(),
                 documents=self._env.documents(),
             )
+            reminded = self._remind_first(conn, chats, deps.provider, settings)
+            if reminded is not None:
+                return reminded, provider
             outcome = run_reply(
                 deps,
                 self.job.chat,
@@ -242,7 +298,7 @@ class Reply:
                 self.job.request,
                 on_stage=lambda stage, n, kind: self._on_stage(conn, chats, stage, n, kind),
                 on_delta=self._on_delta,
-                on_fold=lambda summary, upto: chats.fold(self.chat_id, summary, upto),
+                on_fold=lambda kind, text, upto: chats.fold(self.chat_id, kind, text, upto),
                 cancel=self._cancel,
             )
             return outcome, provider
@@ -332,15 +388,144 @@ class Reply:
         self._send(self.view(conn, stored))
         return stored
 
+    def _read_for_tasks(self) -> bool:
+        """A question the owner wrote: not a starter, a choice, or an answer given again."""
+        request = self.job.request
+        return request.preset is None and request.plan is None and request.steer is None
+
+    def _tasks_of(
+        self,
+        conn: sqlite3.Connection,
+        chats: Chats,
+        provider: LlmProvider,
+        settings: LlmSettings,
+        answer_id: str,
+        cancel: Cancel,
+    ) -> TurnTasks:
+        turn = tasks_of_turn(
+            conn,
+            provider,
+            model=settings.model,
+            chat=chats.get(self.chat_id),
+            messages=chats.messages(self.chat_id),
+            answer_id=answer_id,
+            cancel=cancel,
+            morning=self._env.morning(),
+        )
+        if turn.found:
+            self._env.emit("promises.changed", {})
+        for message_id in turn.moved_from:  # its row stands under this turn now, or is gone
+            self._send(message_view(conn, chats.message(message_id)))
+        return turn
+
+    def _remind_first(
+        self,
+        conn: sqlite3.Connection,
+        chats: Chats,
+        provider: LlmProvider,
+        settings: LlmSettings,
+    ) -> Outcome | None:
+        """When the owner asks to be reminded, the reminder is set before any answer, and code
+        says for when. None when there is more to answer, or no task was found."""
+        text = self.job.request.text
+        if not self._read_for_tasks() or not asks_to_be_reminded(text):
+            return None
+        started = time.monotonic()
+        try:
+            turn = self._tasks_of(conn, chats, provider, settings, self.answer_id, self._cancel)
+        except LlmCancelled as exc:
+            stopped = self._failed(exc.reason, settings)
+            return dataclasses.replace(stopped, state="stopped", kind="reminded")
+        except LlmError as exc:  # the model answers, and it is read again after that
+            log.info("tasks_not_read", reason=failure_reason(exc), waiting=1)
+            return None
+        self._tasks_read = True
+        said = reminder_words(turn.shown, self.job.answer.created_at)
+        if not said or asks_more(text, turn.found):
+            return None
+        took = time.monotonic() - started
+        outcome = self._failed("", settings)
+        return dataclasses.replace(
+            outcome, state="answered", kind="reminded", text=said, reason=None, seconds=took
+        )
+
+    def _find_tasks(
+        self,
+        conn: sqlite3.Connection,
+        chats: Chats,
+        provider: LlmProvider,
+        settings: LlmSettings,
+        stored: Message,
+    ) -> None:
+        """After the answer: the tasks in its question, and in those that an earlier reply had no
+        time to read (A30). A new question ends it, and the next reply reads what is left."""
+        waiting = self._env.unread.pop(self.chat_id, [])
+        called = self._tasks_read
+        if stored.state not in ("stopped", "failed") and self._read_for_tasks():
+            waiting += [] if self._tasks_read else [stored.id]
+        while waiting:
+            with self._lock:
+                if self._halt is not None:
+                    break
+                self._phase = "title"
+                self._cancel = cancel = Cancel()
+            called = True
+            try:
+                turn = self._tasks_of(conn, chats, provider, settings, waiting[0], cancel)
+            except LlmError as exc:
+                log.info("tasks_not_read", reason=failure_reason(exc), waiting=len(waiting))
+                if cancel.is_set():
+                    break
+                waiting.pop(0)  # a call that failed by itself is not tried again
+                continue
+            if turn.shown:
+                self._send(message_view(conn, chats.message(waiting[0])))
+            waiting.pop(0)
+        if waiting:
+            self._env.unread[self.chat_id] = waiting
+        elif called:
+            self._read_ahead(chats, provider, settings, stored.mode)
+
+    def _read_ahead(
+        self, chats: Chats, provider: LlmProvider, settings: LlmSettings, mode: ChatMode
+    ) -> None:
+        """Have the model read the chat again: A30 pushed it out of Ollama's memory, and the next
+        answer would start half a second later. Not with Web answers on, whose own first call
+        does the same."""
+        if mode == "general" and self._env.web() is not None:
+            return
+        with self._lock:
+            if self._halt is not None:
+                return
+            self._phase = "title"
+            self._cancel = cancel = Cancel()
+        kept = chats.get(self.chat_id).summaries[summary_kind(mode)]
+        messages = chats.messages(self.chat_id)
+        turns = newest_turns(history_turns(messages, mode=mode, after=kept.upto))
+        build = general_system if mode == "general" else meetings_system
+        system = build(today=self._env.now().date(), summary=kept.text)
+        try:
+            provider.chat_json(
+                settings.model,
+                compose(system, turns, READ_AHEAD).messages,
+                {"type": "object", "properties": {}},
+                max_output_tokens=1,
+                cancel=cancel,
+            )
+        except LlmError as exc:
+            log.info("chat_not_read_ahead", reason=failure_reason(exc))
+
     def _names_the_chat(self, stored: Message) -> bool:
         return self.job.first and stored.state in KEPT
 
     def _title(self, chats: Chats, provider: LlmProvider, settings: LlmSettings) -> bool:
-        """After the chat's first answer: A19 on the chat as stored, under its mode's own system
-        block (RULING 21). A title the owner gave, a question or a recording keeps the chat's
-        title. True when the chat was renamed."""
+        """After the chat's first answer: A19 on the chat's answered turns as stored, under
+        its mode's own system block (RULING 21). A title the owner gave, a question or a
+        recording keeps the chat's title. True when the chat was renamed."""
         chat = chats.get(self.chat_id)
-        turns = history_turns(chats.messages(chat.id), mode=chat.mode, after=chat.summary_upto)
+        kept = chat.summaries[summary_kind(chat.mode)]
+        read = history_turns(chats.messages(chat.id), mode=chat.mode, after=kept.upto)
+        turns = newest_turns([turn for turn in read if turn.answer != NOT_HEARD])
         if chat.title_set or not turns:
             return False
         with self._lock:
@@ -349,7 +534,7 @@ class Reply:
             self._phase = "title"
             self._cancel = cancel = Cancel()
         build = general_system if chat.mode == "general" else meetings_system
-        system = build(today=self._env.now().date(), summary=chat.summary)
+        system = build(today=self._env.now().date(), summary=kept.text)
         try:
             title = propose_title(
                 provider, model=settings.model, system=system, turns=turns, cancel=cancel
@@ -358,6 +543,51 @@ class Reply:
             log.info("chat_not_titled", reason=failure_reason(exc))
             return False
         return title is not None and chats.rename(chat.id, title, by_owner=False)
+
+    def _catch_up(
+        self, chats: Chats, provider: LlmProvider, settings: LlmSettings, stored: Message
+    ) -> None:
+        """When the summary the answer read was too far behind to fold before it (`Due.more`),
+        fold it now, a step at a time, each kept as it is made. Only the messages before the
+        question just answered: its answer may still be given again in its place. A question, a
+        recording, a delete or the app closing ends the step under way; a note waits for that
+        step only."""
+        if stored.state in ("stopped", "failed") or not self.job.history:
+            return
+        last = self.job.history[-1].position
+        kind = summary_kind(stored.mode)
+        build = general_system if stored.mode == "general" else meetings_system
+        steps = 0
+        while not self._env.note_busy():
+            kept = chats.get(self.chat_id).summaries[kind]
+            before = [m for m in chats.messages(self.chat_id) if m.position <= last]
+            due = due_fold(before, kind, kept)
+            if due is None or (steps == 0 and not due.more):  # the next reply folds one step
+                break
+            with self._lock:
+                if self._halt is not None:
+                    break
+                self._phase = "folding"
+                self._cancel = cancel = Cancel()
+            if steps == 0:
+                self._env.emit("chats.changed", {})  # its chat is no longer replying
+            try:
+                text = fold(
+                    provider,
+                    model=settings.model,
+                    system=build(today=self._env.now().date()),
+                    summary=kept.text,
+                    turns=due.turns,
+                    cancel=cancel,
+                )
+            except LlmError as exc:
+                log.info("chat_not_folded", reason=failure_reason(exc), steps=steps)
+                return
+            if not text or not chats.fold(self.chat_id, kind, text, due.upto):
+                break
+            steps += 1
+        if steps:
+            log.info("chat_folded", kind=kind, steps=steps)
 
     # --- the watcher's thread ------------------------------------------------------------------
 

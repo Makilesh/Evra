@@ -158,7 +158,7 @@ class WebSources:
     ) -> None:
         self._http = http
         self._today = today
-        self._budget_s = budget_s
+        self.budget_s = budget_s
         self._workers = workers
         self._token_budget = token_budget
         self._looks: Mapping[Tool, Look] = looks if looks is not None else _real_looks()
@@ -183,14 +183,16 @@ class WebSources:
         jobs.extend(("page", url, partial(lk["page"], http, url)) for url in plan.pages)
         return jobs
 
-    def gather(self, plan: WebPlan, cancel: Cancel) -> Gathered:
-        """Raises LlmCancelled when `cancel` is set. Returns within about the budget however the
-        sources behave: a lookup still running at the deadline is abandoned and counts as failed."""
+    def gather(self, plan: WebPlan, cancel: Cancel, *, spent_s: float = 0.0) -> Gathered:
+        """Raises LlmCancelled when `cancel` is set. Returns within about the budget, of which
+        an earlier search for the same answer took `spent_s`,
+        however the sources behave: a lookup still running at the deadline is abandoned and
+        counts as failed."""
         jobs = self._jobs(plan)
         if not jobs:
             return Gathered((), 0, 0)
         start = time.monotonic()
-        deadline = start + self._budget_s
+        deadline = start + self.budget_s - spent_s
         # Daemon workers, so a lookup the deadline gave up on can never hold the app open. Every
         # gather has its own queues and stop flag: a late worker only ever writes into its own.
         todo: queue.SimpleQueue[int] = queue.SimpleQueue()

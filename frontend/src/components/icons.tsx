@@ -154,6 +154,23 @@ export function DownIcon(props: IconProps) {
   );
 }
 
+// Hearing a voice in Settings, and stopping it.
+export function PlayIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M5.25 3.25v9.5L12.5 8z" />
+    </Icon>
+  );
+}
+
+export function StopIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="4" y="4" width="8" height="8" rx="1" />
+    </Icon>
+  );
+}
+
 // First-run setup: the parts of the PC a setup is measured against, and Set up's arrow.
 export function CardIcon(props: IconProps) {
   return (

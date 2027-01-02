@@ -1,0 +1,29 @@
+name: Talk
+sections:
+  - id: working_out
+    title: What you were working out
+    instruction: What You wanted to think through, and the facts, limits and worries You gave.
+    required: true
+  - id: where_you_got_to
+    title: Where you got to
+    instruction: What You concluded or ruled out in your own words, and what You still doubt.
+    required: false
+  - id: decisions
+    title: Decisions
+    instruction: What You decided.
+    required: false
+    source: extraction
+  - id: action_items
+    title: Next steps
+    instruction: What You will do, or someone You named will do for You.
+    required: false
+    source: extraction
+  - id: open_questions
+    title: Open questions
+    instruction: What You left open.
+    required: false
+    source: extraction
+  - id: evra_suggestions
+    title: "{name}'s suggestions (not agreed)"
+    instruction: Ideas, options and advice from the AI that You did not clearly say yes to. Write each as the idea alone. Never put them in another section.
+    required: false

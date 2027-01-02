@@ -12,19 +12,23 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
 import structlog
 
+from evra.audio import devices_lock
+from evra.audio.devices_lock import SOUND_DEVICES, held_within
 from evra.capture.devices import MicList, list_mics, refresh_devices
 from evra.capture.mic_check import LevelListener, MicCheck
-from evra.capture.sources import CaptureError
+from evra.capture.sources import CaptureError, devices_busy
 from evra.config import LlmSettings, Settings, Theme, load_settings, save_settings
 from evra.llm.ollama import OllamaProvider, listed_names
 from evra.llm.provider import LlmError, LlmModelMissing, LlmProvider
 from evra.modelstore import ModelError
+from evra.notes.chat_copy import NoTalk, copy_chat
 from evra.notes.job import failure_reason, write_and_save
 from evra.notes.semantic import Embedder, SemanticCheck
 from evra.notes.templates import load_template
@@ -44,6 +48,7 @@ log = structlog.get_logger(__name__)
 State = Literal["idle", "loading", "recording", "stopping", "processing"]
 Emit = Callable[[str, Mapping[str, Any]], object]
 LIST_MODELS_TIMEOUT_S = 3.0
+LIST_WAIT_S = 1.0  # for a sound device that is just opening or closing
 
 
 class Recording(Protocol):
@@ -66,6 +71,7 @@ class Kit(Protocol):
         situation: str,
         on_utterance: Callable[[Utterance], None] | None = None,
         on_level: Callable[[int, float], None] | None = None,
+        refresh: bool = True,
     ) -> Recording: ...
 
     def release_if_idle(self) -> bool: ...
@@ -82,6 +88,28 @@ class MicChecker(Protocol):
     def start(self, mic_name: str) -> None: ...
 
     def stop(self) -> None: ...
+
+
+class TalkGate(Protocol):
+    """The Talk service (`evra.services.talk.TalkService`), as the microphone's other users see
+    it. None of these is called while a lock is held but `_mic_opening`."""
+
+    @property
+    def running(self) -> bool: ...
+
+    def devices_free(self) -> bool: ...
+
+    def end_for_recording(self) -> bool: ...
+
+
+class _NoTalk:
+    running = False
+
+    def devices_free(self) -> bool:
+        return True
+
+    def end_for_recording(self) -> bool:
+        return True
 
 
 def _mic_check(on_level: LevelListener) -> MicChecker:
@@ -103,6 +131,8 @@ class MeetingService:
         idle_check_s: float = 60.0,
         slot: JobSlot | None = None,
         mic_check_for: Callable[[LevelListener], MicChecker] = _mic_check,
+        hush: Callable[[], AbstractContextManager[bool]] = lambda: nullcontext(True),
+        talk: Callable[[], TalkGate] = _NoTalk,
     ) -> None:
         self._paths = paths
         self._settings = settings
@@ -112,7 +142,18 @@ class MeetingService:
         self._slot = slot  # asking's and the Assistant's: a note job waits for it to be free
         self._level_interval = level_interval_s
         self._list_mics = mic_lister
+        self._mics: MicList | None = None  # as last listed
         self._refresh_devices = device_refresher
+        # Evra's own voice is quiet while this is held: always taken before the lock below,
+        # since it waits for a sample to end. It says whether the voice did go quiet
+        self._hush = hush
+        # A talk has the microphone from before it opens (`opening_for_talk`) until it is over. A
+        # Record ends it; a mic check and a note are refused while it runs
+        self._talk = talk
+        # Held while the mic check or a talk opens or closes its microphone and while devices are
+        # listed again, which frees every open stream: always taken after the hush and before the
+        # lock below. A Record passes through it once the state says "loading", before it opens one
+        self._mic_opening = threading.Lock()
         self._lock = threading.Lock()
         self._settings_lock = threading.Lock()
         self._state: State = "idle"
@@ -181,29 +222,81 @@ class MeetingService:
             return self._payload()
 
     def list_mics(self) -> MicList:
-        """The mics as they are now. Devices are enumerated again only while nothing records
-        and no mic is being checked: re-enumerating closes open streams, so the lock keeps a
-        Record from starting meanwhile."""
-        with self._lock:
-            if self._state == "idle" and not self._closing and not self._mic_check.running:
-                try:
-                    self._refresh_devices()
-                except Exception as exc:
-                    log.warning("devices_not_refreshed", error=type(exc).__name__)
-        return self._list_mics()
+        """The mics as they are now. While Windows is busy with a device, the list as it last
+        was; before there is one, they are asked for once more, since an empty list would read as
+        a PC without a microphone."""
+        mics = self._mics_now()
+        if mics is None and self._mics is None:
+            mics = self._mics_now()
+        return mics or self._mics or MicList("", ())
+
+    def _mics_now(self) -> MicList | None:
+        """None while Windows is busy with a device. Devices are enumerated again only while
+        nothing records, no mic is being checked and no talk has one: re-enumerating closes open
+        streams, so `_mic_opening` keeps the mic of a check, a talk and a Record from opening
+        meanwhile, and the hush keeps Evra's voice from sounding. Should the voice sound on, the
+        list may be a little old: better than freeing its stream."""
+        with self._hush() as quiet, held_within(self._mic_opening, LIST_WAIT_S) as still:
+            # asked before the devices are held: closing a talk's stream needs them
+            unused = still and not self._mic_check.running and self._talk().devices_free()
+            with held_within(SOUND_DEVICES, LIST_WAIT_S if still else 0) as free:
+                if not (still and free):
+                    log.warning("mics_not_listed", error="devices_busy")
+                    return None
+                if unused and not self._check_refused():
+                    self._list_devices_again(quiet)
+                self._mics = self._list_mics()
+                return self._mics
+
+    def _list_devices_again(self, quiet: bool) -> None:
+        """The caller holds `_mic_opening` and SOUND_DEVICES, and no other stream is open."""
+        if not quiet:
+            log.warning("devices_not_refreshed", error="voice_not_quiet")
+            return
+        try:
+            self._refresh_devices()
+        except Exception as exc:
+            log.warning("devices_not_refreshed", error=type(exc).__name__)
+
+    @contextmanager
+    def opening_for_talk(self) -> Iterator[str]:
+        """The moment a talk opens its microphone in, with Evra's voice quiet, a mic check ended
+        and the devices listed again. Gives why it must not ("busy", "closing"), or "". A Record
+        that comes meanwhile waits for the end of it, then ends the talk. A CaptureError when
+        Windows stays busy with another sound device."""
+        with (
+            self._hush() as quiet,
+            held_within(self._mic_opening, devices_lock.RECORD_WAIT_S) as still,
+        ):
+            if not still:
+                raise devices_busy()
+            refused = self._check_refused()
+            if not refused:
+                self._mic_check.stop()
+                with held_within(SOUND_DEVICES, devices_lock.RECORD_WAIT_S) as free:
+                    if not free:
+                        raise devices_busy()
+                    self._list_devices_again(quiet)
+            yield refused
 
     # --- the welcome card's mic check ------------------------------------------------------
 
+    @property
+    def checking_mic(self) -> bool:
+        return self._mic_check.running
+
     def check_mic(self, mic_name: str) -> dict[str, Any]:
         """Measure `mic_name` ("" = Windows default): its loudness comes as `mic.level` events
-        until stop_mic_check, a Record or the window closing. Nothing is recorded. Refused
-        while a recording or a note runs ("busy"); a mic that can't be opened says why, with
+        until stop_mic_check, a Record, a talk or the window closing. Nothing is recorded. Refused
+        while a recording, a talk or a note runs ("busy"); a mic that can't be opened says why, with
         the fix ("mic")."""
-        refused = self._check_refused()
-        if refused:
-            return {"ok": False, "reason": refused}
         try:
-            self._mic_check.start(mic_name)
+            # hushed until `checking_mic` says so, or it would hear Evra's voice
+            with self._hush(), self._mic_opening:
+                refused = self._check_refused() or ("busy" if self._talk().running else "")
+                if refused:
+                    return {"ok": False, "reason": refused}
+                self._mic_check.start(mic_name)
         except CaptureError as exc:
             log.info("mic_check_failed", error=type(exc).__name__)
             return {"ok": False, "reason": "mic", "error": str(exc), "hint": exc.hint}
@@ -212,13 +305,26 @@ class MeetingService:
             return {"ok": False, "reason": "mic", "error": type(exc).__name__, "hint": ""}
         refused = self._check_refused()  # a Record that started meanwhile ends the check
         if refused:
-            self._mic_check.stop()
+            self._end_mic_check()
             return {"ok": False, "reason": refused}
         return {"ok": True}
 
     def stop_mic_check(self) -> dict[str, Any]:
-        self._mic_check.stop()
+        self._end_mic_check()
         return {"ok": True}
+
+    def _end_mic_check(self) -> bool:
+        """End the check that runs, or is just opening. False when its microphone has not closed
+        within RECORD_WAIT_S: it does so later, and devices are not listed again before that."""
+
+        def end() -> None:
+            with self._mic_opening:
+                self._mic_check.stop()
+
+        ending = threading.Thread(target=end, name="mic-check-closer", daemon=True)
+        ending.start()
+        ending.join(devices_lock.RECORD_WAIT_S)
+        return not ending.is_alive()
 
     def _check_refused(self) -> str:
         with self._lock:
@@ -230,14 +336,21 @@ class MeetingService:
     # --- recording -------------------------------------------------------------------------
 
     def start(self, mic_name: str) -> dict[str, Any]:
-        with self._lock:
+        self._talk().end_for_recording()  # recording goes before everything
+        # Evra's voice stays quiet until the state says "loading", which then refuses it
+        with self._hush() as quiet, self._lock:
             refused = "closing" if self._closing else "" if self._state == "idle" else "busy"
             payload = self._payload() if refused else self._set("loading")
         self._announce(payload)
         if refused:
             return {"ok": False, "reason": refused}
-        self._mic_check.stop()  # the welcome card's check lets go of the microphone
         try:
+            if not self._end_mic_check():  # the welcome card's check lets go of the microphone
+                raise devices_busy()
+            # a talk that was opening as the state changed is ended here, and none opens now
+            quiet = self._talk().end_for_recording() and quiet
+            if not quiet:  # as in list_mics: better a list a little old than a freed stream
+                log.warning("devices_not_refreshed", error="voice_not_quiet")
             self._kit.prepare()
             if self._is_closing():  # the window closed while speech recognition loaded
                 return self._back_to_idle({"ok": False, "reason": "closing"})
@@ -247,6 +360,7 @@ class MeetingService:
                 situation=self._settings.default_situation,
                 on_utterance=self._on_utterance,
                 on_level=self._on_level,
+                refresh=quiet,
             )
             meeting_id = recording.start()
         except CaptureError as exc:
@@ -344,11 +458,29 @@ class MeetingService:
             idle = self._state == "idle" and not self._closing
             allowed = idle and not self._settings.setup.notes_off  # no model, no note
             payload = self._set("processing", meeting_id) if allowed else self._payload()
+        if allowed and self._talk().running:  # asked after: a talk that starts looks for a note
+            allowed = False
+            with self._lock:
+                payload = self._set("idle")
         self._announce(payload)
         if not allowed:
             return {"ok": False}
         self._start_note_job(meeting_id)
         return {"ok": True}
+
+    def write_chat_note(self, chat_id: str) -> dict[str, Any]:
+        """Copy a chat with a talk in it into its meeting, and write the note."""
+        with self._lock:
+            idle = self._state == "idle" and not self._closing
+        if not idle or self._settings.setup.notes_off or self._talk().running:
+            return {"ok": False}
+        try:
+            with closing(connect(self._paths.db_path)) as conn:
+                meeting_id = copy_chat(conn, chat_id)
+        except (KeyError, NoTalk, sqlite3.Error) as exc:
+            log.warning("chat_not_copied", error=type(exc).__name__)
+            return {"ok": False}
+        return {**self.write_note(meeting_id), "meeting_id": meeting_id}
 
     def _start_note_job(self, meeting_id: str) -> None:
         first = self._first_stage(meeting_id)
@@ -425,6 +557,9 @@ class MeetingService:
     ) -> tuple[str, dict[str, Any]]:
         store = MeetingStore(conn)
         meeting = store.get_meeting(meeting_id)
+        if meeting["conversation_id"] is not None:  # a talk's: with what was said since
+            copy_chat(conn, str(meeting["conversation_id"]))
+            meeting = store.get_meeting(meeting_id)  # as long as it is now
         version_id = store.current_transcript_version(meeting_id)
         utterances = store.utterances(version_id) if version_id else []
         shown = [first]  # _start_note_job showed it already
@@ -451,6 +586,7 @@ class MeetingService:
                 # check's batch once every chat call is done (BUILD.md §8.3)
                 semantic=SemanticCheck(Embedder(provider, llm.embedding_model)),
                 on_stage=on_stage,
+                morning=self._settings.reminders.morning,
             )
         except (LlmError, NoteError) as exc:
             reason = failure_reason(exc)
@@ -469,7 +605,7 @@ class MeetingService:
             self._closing = True
             recording = self._recording if self._state == "recording" else None
             self._recording = None
-        self._mic_check.stop()
+        self._end_mic_check()
         self._stop_ticker()
         if recording is not None:
             try:

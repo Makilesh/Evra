@@ -1,7 +1,8 @@
 import json
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -10,17 +11,21 @@ import pytest
 import structlog
 
 from evra.asr.engine import Segment
+from evra.audio import devices_lock
 from evra.audio.vad import SpeechSegmenter
+from evra.capture.devices import MicList
 from evra.capture.fake import FakeSource
 from evra.capture.session import CaptureSession
-from evra.capture.sources import MicUnavailableError
+from evra.capture.sources import DEVICES_BUSY_HINT, MicUnavailableError
 from evra.config import LlmSettings, Settings, SetupSettings, load_settings
 from evra.llm.provider import ChatMessage, ChatResult, LlmModelMissing, LlmProvider, LlmUnavailable
 from evra.modelstore import ModelError
 from evra.notes.title import TITLE_TIMEOUT_S, has_placeholder_title
 from evra.paths import AppPaths
+from evra.services import meetings
 from evra.services.meetings import MeetingService
 from evra.services.slot import JobSlot
+from evra.store.chats import ChatStore
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore, Utterance
 from evra.store.migrate import migrate
@@ -98,6 +103,7 @@ class FakeKit:
             prepare_delay,
         )
         self.mics: list[object] = []
+        self.refreshes: list[bool] = []
         self.closed = False
         self.releases = 0
 
@@ -114,8 +120,10 @@ class FakeKit:
         situation: str,
         on_utterance: Callable[[Utterance], None] | None = None,
         on_level: Callable[[int, float], None] | None = None,
+        refresh: bool = True,
     ) -> LiveRecording | GatedRecording:
         self.mics.append(mic)
+        self.refreshes.append(refresh)
         if self.mic_error is not None:
             raise self.mic_error
         tone = (0.3 * np.sin(np.arange(16_000 * 3) / 5)).astype(np.float32)
@@ -203,6 +211,10 @@ def make(
     slot: JobSlot | None = None,
     settings: Settings | None = None,
     mic_check_for: Callable[[Callable[[float], None]], Any] | None = None,
+    hush: Callable[[], AbstractContextManager[bool]] | None = None,
+    mic_lister: Callable[[], MicList] | None = None,
+    device_refresher: Callable[[], None] | None = None,
+    talk: Callable[[], Any] | None = None,
     **kit: Any,
 ) -> tuple[MeetingService, Events, FakeKit, AppPaths]:
     paths = AppPaths.under(tmp_path)
@@ -211,6 +223,13 @@ def make(
     migrate(conn)
     conn.close()
     events, fake_kit = Events(), FakeKit(paths, **kit)
+    optional: dict[str, Any] = {
+        "mic_check_for": mic_check_for,
+        "hush": hush,
+        "mic_lister": mic_lister,
+        "device_refresher": device_refresher,
+        "talk": talk,
+    }
     service = MeetingService(
         paths=paths,
         settings=settings or Settings(),
@@ -220,7 +239,7 @@ def make(
         level_interval_s=0.02,
         idle_check_s=idle_check_s,
         slot=slot,
-        **({} if mic_check_for is None else {"mic_check_for": mic_check_for}),
+        **{name: value for name, value in optional.items() if value is not None},
     )
     return service, events, fake_kit, paths
 
@@ -543,8 +562,6 @@ def test_the_chosen_mic_is_remembered(tmp_path: Path) -> None:
 
 
 def test_the_mic_list_is_refreshed_only_while_nothing_records(tmp_path: Path) -> None:
-    from evra.capture.devices import MicList
-
     refreshed: list[bool] = []
     service, events, _, _ = make(tmp_path)
     service._refresh_devices = lambda: refreshed.append(True)  # type: ignore[method-assign]
@@ -760,8 +777,6 @@ def test_a_record_lets_go_of_the_checked_mic_first(tmp_path: Path) -> None:
 
 def test_the_devices_are_not_listed_again_while_a_mic_is_checked(tmp_path: Path) -> None:
     """Listing again closes every open stream, the check's too."""
-    from evra.capture.devices import MicList
-
     refreshed: list[bool] = []
     service, _, _, _ = make_checked(tmp_path)
     service._refresh_devices = lambda: refreshed.append(True)  # type: ignore[method-assign]
@@ -772,6 +787,183 @@ def test_the_devices_are_not_listed_again_while_a_mic_is_checked(tmp_path: Path)
     service.stop_mic_check()
     service.list_mics()
     assert refreshed == [True]
+
+
+def test_the_devices_are_not_listed_again_while_a_checked_mic_opens(tmp_path: Path) -> None:
+    """The check counts from before its microphone opens, not from when it is open."""
+    service, _, check, _ = make_checked(tmp_path)
+    opening, refreshed, listed = (threading.Event() for _ in range(3))
+    under_it: list[bool] = []
+
+    def open_slowly(mic_name: str) -> None:
+        opening.set()
+        under_it.append(refreshed.wait(0.2))
+        check.running = True
+
+    def list_them() -> None:
+        service.list_mics()
+        listed.set()
+
+    check.start = open_slowly  # type: ignore[method-assign]
+    service._refresh_devices = refreshed.set  # type: ignore[method-assign]
+    service._list_mics = lambda: MicList("Array", ("Array",))  # type: ignore[method-assign]
+    checking = threading.Thread(target=service.check_mic, args=("",), daemon=True)
+    checking.start()
+    assert opening.wait(10)
+    threading.Thread(target=list_them, daemon=True).start()
+    checking.join(10)
+    assert listed.wait(10), "locked up"
+    assert under_it == [False]
+    assert not refreshed.is_set()
+
+
+@pytest.mark.parametrize("ended_by", ["owner", "record"])
+def test_the_devices_are_not_listed_again_while_a_checked_mic_closes(
+    tmp_path: Path, ended_by: str
+) -> None:
+    service, _, check, _ = make_checked(tmp_path)
+    closing, refreshed = threading.Event(), threading.Event()
+    under_it: list[bool] = []
+
+    def close_slowly() -> None:
+        check.running = False
+        if not under_it:
+            closing.set()
+            under_it.append(refreshed.wait(0.2))
+
+    service._refresh_devices = refreshed.set  # type: ignore[method-assign]
+    service._list_mics = lambda: MicList("Array", ("Array",))  # type: ignore[method-assign]
+    if ended_by == "record":  # it starts while the check's microphone opens
+        opened = check.start
+
+        def open_during_record(mic_name: str) -> None:
+            opened(mic_name)
+            service._state = "loading"
+
+        check.start = open_during_record  # type: ignore[method-assign]
+    check.stop = close_slowly  # type: ignore[method-assign]
+
+    def check_and_end() -> None:
+        service.check_mic("")
+        if ended_by == "owner":
+            service.stop_mic_check()
+
+    ending = threading.Thread(target=check_and_end, daemon=True)
+    ending.start()
+    assert closing.wait(10)
+    service._state = "idle"  # that recording failed at once
+    service.list_mics()
+    ending.join(10)
+    assert under_it == [False]
+
+
+def _hold_devices(held: threading.Event, let_go: threading.Event) -> None:
+    with devices_lock.SOUND_DEVICES:
+        held.set()
+        let_go.wait(10)
+
+
+def test_mics_never_listed_are_asked_for_once_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty list would read as a PC without a microphone."""
+    monkeypatch.setattr(meetings, "LIST_WAIT_S", 0.05)
+    found = MicList("Array", ("Array",))
+    held, let_go = threading.Event(), threading.Event()
+    holder = threading.Thread(target=_hold_devices, args=(held, let_go), daemon=True)
+    service, *_ = make(tmp_path, mic_lister=lambda: found, device_refresher=lambda: None)
+    warned: list[str] = []
+
+    def busy(event: str, **_: object) -> None:  # the first try has failed: the device is free
+        if event == "mics_not_listed":
+            warned.append(event)
+            let_go.set()
+            holder.join(10)
+
+    monkeypatch.setattr(meetings.log, "warning", busy, raising=False)
+    holder.start()
+    assert held.wait(10)
+    assert service.list_mics() == found
+    assert warned == ["mics_not_listed"]
+
+
+def test_a_busy_sound_device_keeps_no_one_waiting_for_the_mic_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(meetings, "LIST_WAIT_S", 0.3)
+    listed: list[bool] = []
+
+    def lister() -> MicList:
+        listed.append(True)
+        return MicList("Array", ("Array",))
+
+    service, *_ = make(tmp_path, mic_lister=lister, device_refresher=lambda: None)
+    assert service.list_mics() == MicList("Array", ("Array",))
+    held, let_go = threading.Event(), threading.Event()
+    threading.Thread(target=_hold_devices, args=(held, let_go), daemon=True).start()
+    assert held.wait(10)
+    answers: list[MicList] = []
+    listing = threading.Thread(target=lambda: answers.append(service.list_mics()), daemon=True)
+    listing.start()
+    began = time.monotonic()
+    listing.join(0.1)
+    assert service.state()["state"] == "idle"
+    assert time.monotonic() - began < 0.25  # the state is told while the list still waits
+    listing.join(5)
+    assert answers == [MicList("Array", ("Array",))]  # as it was
+    assert listed == [True]
+    let_go.set()
+
+
+def test_a_record_gives_up_on_a_checked_mic_that_does_not_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(devices_lock, "RECORD_WAIT_S", 0.1)
+    service, _, check, _ = make_checked(tmp_path)
+    service.check_mic("")
+    closed = threading.Event()
+    check.stop = lambda: closed.wait(10) and None  # type: ignore[method-assign]
+    assert service.start("") == {
+        "ok": False,
+        "error": "Windows is still busy with another sound device.",
+        "hint": DEVICES_BUSY_HINT,
+    }
+    assert service.state()["state"] == "idle"
+    closed.set()
+
+
+def test_a_check_that_waited_while_a_record_started_opens_no_mic(tmp_path: Path) -> None:
+    """The recording lists the devices again, which would free the check's stream."""
+    waiting, go_on = threading.Event(), threading.Event()
+
+    @contextmanager
+    def hush() -> Iterator[bool]:
+        if threading.current_thread().name == "checking":
+            waiting.set()
+            assert go_on.wait(10)
+        yield True
+
+    checks: list[FakeMicCheck] = []
+
+    def check_for(on_level: Callable[[float], None]) -> FakeMicCheck:
+        checks.append(FakeMicCheck(on_level))
+        return checks[-1]
+
+    service, events, _, _ = make(tmp_path, mic_check_for=check_for, hush=hush)
+    replies: list[dict[str, Any]] = []
+    checking = threading.Thread(
+        target=lambda: replies.append(service.check_mic("")), name="checking", daemon=True
+    )
+    checking.start()
+    assert waiting.wait(10)
+    assert service.start("")["ok"] is True
+    go_on.set()
+    checking.join(10)
+    assert replies == [{"ok": False, "reason": "busy"}]
+    assert checks[0].started == []
+    events.wait_for("transcript.utterance")
+    service.stop()
+    events.wait_for("note.ready")
 
 
 def test_closing_ends_the_mic_check(tmp_path: Path) -> None:
@@ -809,3 +1001,135 @@ def test_web_answers_are_saved_without_losing_other_settings(tmp_path: Path) -> 
     assert service.settings.web_answers is True
     saved = load_settings(paths.settings_file)
     assert (saved.web_answers, saved.theme) == (True, "dark")
+
+
+class Hush:
+    """Notes what the meeting service does while Evra's voice is held quiet."""
+
+    def __init__(self, quiet: bool = True) -> None:
+        self.quiet = quiet
+        self.on = False
+        self.times = 0
+
+    @contextmanager
+    def __call__(self) -> Iterator[bool]:
+        self.times += 1
+        self.on = True
+        yield self.quiet
+        self.on = False
+
+
+def test_the_voice_is_held_quiet_while_devices_are_listed_again(tmp_path: Path) -> None:
+    hush, seen = Hush(), []
+    service, _, _, _ = make(
+        tmp_path,
+        hush=hush,
+        mic_lister=lambda: MicList("", ()),
+        device_refresher=lambda: seen.append(hush.on),
+    )
+    service.list_mics()
+    assert (seen, hush.on) == ([True], False)
+
+
+def test_devices_are_not_listed_again_under_a_voice_that_still_sounds(tmp_path: Path) -> None:
+    """That frees the stream it plays on. A list a little old will do, and a recording goes on."""
+    refreshed: list[bool] = []
+    service, events, _, _ = make(
+        tmp_path,
+        hush=Hush(quiet=False),
+        mic_lister=lambda: MicList("Array", ("Array",)),
+        device_refresher=lambda: refreshed.append(True),
+    )
+    with structlog.testing.capture_logs() as logs:
+        assert service.list_mics() == MicList("Array", ("Array",))
+    assert refreshed == []
+    assert [(e["event"], e["log_level"]) for e in logs] == [("devices_not_refreshed", "warning")]
+    assert service.start("")["ok"] is True
+    events.wait_for("transcript.utterance")
+    service.stop()
+    events.wait_for("note.ready")
+
+
+@pytest.mark.parametrize("quiet", [True, False])
+def test_a_recording_lists_devices_again_only_when_the_voice_is_quiet(
+    tmp_path: Path, quiet: bool
+) -> None:
+    """Listing again frees the stream a voice still sounds on. The recording starts anyway."""
+    service, events, kit, _ = make(tmp_path, hush=Hush(quiet=quiet))
+    with structlog.testing.capture_logs() as logs:
+        assert service.start("")["ok"] is True
+    assert kit.refreshes == [quiet]
+    skipped = [(e["error"], e["log_level"]) for e in logs if e["event"] == "devices_not_refreshed"]
+    assert skipped == ([] if quiet else [("voice_not_quiet", "warning")])
+    events.wait_for("transcript.utterance")
+    service.stop()
+    events.wait_for("note.ready")
+
+
+def test_the_voice_is_not_held_quiet_while_speech_recognition_loads(tmp_path: Path) -> None:
+    hush, seen = Hush(), []
+    service, events, kit, _ = make(tmp_path, hush=hush)
+    kit.prepare = lambda: seen.append(hush.on)  # type: ignore[method-assign]
+    assert service.start("")["ok"] is True
+    assert (seen, hush.times) == ([False], 1)
+    events.wait_for("transcript.utterance")
+    service.stop()
+    events.wait_for("note.ready")
+
+
+def test_the_voice_is_held_quiet_while_the_mic_check_opens(tmp_path: Path) -> None:
+    hush, seen = Hush(), []
+
+    class Check(FakeMicCheck):
+        def start(self, mic_name: str) -> None:
+            seen.append((hush.on, service.checking_mic))
+            super().start(mic_name)
+
+    service, _, _, _ = make(tmp_path, hush=hush, mic_check_for=Check)
+    assert service.check_mic("") == {"ok": True}
+    assert (seen, hush.on, service.checking_mic) == ([(True, False)], False, True)
+    service.stop_mic_check()
+    assert service.checking_mic is False
+
+
+def test_a_recording_holds_the_voice_quiet_until_it_says_loading(tmp_path: Path) -> None:
+    at_start: list[str] = []
+    at_end: list[str] = []
+
+    @contextmanager
+    def hush() -> Iterator[bool]:
+        at_start.append(service.state()["state"])  # and the service's lock is free
+        yield True
+        at_end.append(service.state()["state"])
+
+    service, events, _, _ = make(tmp_path, hush=hush)
+    assert service.start("")["ok"] is True
+    assert (at_start, at_end) == (["idle"], ["loading"])
+    events.wait_for("transcript.utterance")
+    service.stop()
+    events.wait_for("note.ready")
+
+
+def test_the_note_of_a_chat_is_written_in_its_meeting(tmp_path: Path) -> None:
+    service, events, _, paths = make(tmp_path, provider=lambda s: FakeProvider(NOTE))
+    with closing(connect(paths.db_path)) as conn:
+        chats = ChatStore(conn)
+        talked, typed = (chats.create(mode="general", title=t).id for t in ("The launch", "Typed"))
+        chats.add(
+            talked,
+            role="user",
+            mode="general",
+            state="sent",
+            text="Some words were said.",
+            spoken_ms=900,
+        )
+        chats.add(typed, role="user", mode="general", state="sent", text="Some words were said.")
+    assert service.write_chat_note(typed) == {"ok": False}
+    assert service.write_chat_note("gone") == {"ok": False}
+    reply = service.write_chat_note(talked)
+    assert reply["ok"] is True
+    assert service.write_chat_note(talked) == {"ok": False}  # one note at a time
+    events.wait_for("note.ready", meeting_id=reply["meeting_id"])
+    events.wait_for("recording.state", state="idle")
+    assert service.write_chat_note(talked)["meeting_id"] == reply["meeting_id"]
+    events.wait_for("recording.state", state="idle")

@@ -32,11 +32,12 @@ def meeting_summary(row: Mapping[str, Any]) -> dict[str, Any]:
         "state": row["state"],
         "has_note": bool(row.get("has_note", False)),
         "with_name": row.get("with_name"),
+        "talk": row.get("mode") == "solo",  # a chat's copy
     }
 
 
 def utterance_view(utterance: Utterance, names: Mapping[str, str] | None = None) -> dict[str, Any]:
-    label = speaker_label(utterance.channel)
+    label = speaker_label(utterance.channel, utterance.origin)
     return {
         "id": utterance.id,
         "channel": utterance.channel,
@@ -145,6 +146,7 @@ def note_view(
                     "status": item.status,
                     "owner": owner,
                     "due": item.due,
+                    "remind_at": item.remind_at,
                 },
             }
         )

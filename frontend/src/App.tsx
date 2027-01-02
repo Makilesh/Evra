@@ -1,6 +1,6 @@
 import { type CSSProperties, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AssistantView } from "@/components/AssistantView";
-import { notesOff } from "@/bridge";
+import { notesOff, onEvent } from "@/bridge";
 import { Banner } from "@/components/Banner";
 import { DocumentsView } from "@/components/DocumentsView";
 import { MeetingList } from "@/components/MeetingList";
@@ -9,13 +9,15 @@ import { PromisesView } from "@/components/PromisesView";
 import { Rail, type Page } from "@/components/Rail";
 import { SettingsView } from "@/components/SettingsView";
 import { SetupPage } from "@/components/SetupView";
+import { TalkElsewhere } from "@/components/TalkStrip";
 import { WelcomeCard } from "@/components/WelcomeCard";
 import { padLines } from "@/notepad";
-import { strings } from "@/strings";
+import { strings, talkStateText } from "@/strings";
 import { initialTheme } from "@/theme";
 import { useDocuments } from "@/useDocuments";
 import { useEvra } from "@/useEvra";
 import { useSetup } from "@/useSetup";
+import { useTalk } from "@/useTalk";
 
 /** The meeting a promise opened: on its note, or on its transcript at the line it came from. */
 interface Opened {
@@ -42,6 +44,7 @@ export default function App() {
     startRecording,
     stopRecording,
     writeNote,
+    writeChatNote,
     ask,
     prepareAsk,
     rename,
@@ -52,6 +55,7 @@ export default function App() {
     setTheme,
     setOwnerName,
     setWebAnswers,
+    setReminders,
     setNoteModel,
     loadNoteModels,
     reloadSettings,
@@ -59,6 +63,7 @@ export default function App() {
   } = useEvra();
   const setup = useSetup(reloadSettings);
   const documents = useDocuments(); // kept while other pages are open: a removal's hold runs on
+  const talk = useTalk(); // while other pages are open too: a talk that runs is never out of sight
   const [page, setPage] = useState<Page>("meeting");
   const [setupOpen, setSetupOpen] = useState(false); // the setup page, opened from Settings
   const [opened, setOpened] = useState<Opened | null>(null);
@@ -83,7 +88,8 @@ export default function App() {
     [refreshPromises, readStarters],
   );
 
-  const openPage = useCallback(
+  const { leave: leaveTalk } = talk;
+  const showPage = useCallback(
     (next: Page) => {
       if (next === "settings" && page !== "settings") beforeSettings.current = page;
       if (next !== "settings") setSetupOpen(false); // a run goes on; Settings shows it
@@ -93,6 +99,42 @@ export default function App() {
     },
     [page, readFor],
   );
+  /** Another page opened ends a talk. */
+  const openPage = useCallback(
+    (next: Page) => {
+      if (next !== "assistant") leaveTalk();
+      showPage(next);
+    },
+    [showPage, leaveTalk],
+  );
+
+  // A talk shows in its own chat, and the page goes there only for one started here (a new chat's,
+  // once Python has made it) or found running as the window opens. Any other, one that was left and
+  // still runs, shows over whatever is open, and the page stays.
+  const talkChat = talk.state?.chat_id ?? "";
+  const { showTalk, reread } = assistant;
+  const openChatId = assistant.open?.chat.id ?? null;
+  const goTo = talk.goes && talkChat !== "" && openChatId === null ? talkChat : null;
+  if (goTo && page !== "assistant") setPage("assistant");
+  useEffect(() => {
+    if (goTo) void showTalk(goTo);
+  }, [goTo, showTalk]);
+  const talkHere = page === "assistant" && (openChatId === null ? talk.follow : openChatId === talkChat || (talk.follow && !talkChat));
+  const main = useRef<HTMLElement>(null);
+  const talkElsewhere = talk.state && !talkHere ? (assistant.chats?.find((c) => c.id === talkChat)?.title ?? strings.newChat) : null;
+  // Some of a talk may not have been told to a window that was slow or hidden: its chat has it all.
+  useEffect(() => {
+    if (talk.endings > 0) void reread();
+  }, [talk.endings, reread]);
+  // A talk's note is ready: its chat offers to open it.
+  useEffect(() => onEvent("note.ready", () => void reread()), [reread]);
+  useEffect(() => {
+    const comesBack = () => {
+      if (document.visibilityState === "visible") void reread();
+    };
+    document.addEventListener("visibilitychange", comesBack);
+    return () => document.removeEventListener("visibilitychange", comesBack);
+  }, [reread]);
 
   const closeSettings = useCallback(() => {
     setPage(beforeSettings.current);
@@ -108,6 +150,26 @@ export default function App() {
       select(meetingId);
     },
     [openPage, select],
+  );
+
+  // A reminder's notification was clicked: its tasks, on Promises.
+  const [reminded, setReminded] = useState<string[]>([]);
+  useEffect(
+    () =>
+      onEvent("reminder.opened", (payload) => {
+        setReminded((payload as { ids: string[] }).ids);
+        openPage("promises");
+      }),
+    [openPage],
+  );
+
+  const { openChat } = assistant;
+  const openTaskChat = useCallback(
+    (chatId: string) => {
+      openPage("assistant");
+      void openChat(chatId);
+    },
+    [openPage, openChat],
   );
 
   const closeWelcome = useCallback(() => {
@@ -177,8 +239,8 @@ export default function App() {
           mics={state.mics}
           startError={state.startError}
           onStart={(mic) => {
-            openPage("meeting");
-            void startRecording(mic);
+            leaveTalk(startRecording(mic)); // a recording ends the talk by itself, and says why
+            showPage("meeting");
           }}
           onStop={() => void stopRecording()}
           onDismissError={dismissStartError}
@@ -200,85 +262,104 @@ export default function App() {
             }}
           />
         </Rail>
-        <main className="min-h-0 min-w-0">
-          {page === "assistant" ? (
-            <AssistantView
-              assistant={assistant}
-              promises={promises}
-              promisesUnread={promisesUnread}
-              onStatus={(itemId, status) => void setItemStatus(itemId, status)}
-              onOpenMeeting={openMeeting}
-              onSetUp={noModel ? openSetup : undefined}
-              ollamaApp={state.settings?.ollama_app === true}
-              webAnswers={state.settings?.web_answers}
-            />
-          ) : page === "documents" ? (
-            <DocumentsView docs={documents} />
-          ) : page === "promises" ? (
-            <PromisesView
-              promises={promises}
-              setAside={promisesSetAside}
-              unread={promisesUnread}
-              onStatus={(itemId, status) => void setItemStatus(itemId, status)}
-              onOpenMeeting={openMeeting}
-              onSetUp={noModel ? openSetup : undefined}
-            />
-          ) : page === "settings" && setupOpen ? (
-            <SetupPage
-              setup={setup}
-              firstRun={false}
-              onClose={() => setSetupOpen(false)}
-              onFinished={() => {
-                void setup.finish();
-                setSetupOpen(false);
-              }}
-            />
-          ) : page === "settings" && state.settings ? (
-            <SettingsView
-              appName={state.appName}
-              settings={state.settings}
-              noteModels={state.noteModels}
-              error={state.settingsError}
-              onTheme={(theme) => void setTheme(theme)}
-              onOwnerName={(name) => void setOwnerName(name)}
-              onWebAnswers={(on) => void setWebAnswers(on)}
-              onNoteModel={(model) => void setNoteModel(model)}
-              onLoadModels={loadNoteModels}
-              onOpenFolder={openDataFolder}
-              setupRun={setup.state.run && setup.state.run.state !== "done" ? setup.state.run : null}
-              onOpenSetup={openSetup}
-              onClose={closeSettings}
-            />
-          ) : detail ? (
-            <MeetingView
-              key={detail.meeting.id}
-              detail={detail}
-              isLive={isLive}
-              noteStatus={state.noteStatus[detail.meeting.id]}
-              hints={state.hints[detail.meeting.id]}
-              canWrite={canWrite}
-              notes={padLines(state.notes[detail.meeting.id], detail.notes)}
-              notesFailed={state.notesSaveFailed[detail.meeting.id] === true}
-              onWrite={() => void writeNote(detail.meeting.id)}
-              onSetUp={noModel ? openSetup : undefined}
-              onRename={(title) => rename(detail.meeting.id, title)}
-              onAsk={(text) => ask(detail.meeting.id, text)}
-              onPrepareAsk={() => prepareAsk(detail.meeting.id)}
-              onItemStatus={(itemId, status) => void setItemStatus(itemId, status)}
-              onNotes={(lines) => editNotes(detail.meeting.id, lines)}
-              people={people}
-              onSetPerson={(name) => setMeetingPerson(detail.meeting.id, name)}
-              onRenamePerson={renamePerson}
-              onRemovePerson={removePerson}
-              openAt={opened?.meetingId === detail.meeting.id ? opened.utteranceId : null}
-              focusTab={opened?.meetingId === detail.meeting.id}
-              noteWriting={writingIds.length > 0}
-            />
-          ) : state.ready && state.meetings.length === 0 ? (
-            <Welcome ref={greeting} name={state.settings?.owner_name ?? ""} />
-          ) : state.ready ? (
-            <p className="px-[var(--gutter)] pt-[30px] text-muted">{strings.selectMeeting}</p>
-          ) : null}
+        <main ref={main} className="flex min-h-0 min-w-0 flex-col">
+          <div className="min-h-0 flex-1">
+            {page === "assistant" ? (
+              <AssistantView
+                assistant={assistant}
+                talk={talk}
+                talkElsewhere={talkElsewhere}
+                promises={promises}
+                promisesUnread={promisesUnread}
+                onStatus={(itemId, status) => void setItemStatus(itemId, status)}
+                onOpenMeeting={openMeeting}
+                onWriteNote={async (chatId) => {
+                  const meetingId = await writeChatNote(chatId);
+                  if (meetingId) openMeeting(meetingId);
+                  return meetingId !== null;
+                }}
+                onSetUp={noModel ? openSetup : undefined}
+                ollamaApp={state.settings?.ollama_app === true}
+                webAnswers={state.settings?.web_answers}
+              />
+            ) : page === "documents" ? (
+              <DocumentsView docs={documents} />
+            ) : page === "promises" ? (
+              <PromisesView
+                promises={promises}
+                setAside={promisesSetAside}
+                unread={promisesUnread}
+                onStatus={(itemId, status) => void setItemStatus(itemId, status)}
+                onOpenMeeting={openMeeting}
+                onOpenChat={openTaskChat}
+                reminded={reminded}
+                onSetUp={noModel ? openSetup : undefined}
+              />
+            ) : page === "settings" && setupOpen ? (
+              <SetupPage
+                setup={setup}
+                firstRun={false}
+                onClose={() => setSetupOpen(false)}
+                onFinished={() => {
+                  void setup.finish();
+                  setSetupOpen(false);
+                }}
+              />
+            ) : page === "settings" && state.settings ? (
+              <SettingsView
+                appName={state.appName}
+                settings={state.settings}
+                noteModels={state.noteModels}
+                error={state.settingsError}
+                onTheme={(theme) => void setTheme(theme)}
+                onOwnerName={(name) => void setOwnerName(name)}
+                onWebAnswers={(on) => void setWebAnswers(on)}
+                onReminders={(change) => void setReminders(change)}
+                onNoteModel={(model) => void setNoteModel(model)}
+                onLoadModels={loadNoteModels}
+                onOpenFolder={openDataFolder}
+                setupRun={setup.state.run && setup.state.run.state !== "done" ? setup.state.run : null}
+                onOpenSetup={openSetup}
+                onClose={closeSettings}
+              />
+            ) : detail ? (
+              <MeetingView
+                key={detail.meeting.id}
+                detail={detail}
+                isLive={isLive}
+                noteStatus={state.noteStatus[detail.meeting.id]}
+                hints={state.hints[detail.meeting.id]}
+                canWrite={canWrite}
+                notes={padLines(state.notes[detail.meeting.id], detail.notes)}
+                notesFailed={state.notesSaveFailed[detail.meeting.id] === true}
+                onWrite={() => void writeNote(detail.meeting.id)}
+                onSetUp={noModel ? openSetup : undefined}
+                onRename={(title) => rename(detail.meeting.id, title)}
+                onAsk={(text) => ask(detail.meeting.id, text)}
+                onPrepareAsk={() => prepareAsk(detail.meeting.id)}
+                onItemStatus={(itemId, status) => void setItemStatus(itemId, status)}
+                onNotes={(lines) => editNotes(detail.meeting.id, lines)}
+                people={people}
+                onSetPerson={(name) => setMeetingPerson(detail.meeting.id, name)}
+                onRenamePerson={renamePerson}
+                onRemovePerson={removePerson}
+                openAt={opened?.meetingId === detail.meeting.id ? opened.utteranceId : null}
+                focusTab={opened?.meetingId === detail.meeting.id}
+                noteWriting={writingIds.length > 0}
+              />
+            ) : state.ready && state.meetings.length === 0 ? (
+              <Welcome ref={greeting} name={state.settings?.owner_name ?? ""} />
+            ) : state.ready ? (
+              <p className="px-[var(--gutter)] pt-[30px] text-muted">{strings.selectMeeting}</p>
+            ) : null}
+          </div>
+          {talk.state && talkElsewhere !== null && page !== "assistant" && (
+            <TalkElsewhere talk={talk} state={talk.state} title={talkElsewhere} next={() => main.current?.querySelector<HTMLElement>("h1")} className="measure-pad w-full pb-6 short:pb-3" />
+          )}
+          {/* always there, so that its first words are read out; the Assistant has its own */}
+          <p aria-live="polite" data-talk-says className="sr-only">
+            {talk.state && talkElsewhere !== null && page !== "assistant" && `${strings.talkStill(talkElsewhere)}. ${talkStateText(talk.state, talk.ending)}`}
+          </p>
         </main>
       </div>
       {welcome && (

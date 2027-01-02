@@ -1,7 +1,7 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { setApiForTests, type AssistantOk } from "@/bridge";
+import { emit, setApiForTests, type AssistantOk } from "@/bridge";
 import { CHAT, TODAY, chatMessage } from "@/test/fakeApi";
 import { QUESTION, WRITING, delta, exchange, field, openAssistant, openChat, updated } from "@/test/assistantPage";
 
@@ -158,4 +158,51 @@ it("the live region says Writing then Answer ready", async () => {
   expect(region).toHaveTextContent("Writing…"); // never the words as they arrive
   updated(chatMessage({ id: "a1", kind: "answer", state: "answered", text: "Reciprocal rank fusion merges rankings." }));
   expect(region).toHaveTextContent("Answer ready");
+});
+
+/** An answer being said: the first six characters of it have begun to sound. */
+const SAID = chatMessage({ id: "a1", state: "streaming", text: "Okay, so who decides?", said: 6, spoken: true, seq: 3 });
+
+it("words not yet spoken are muted, and none once the answer is only shown", async () => {
+  await openChat({ ...WRITING, messages: [QUESTION, SAID] });
+  const answer = exchange(QUESTION.text);
+  expect(within(answer).getByText("so who decides?")).toHaveClass("text-muted");
+  expect(answer).toHaveTextContent("Okay, so who decides?");
+  updated({ ...SAID, said: 21, seq: 4 });
+  expect(answer.querySelector(".answer-fill span.text-muted")).toBeNull();
+  updated({ ...SAID, said: undefined, seq: 5 }); // the voice failed: it is there to be read
+  expect(within(answer).getByText("Okay, so who decides?")).toBeInTheDocument();
+  expect(answer.querySelector(".answer-fill span.text-muted")).toBeNull();
+});
+
+it("a cut answer keeps what was heard, marked as cut off", async () => {
+  await openChat({ ...WRITING, messages: [QUESTION, SAID] });
+  updated(chatMessage({ id: "a1", kind: "answer", state: "cut", text: "Okay,", spoken: true }));
+  const answer = exchange(QUESTION.text);
+  expect(within(answer).getByText("Okay,")).toBeInTheDocument();
+  expect(within(answer).getByText("Cut off")).toBeInTheDocument();
+  expect(within(answer).getByRole("button", { name: "Copy" })).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("Cut off");
+});
+
+it("a skipped answer says so, with nothing to copy, and is not read out as ready", async () => {
+  await openChat({ ...WRITING, messages: [QUESTION, { ...SAID, text: "", said: 0 }] });
+  updated(chatMessage({ id: "a1", kind: "answer", state: "skipped", spoken: true }));
+  const answer = exchange(QUESTION.text);
+  expect(within(answer).getByText("Skipped")).toBeInTheDocument();
+  expect(within(answer).queryByRole("button")).toBeNull();
+  expect(answer).not.toHaveTextContent("General ·");
+  expect(screen.getByRole("status")).toHaveTextContent("Skipped");
+  expect(screen.getByRole("status")).not.toHaveTextContent("Answer ready");
+});
+
+it("an answer that was said is not read out as written or ready", async () => {
+  await openChat({ ...WRITING, messages: [] });
+  act(() => {
+    emit("talk.turn", { chat_id: "c1", question: { ...QUESTION, spoken: true }, answer: { ...SAID, text: "", said: 0, seq: 1 } });
+  });
+  expect(exchange(QUESTION.text)).toBeInTheDocument();
+  expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  updated(chatMessage({ id: "a1", kind: "answer", state: "answered", text: "Okay, so who decides?", spoken: true }));
+  expect(screen.getByRole("status")).toBeEmptyDOMElement();
 });

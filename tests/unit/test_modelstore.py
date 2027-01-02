@@ -2,6 +2,7 @@ import dataclasses
 import errno
 import hashlib
 import io
+import random
 import re
 import tarfile
 import threading
@@ -13,6 +14,7 @@ import pytest
 from evra import modelstore
 from evra.modelstore import (
     CATALOG,
+    POCKET_ID,
     DiskFull,
     DownloadStopped,
     ModelError,
@@ -22,8 +24,10 @@ from evra.modelstore import (
     http_fetch,
     is_ready,
     load_catalog,
+    load_voices,
     missing_mb,
 )
+from evra.setup import catalog as setup_catalog
 
 
 def _sha(data: bytes) -> str:
@@ -77,6 +81,35 @@ def test_archive_is_downloaded_extracted_verified_and_marked(tmp_path: Path) -> 
     assert not list(tmp_path.glob("*.download"))
     ensure_model(spec, tmp_path, fetch)
     assert len(calls) == 1  # second call: nothing to do
+
+
+def test_an_archive_damaged_in_the_middle_is_a_model_error(tmp_path: Path) -> None:
+    """bz2 says only OSError("Invalid data stream"), with no errno."""
+    files = {"a.onnx": random.Random(0).randbytes(2_000_000)}  # several bz2 blocks
+    archive = bytearray(_archive(files))
+    middle = len(archive) // 2
+    archive[middle : middle + 64] = bytes(64)
+    spec = _spec(files, "tar.bz2")
+    with pytest.raises(ModelError, match="checksum"):
+        ensure_model(spec, tmp_path, lambda url, dest: dest.write_bytes(archive))
+    assert not is_ready(spec, tmp_path)
+    assert not list(tmp_path.glob("*.download"))  # so the next try fetches it afresh
+
+
+@pytest.mark.parametrize("code", [errno.ENOSPC, errno.EACCES])
+def test_an_error_with_a_number_while_unpacking_is_left_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    def fail(source: object, out: object, length: int) -> None:
+        raise OSError(code, "no")
+
+    files = {"a.onnx": b"AAA"}
+    monkeypatch.setattr(modelstore.shutil, "copyfileobj", fail)
+    with pytest.raises(OSError) as err:
+        ensure_model(
+            _spec(files, "tar.bz2"), tmp_path, lambda url, dest: dest.write_bytes(_archive(files))
+        )
+    assert err.value.errno == code
 
 
 def test_single_file_model(tmp_path: Path) -> None:
@@ -268,3 +301,42 @@ def test_a_model_already_there_needs_no_download(tmp_path: Path) -> None:
     other = _spec({"other.onnx": b"O"}, None)
     other = ModelSpec(**{**other.__dict__, "id": "o", "size_mb": 7})
     assert missing_mb([spec, other], tmp_path) == 7
+
+
+def test_the_voices_are_the_engine_and_four_clips_in_order() -> None:
+    catalogue = load_voices()
+    assert catalogue.engine.id == POCKET_ID
+    assert catalogue.engine.archive == "tar.bz2"
+    assert len(catalogue.engine.files) == 7
+    assert [(v.id, v.name, v.gain_db) for v in catalogue.voices] == [
+        ("voice-1", "Voice 1", 0.0),
+        ("voice-2", "Voice 2", 4.0),
+        ("voice-3", "Voice 3", 3.8),
+        ("voice-4", "Voice 4", 7.7),
+    ]
+    for voice in catalogue.voices:
+        assert voice.clip.id == voice.id
+        assert voice.clip.archive is None
+        assert len(voice.clip.files) == 1
+        assert voice.clip.url.endswith("/voice-zero/" + voice.clip.files[0].name)
+    assert [s.id for s in catalogue.specs] == [POCKET_ID, *(v.id for v in catalogue.voices)]
+
+
+def test_an_unknown_voice_is_the_first_one() -> None:
+    catalogue = load_voices()
+    assert catalogue.voice("voice-3").id == "voice-3"
+    assert catalogue.voice("gone").id == "voice-1"
+
+
+def test_voices_are_no_part_of_the_models_or_of_first_run_setup() -> None:
+    speech = {"silero-vad", "parakeet-tdt-0.6b-v3-int8"}
+    assert load_catalog().keys() == speech
+    assert {s.id for s in setup_catalog.load().speech} == speech
+
+
+def test_the_voice_engine_unpacks_to_its_listed_files_only(tmp_path: Path) -> None:
+    files = {"encoder.onnx": b"E", "vocab.json": b"{}"}
+    spec = _spec(files, "tar.bz2")
+    archive = _archive({**files, "model-dir/test_wavs/a.wav": b"sample"})
+    target = ensure_model(spec, tmp_path, lambda url, dest: dest.write_bytes(archive))
+    assert sorted(p.name for p in target.iterdir()) == [".verified", "encoder.onnx", "vocab.json"]
