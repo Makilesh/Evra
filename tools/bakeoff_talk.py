@@ -8,7 +8,8 @@ real talk in real time, with the real recogniser, AI model and voice, and a play
 replies: the last loud sound of the owner's turn to Evra's first (wanted: median at most 2 s,
 worst at most 3 s), then a press of Skip to the last sound (at most 0.2 s). Every fifth reply is
 heard to its end, for the pauses between its pieces. pauses: turns with a pause of 0.5 to 1.2 s
-in the middle; one is cut short when Evra speaks before the owner's last words can have counted (at most 2 of 20).
+in the middle; one is cut short when Evra speaks before the owner's last words can have counted
+(at most 2 of 20).
 
 No microphone and no speaker is opened, so what those add is not in the numbers. The models come
 from this copy's `.data`; the chat is made up, unsaved, and its empty database is in `private/`.
