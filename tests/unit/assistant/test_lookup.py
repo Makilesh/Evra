@@ -43,6 +43,8 @@ def chat(*turns: tuple[str, str, str]) -> list[Message]:
 
 MEETING = ("meetings", "What did we agree?", "Zorblatt Ltd pays 41,500 by March. The rent is up.")
 
+NEW = MemoryChats().create(mode="general", title="t")
+
 
 def look(
     plans: list[str], messages: list[Message], question: str, *, web: Any = None, **summaries: str
@@ -69,7 +71,7 @@ def look(
 def test_a_my_meetings_answer_is_never_read_by_the_writer_of_the_search() -> None:
     _, provider, _ = look([web_plan()], chat(MEETING), "Who are they?")
     assert "Zorblatt" not in str(provider.calls) and FROM_MEETINGS in str(provider.calls)
-    assert [turn.answer for turn in conversation(chat(MEETING))] == [FROM_MEETINGS]
+    assert [turn.answer for turn in conversation(chat(MEETING), NEW)] == [FROM_MEETINGS]
 
 
 def test_a_name_or_number_only_from_the_meetings_is_never_searched_for() -> None:
@@ -295,7 +297,7 @@ def test_a_chat_continued_after_its_meeting_was_deleted_keeps_its_words_private(
 def test_an_answer_that_may_repeat_the_meetings_is_not_read_by_the_writer_of_searches() -> None:
     again = ("general", "So remind me why?", "The supplier went insolvent, owing forty thousand.")
     before = ("general", "What is an okapi?", "A giraffe.")
-    answers = [turn.answer for turn in conversation(chat(before, MEETING, again))]
+    answers = [turn.answer for turn in conversation(chat(before, MEETING, again), NEW)]
     assert answers == ["A giraffe.", FROM_MEETINGS, AFTER_MEETINGS]
 
 
@@ -312,3 +314,21 @@ def test_a_number_from_the_meetings_is_known_however_it_is_written(query: str, h
     looking, _, _ = look([web_plan(wikipedia=[query])] * 2, chat(told), "Look that up")
     looking.search()
     assert looking.held_back is held
+
+
+def test_a_web_answer_after_the_meetings_is_read_by_its_titles_only() -> None:
+    messages = chat(MEETING, ("general", "And the news?", "Your supplier went insolvent."))
+    sourced = {"sources": [{"title": "Insolvency"}]}
+    messages[-1] = dataclasses.replace(messages[-1], answer=sourced)
+    assert conversation(messages, NEW)[-1].answer == "(answered from the web: Insolvency)"
+
+
+def test_a_continued_chat_still_keeps_later_answers_from_the_writer_of_searches() -> None:
+    nameless = ("meetings", "What happened?", "the supplier went insolvent")
+    again = ("general", "Why again?", "The supplier went insolvent.")
+    for carried in (carried_private(chat(nameless), NEW), "(meetings)"):
+        summaries = {**NEW.summaries, "private": Summary(carried)}
+        continued = dataclasses.replace(NEW, summaries=summaries)  # type: ignore[arg-type]
+        assert conversation(chat(again), continued)[0].answer == AFTER_MEETINGS
+        assert "(meetings)" in carried_private([], continued)  # and the next one
+    assert carried_private(chat(again), NEW) == ""

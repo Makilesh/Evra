@@ -27,6 +27,8 @@ log = structlog.get_logger(__name__)
 MOST: Final = 2  # searches for one answer
 FROM_MEETINGS: Final = "(answered from the owner's meetings)"
 AFTER_MEETINGS: Final = "(an answer that may repeat the owner's meetings)"
+# In a continued chat's `private` words: the chat before used the meetings. No word can equal it
+USED_MEETINGS: Final = "(meetings)"
 CHOSE_IN_MEETINGS: Final = "(a choice made in My meetings)"
 CHOSEN: Final = "choice"  # the `kind` of a question worded by code, not by the owner
 _LETTERS = re.compile(r"[^\W\d_]+")
@@ -101,18 +103,29 @@ def _gives_away(text: str, private: set[str], known: set[str]) -> bool:
     return False
 
 
-def conversation(messages: Sequence[Message]) -> list[Turn]:
-    """The chat as the writer of a search reads it: no My meetings answer is in it. Nor is an
-    answer after one that used no web source, since it may put the meetings in words that code
-    can't compare; nor any after one that went with its meeting."""
-    chosen, gone, told = _chosen(messages), False, False
+def _used_meetings(messages: Sequence[Message], chat: Chat) -> bool:
+    """Whether this chat, or one it was continued from, holds anything of the meetings."""
+    carried = [
+        chat.summaries[kind].text for kind in ("meetings", "private") if kind in chat.summaries
+    ]
+    return any(text.strip() for text in carried) or any(
+        m.role != "user" and (m.mode == "meetings" or m.state == "removed") for m in messages
+    )
+
+
+def conversation(messages: Sequence[Message], chat: Chat) -> list[Turn]:
+    """The chat as the writer of a search reads it: no My meetings answer is in it. Nor is the
+    text of any answer after one, also in a chat continued from one that used them: it may put the
+    meetings in words that code can't compare. Of one from the web, the sources' titles stay."""
+    chosen, gone, told = _chosen(messages), False, _used_meetings((), chat)
     turns: list[Turn] = []
     for question, final in answered_questions(messages, -1):
         gone = gone or final.state == "removed"
         if final.mode == "meetings" or gone:
             answer, told = FROM_MEETINGS, True
-        elif told and not (final.answer or {}).get("sources"):
-            answer = AFTER_MEETINGS
+        elif told:
+            titles = [str(s.get("title", "")) for s in (final.answer or {}).get("sources") or []]
+            answer = f"(answered from the web: {'; '.join(titles)})" if titles else AFTER_MEETINGS
         else:
             answer = answer_text(final).strip() or NOT_HEARD
         asked = CHOSE_IN_MEETINGS if question.text in chosen else question.text
@@ -158,7 +171,10 @@ def _in_the_open(messages: Sequence[Message]) -> set[str]:
 
 def carried_private(messages: Sequence[Message], chat: Chat) -> str:
     """The words a chat continued from this one must keep off the web: its `private` summary."""
-    return " ".join(sorted(_from_meetings(messages, chat) - _in_the_open(messages)))
+    words = _from_meetings(messages, chat) - _in_the_open(messages)
+    if _used_meetings(messages, chat):
+        words.add(USED_MEETINGS)
+    return " ".join(sorted(words))
 
 
 class Lookup:
@@ -184,7 +200,7 @@ class Lookup:
         self._now = now
         self._cancel = cancel
         self._on_stage = on_stage
-        self._turns = conversation(messages)
+        self._turns = conversation(messages, chat)
         self._links = _said(messages)
         self._private = _from_meetings(messages, chat)
         self._open = _in_the_open(messages) | _folded([long_date(now.date())])

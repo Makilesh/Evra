@@ -290,7 +290,7 @@ def test_continue_chat_carries_each_answer_to_who_may_read_it(h: Harness) -> Non
     assert kept == {
         "meetings": Summary(f"Old meetings.\n\n{promised}"),
         "whole": Summary(f"Old talk.\n\n{promised}"),
-        "private": Summary("old"),
+        "private": Summary("(meetings) old"),  # marked: it used the meetings
     }
 
 

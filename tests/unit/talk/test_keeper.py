@@ -117,7 +117,7 @@ def test_a_lookup_keeps_the_words_said_and_the_points_found(rig: Rig, state: Any
         chat = ChatStore(conn).get(rig.chat)
         private = carried_private(rig.rows(), chat)
         assert "zorblatt" in private and "41500" in private
-        assert "Zorblatt" not in str(conversation(rig.rows()))
+        assert "Zorblatt" not in str(conversation(rig.rows(), chat))
 
 
 def test_finding_nothing_leaves_the_typed_plan_its_last_list(rig: Rig) -> None:
