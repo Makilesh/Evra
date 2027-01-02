@@ -61,6 +61,7 @@ from evra.talk.messages import (
     Store,
     Stored,
     StoreResult,
+    Switched,
     Tell,
     TellLevel,
     Think,
@@ -253,6 +254,9 @@ class Conversation:
                 self._skip()
             case Skip():
                 self._skip()
+            case Switched():
+                if self.state != "ended":
+                    self._tell()
             case End(why):
                 self._end(why)
             case Tick():

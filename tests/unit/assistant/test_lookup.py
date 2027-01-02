@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from evra.assistant.lookup import (
+    AFTER_MEETINGS,
     CHOSEN,
     FROM_MEETINGS,
     Lookup,
@@ -289,3 +290,25 @@ def test_a_chat_continued_after_its_meeting_was_deleted_keeps_its_words_private(
     private = carried_private(first, MemoryChats().create(mode="general", title="t"))
     _, _, web = look([web_plan(wikipedia=["Zorblatt"])], [], "Who are they?", private=private)
     assert web.plans == []
+
+
+def test_an_answer_that_may_repeat_the_meetings_is_not_read_by_the_writer_of_searches() -> None:
+    again = ("general", "So remind me why?", "The supplier went insolvent, owing forty thousand.")
+    before = ("general", "What is an okapi?", "A giraffe.")
+    answers = [turn.answer for turn in conversation(chat(before, MEETING, again))]
+    assert answers == ["A giraffe.", FROM_MEETINGS, AFTER_MEETINGS]
+
+
+@pytest.mark.parametrize(
+    ("query", "held"),
+    [
+        ("forty-one thousand five hundred rent", True),
+        ("41.5k rent", True),
+        ("Let It Be album", False),
+    ],
+)
+def test_a_number_from_the_meetings_is_known_however_it_is_written(query: str, held: bool) -> None:
+    told = ("meetings", "What did we agree?", "Let me look. Zorblatt pays 41,500.")
+    looking, _, _ = look([web_plan(wikipedia=[query])] * 2, chat(told), "Look that up")
+    looking.search()
+    assert looking.held_back is held

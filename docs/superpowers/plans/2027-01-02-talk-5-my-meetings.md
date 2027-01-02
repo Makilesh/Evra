@@ -19,8 +19,8 @@
 - No meetings at all; Ollama gone in the middle.
 
 ## Tasks
-- [ ] 1. The marker with a question after it; A27's line and notes for My meetings.
-- [ ] 2. The lookup and its spoken words (`talk/look.py`, A28), and what is stored.
-- [ ] 3. The switch in a talk, and where a talk starts.
-- [ ] 4. The strip, the switch, and a spoken answer with its points in the thread.
-- [ ] 5. Measured; reviewed by a fresh reader; records.
+- [x] 1. The marker with a question after it; A27's line and notes for My meetings.
+- [x] 2. The lookup and its spoken words (`talk/look.py`, A28), and what is stored.
+- [x] 3. The switch in a talk, and where a talk starts.
+- [x] 4. The strip, the switch, and a spoken answer with its points in the thread.
+- [x] 5. Measured; reviewed by a fresh reader; records.

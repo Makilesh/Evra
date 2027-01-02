@@ -17,6 +17,7 @@ import structlog
 from evra.assistant.compose import NOT_HEARD, Turn, answer_text, answered_questions, long_date
 from evra.llm.cancel import Cancel
 from evra.llm.provider import ChatResult, LlmProvider
+from evra.notes.validate import claim_numbers
 from evra.store.chats import Chat, Message, Summary
 from evra.web.gather import Source, WebSources
 from evra.web.plan import WebPlan, plan_web
@@ -25,6 +26,7 @@ log = structlog.get_logger(__name__)
 
 MOST: Final = 2  # searches for one answer
 FROM_MEETINGS: Final = "(answered from the owner's meetings)"
+AFTER_MEETINGS: Final = "(an answer that may repeat the owner's meetings)"
 CHOSE_IN_MEETINGS: Final = "(a choice made in My meetings)"
 CHOSEN: Final = "choice"  # the `kind` of a question worded by code, not by the owner
 _LETTERS = re.compile(r"[^\W\d_]+")
@@ -39,7 +41,7 @@ _COMMON = frozenset(
         "each for from had has have he her his how i if in is it its my no not nobody none "
         "nothing of on one or our she so some that the their them then there these they this "
         "those to two last next only catch was we were what "
-        "when where which who why with would yes yet you your ",
+        "when where which who why with would yes yet you your let look me something ",
     )
 )
 
@@ -62,15 +64,16 @@ def _numbers(text: str) -> list[set[str]]:
 def _folded(texts: Iterable[str]) -> set[str]:
     """Casefolded: every word, and every number's forms."""
     plain = _plain("\n".join(texts))
-    return {word.casefold() for word in _names(plain)}.union(*_numbers(plain))
+    words = {word.casefold() for word in _names(plain)}
+    return words.union(claim_numbers(plain), *_numbers(plain))
 
 
 def names_and_numbers(text: str) -> set[str]:
     """Casefolded: every word with a capital or in a script without small letters, and every
-    number's forms."""
+    number's forms, those in words too ("forty thousand")."""
     plain = _plain(text)
     names = {word.casefold() for word in _names(plain) if not word.islower()}
-    return (names - _COMMON).union(*_numbers(plain))
+    return (names - _COMMON).union(claim_numbers(plain), *_numbers(plain))
 
 
 def _in_a_row(numbers: Iterable[str]) -> set[str]:
@@ -81,7 +84,7 @@ def _in_a_row(numbers: Iterable[str]) -> set[str]:
 def _gives_away(text: str, private: set[str], known: set[str]) -> bool:
     """Whether `text` holds one of the `private` words or numbers that is not `known`."""
     plain, secret = _plain(text), private - known
-    if {word.casefold() for word in _names(plain)} & secret:
+    if ({word.casefold() for word in _names(plain)} | claim_numbers(plain)) & secret:
         return True
     telling = _in_a_row(n for n in secret if n.isdigit())
     telling -= _in_a_row(n for n in known if n.isdigit())
@@ -100,13 +103,16 @@ def _gives_away(text: str, private: set[str], known: set[str]) -> bool:
 
 def conversation(messages: Sequence[Message]) -> list[Turn]:
     """The chat as the writer of a search reads it: no My meetings answer is in it. Nor is an
-    answer after one that went with its meeting: it may repeat what can't be compared any more."""
-    chosen, gone = _chosen(messages), False
+    answer after one that used no web source, since it may put the meetings in words that code
+    can't compare; nor any after one that went with its meeting."""
+    chosen, gone, told = _chosen(messages), False, False
     turns: list[Turn] = []
     for question, final in answered_questions(messages, -1):
         gone = gone or final.state == "removed"
         if final.mode == "meetings" or gone:
-            answer = FROM_MEETINGS
+            answer, told = FROM_MEETINGS, True
+        elif told and not (final.answer or {}).get("sources"):
+            answer = AFTER_MEETINGS
         else:
             answer = answer_text(final).strip() or NOT_HEARD
         asked = CHOSE_IN_MEETINGS if question.text in chosen else question.text

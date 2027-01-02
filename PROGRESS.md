@@ -2,6 +2,12 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2027-01-02 - Talk in My meetings, part 5 of Talk (branch `solo-mode`, not merged)
+
+- **Built** (plan `docs/superpowers/plans/2027-01-02-talk-5-my-meetings.md`): in My meetings Evra says "Let me look.", looks the question up as a typed one is, and says only what was found. The points, with their meetings, are in the chat under the words said. The strip's switch works during a talk, and Settings decides which side a talk starts in.
+- **Measured** (gemma4:12b, 20 turns on the made-up meetings, `tools/bakeoff_look.py`, three runs): all 10 that need the meetings looked up and none of the other 10; the right fact said 10 of 10 times. "Let me look." after 1.0 s, the answer after 8.3, 7.3 and 7.3 s median and 12.9 s at worst (wanted: 8 s median, so one run missed it slightly).
+- **Reviewed** by a fresh reader: 14 findings, 13 fixed and one in BACKLOG (deleting a meeting, which Evra can't do yet). The two worst: Evra could have confirmed a name or number that only the question held, and, back in General, a web search could have been written from an answer that repeated a meeting.
+
 ## 2027-01-02 - Tasks and reminders in typed chats, part 4 of Talk (branch `solo-mode`, not merged)
 
 - **Built** (plan `docs/superpowers/plans/2027-01-02-talk-4-tasks.md`): a task or promise said in a typed chat goes to Promises, shown under the turn with Change and Undo. "Remind me" is answered with the time Evra set. Each reminder is one Windows notification, held while recording or talking. Closing the window keeps Evra by the clock while one waits, and only one copy runs. Settings has a Reminders row. Migration 0009.

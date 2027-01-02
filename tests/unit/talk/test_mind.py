@@ -433,3 +433,31 @@ def test_a_plain_answer_with_no_lookup_is_said_whole(
 ) -> None:
     in_meetings(rig, monkeypatch, [reply])
     assert said(rig, "Explain what a feature flag is.")[0].text == reply
+
+
+def test_points_are_said_as_they_are_when_the_words_for_them_fail(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def down() -> Any:
+        yield ChatChunk("The launch")
+        raise LlmUnavailable("down")
+
+    in_meetings(rig, monkeypatch, ["[look] When is it?", down()], answer=POINTS)
+    result, _, _ = said(rig, "When is the launch?")
+    assert result.text.endswith("14 October. The press hears first.") and result.looked
+
+
+def test_what_happened_is_never_told_from_what_the_model_knows(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    in_meetings(rig, monkeypatch, ["[look]", "Priya promised 90,000."], kind="general")
+    result, _, _ = said(rig, "What did Priya promise?")
+    assert result.text == "Let me look. I couldn't find that in your meetings."
+
+
+def test_a_blank_reply_to_a_plain_question_is_looked_up(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, asked = in_meetings(rig, monkeypatch, ["", "[look: When is it?]", "Later."], answer=POINTS)
+    said(rig, "When is the launch?")
+    assert asked == ["When is it?"]

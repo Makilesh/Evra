@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from evra.assistant.compose import history_turns
 from evra.assistant.lookup import carried_private, conversation
 from evra.assistant.reply import Outcome
 from evra.store.chats import ChatStore, Message
@@ -117,3 +118,16 @@ def test_a_lookup_keeps_the_words_said_and_the_points_found(rig: Rig, state: Any
         private = carried_private(rig.rows(), chat)
         assert "zorblatt" in private and "41500" in private
         assert "Zorblatt" not in str(conversation(rig.rows()))
+
+
+def test_finding_nothing_leaves_the_typed_plan_its_last_list(rig: Rig) -> None:
+    nothing = Outcome(
+        state="not_found", kind="topic", text="", answer={"points": []}, coverage=None,
+        action=None, reason=None, meeting_ids=(), model="m", prompt_version="",
+        tokens_in=1, tokens_out=1, cached_tokens=0, seconds=0.1, dropped=0,
+    )  # fmt: skip
+    rig.keeper.store(Store(1, "Who pays?", 900))
+    words = "Let me look. I couldn't find that in your meetings."
+    result = PartnerResult(words, 1, 1, 0.1, False, looked=nothing)
+    rig.keeper.finish(Finish(1, "answered", words, result=result, spoken_ms=900))
+    assert history_turns(rig.rows(), mode="meetings", after=-1) == []

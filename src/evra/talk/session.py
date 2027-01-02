@@ -242,13 +242,7 @@ class TalkSession:
 
     def switched(self) -> None:
         """The switch was moved: the next answer goes by it, and the window hears."""
-
-        def tell() -> None:
-            if not self._is_over:
-                self._state = {**self._state, "mode": self._parts.mode()}
-                self._parts.emit("talk.state", self._state)
-
-        self._pen.do(tell)
+        self._post(c.Switched())
 
     def skip(self) -> bool:
         return self._post(c.Skip())

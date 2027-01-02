@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from evra.talk.look import asked_back, holds, list_said
+from evra.talk.look import asked_back, asks_about_meetings, holds, list_said
 
 POINT = "Priya will send the quote for 41,500 by Friday, 20 November."
 
@@ -13,17 +13,40 @@ POINT = "Priya will send the quote for 41,500 by Friday, 20 November."
     ("spoken", "held"),
     [
         ("Priya's sending the quote by Friday.", True),
-        ("She'll send it by Friday, 20 November. It's for 41,500.", True),
-        ("Apparently I'd say that's settled.", True),
-        ("Arjun will send it.", False),  # known, and not in the points
+        ("They'll send it by Friday, 20 November. It's for 41,500.", True),
+        ("Apparently that's for forty-one thousand five hundred.", True),
+        ("Arjun will send it.", False),  # the first word too
         ("It goes to Arjun.", False),
+        ("Monday is the date.", False),
         ("It's for 45,000.", False),
         ("It's due in twelve days.", False),
+        ("It comes tomorrow.", False),
+        ("Priya won't send the quote.", False),
         ("They agreed it with Zorblatt.", False),
     ],
 )
 def test_what_is_said_rests_on_the_points(spoken: str, held: bool) -> None:
-    assert holds(spoken, [POINT], "What did she promise?", ["Priya Nair", "Arjun"]) is held
+    assert holds(spoken, [POINT]) is held
+
+
+@pytest.mark.parametrize(
+    ("said", "asks"),
+    [
+        ("Did Priya promise the deck by Friday", True),  # the recogniser gave no "?"
+        ("Who promised the deck", True),
+        ("What was decided last week", True),
+        ("Has Priya sent the deck", True),
+        ("Maybe a silly one, but what did Priya promise?", True),
+        ("What did Priya promise me, you know?", True),
+        ("Should I tell Priya?", False),
+        ("What would you do about Priya?", False),
+        ("What if Priya leaves?", False),
+        ("Priya is on my mind.", False),
+        ("How long did the outage last?", False),  # the model's to ask for
+    ],
+)
+def test_a_question_about_what_happened_is_known_by_code(said: str, asks: bool) -> None:
+    assert asks_about_meetings(said, ["Priya Nair"]) is asks
 
 
 def entry(count: int, *lines: str, what: str = "promises") -> dict[str, Any]:

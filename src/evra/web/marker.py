@@ -20,6 +20,8 @@ class Opening:
         self._mark, self._longest = mark, len(mark) + 1  # with the character after it
         # not a link, "[web](https://...)"
         self._pattern = re.compile(rf"\s*{re.escape(mark)}(?!\()", re.IGNORECASE)
+        if question:  # also "[look: the question]"
+            self._pattern = re.compile(rf"\s*{re.escape(mark[:-1])}(?:\]|[:\s])", re.IGNORECASE)
         self._question = question
         self.rest = ""
         self.asked = self.marked = False

@@ -30,6 +30,7 @@ Evra: local-first Windows meeting-notes app (Python app process + model workers 
 - Make the assistant's test meetings: `uv run python tools/make_assistant_fixture.py gemma4:12b [--only m3 m5]` (needs Ollama)
 - Assistant bake-off: `uv run python tools/bakeoff_assistant.py gemma4:12b [--plans [--documents]] [--questions] [--show]` (needs Ollama) · `uv run python tools/bakeoff_assistant.py --check` (no Ollama)
 - Talk, timed from end to end: `uv run python tools/bakeoff_talk.py [--only replies] [--turns 5] [--show]` (needs Ollama and the speech models; no microphone or speaker; run nothing heavy beside it)
+- Talk in My meetings: `uv run python tools/bakeoff_look.py gemma4:12b [--runs 3] [--show]` (needs Ollama)
 - Tasks bake-off: `uv run python tools/bakeoff_tasks.py gemma4:12b [--fresh] [--show]` (needs Ollama)
 - Web answers bake-off: `uv run python tools/bakeoff_web.py --models gemma4:12b qwen3.5:9b [--answers | --follow-ups | --talk] [--show]` (needs Ollama; `--answers` and `--talk` also need the internet)
 

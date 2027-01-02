@@ -133,6 +133,7 @@ class Keeper:
                     "answer": looked.answer,
                     "coverage": looked.coverage,
                     "dropped": looked.dropped,
+                    "reason": end.reason or looked.reason,
                     "meeting_ids": looked.meeting_ids,
                 }
 

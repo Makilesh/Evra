@@ -257,7 +257,7 @@ def reply(
         asked = asked or asks_for_an_answer(said)  # Gemma wrote nothing, as it does now and then
     result = PartnerResult(
         "".join(written), tokens_in, tokens_out, time.perf_counter() - started, cut, asked,
-        " ".join(opening.rest.split()),
+        " ".join(opening.rest.split()).strip("`*] "),
     )  # fmt: skip
     log.info(
         "partner_replied",

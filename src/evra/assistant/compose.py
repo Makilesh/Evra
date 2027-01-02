@@ -234,6 +234,10 @@ def history_turns(messages: Sequence[Message], *, mode: ChatMode, after: int) ->
     return [turn for turn, _ in positioned_turns(messages, mode=mode, after=after)]
 
 
+def _found_nothing(message: Message) -> bool:
+    return (message.answer or {}).get("points") == [] and message.kind in ("topic", "detail")
+
+
 def positioned_turns(
     messages: Sequence[Message], *, mode: ChatMode, after: int
 ) -> list[tuple[Turn, int]]:
@@ -243,6 +247,8 @@ def positioned_turns(
     for question, final in answered_questions(messages, after):
         if mode == "meetings" and final.mode == "general":
             continue
+        if mode == "meetings" and final.spoken_ms is not None and _found_nothing(final):
+            continue  # a talk stores the words it said of it
         if final.state in _KEPT_STATES or (mode == "general" and final.state == "cut"):
             turns.append((Turn(question.text, answer_text(final)), final.position))
         elif mode == "general" and final.state == "skipped":

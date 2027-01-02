@@ -7,20 +7,20 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
 import structlog
 
 from evra.assistant.compose import LIST_NOUNS, long_date
-from evra.assistant.general import GENERAL_SAMPLING
+from evra.assistant.general import GENERAL_SAMPLING, sounds_like_meetings
 from evra.assistant.lookup import names_and_numbers
 from evra.assistant.reply import Outcome
 from evra.constants import APP_NAME
 from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_part
-from evra.llm.provider import ChatMessage, LlmProvider
+from evra.llm.provider import ChatChunk, ChatMessage, LlmCancelled, LlmError, LlmProvider
 from evra.notes.context import as_data
 from evra.notes.validate import claim_numbers
 from evra.tasks.when import read_iso
@@ -46,6 +46,23 @@ _ASKS: Final = {
 _WHEN: Final = {"this_week": "this week", "last_week": "last week", "this_month": "this month"}
 _ASK_ON = "End with one short question, only if it moves their thinking on."
 _NO_QUESTION = "They asked you for this: end with a statement. No question."
+_BEGAN = (
+    r"(?:(?:did|has|have|had|was|were|who(?:'s)?|which)"
+    r"|(?:what|when|where|how(?: (?:many|much|long|often))?)"
+    r"(?:'s|(?: \w+){0,2}? (?:did|was|were|has|have|had|is|are|does|do)))\b"
+)
+_FACT = re.compile(
+    rf"(?:(?:and|so|but|ok|okay|hey|well|um|uh)[\s,]+)*(?:{_BEGAN}|(?:remind|tell) me\b)",
+    re.IGNORECASE,
+)
+_FACT_ASKED = re.compile(
+    rf"\b{_BEGAN}|\b(?:promised|agreed|decided|said|told|mentioned|owes?)\b", re.IGNORECASE
+)
+_ADVICE = re.compile(
+    r"\b(?:should|shall|would|could|might|can|do|am) (?:i|we)\b|\bwould you\b|\bwhat if\b"
+    r"|\bdo you think\b|\b(?:draft|suggest|recommend|write)\b",
+    re.IGNORECASE,
+)
 # The start of a reply that owns up to not knowing, in place of asking for the lookup
 _OWNS_UP = re.compile(
     r"\s*(?:(?:sorry|hmm|well|honestly)\W+)?(?:but\s+)?i(?:['\u2019]m not sure|(?: am)? not sure"
@@ -54,7 +71,18 @@ _OWNS_UP = re.compile(
     re.IGNORECASE,
 )
 OWNS_UP_IN: Final = 40  # characters within which it shows
-_I = re.compile(r"\bI['\u2019](?:m|ll|d|ve)\b")
+# What Evra's wording adds to a word: "Priya's", "they've", "didn't"
+_ENDING = re.compile(r"(?:['\u2019](?:s|m|ll|d|ve|re)|n['\u2019]t)\b", re.IGNORECASE)
+_NOT = re.compile(r"\b(?:not|never|no|nobody|nothing|none|cannot)\b|n['\u2019]t\b", re.IGNORECASE)
+_RELATIVE = frozenset(["today", "tonight", "tomorrow", "yesterday", "next", "last", "ago"])
+# Ordinary words that begin a spoken sentence. One that is missing costs only the smoother words.
+_STARTERS = frozenset(
+    re.findall(
+        r"\w+",
+        "apparently looks sounds seems sure right okay well yeah meanwhile everyone someone people "
+        "here overall plus still though while until since because during every any most",
+    )
+)
 _SENTENCE = re.compile(r"(?<=[.?!])\s+")
 _ISO = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
@@ -65,6 +93,18 @@ class Said:
     tokens_in: int = 0
     tokens_out: int = 0
     seconds: float = 0.0
+
+
+def asks_about_meetings(said: str, people: Sequence[str]) -> bool:
+    """Whether the owner asks for something that happened with the people or in the meetings they
+    name, in one of their last two sentences. Not for advice: that is the partner's own."""
+    if not sounds_like_meetings(said, people):
+        return False
+    return any(
+        not _ADVICE.search(sentence)
+        and (_FACT.match(sentence) or (sentence.endswith("?") and _FACT_ASKED.search(sentence)))
+        for sentence in _SENTENCE.split(said.replace("\u2019", "'").strip())[-2:]
+    )
 
 
 def owns_up(text: str) -> bool:
@@ -114,20 +154,28 @@ def asked_back(answer: Mapping[str, Any]) -> str:
     return f"{asks}: {_joined(names)}?" if names else f"{asks}?"
 
 
-def holds(spoken: str, points: Sequence[str], known: str, people: Sequence[str]) -> bool:
-    """Whether every name and number said is in the points or in what the owner asked. A sentence's
-    first word has a capital anyway, so it counts only when it names someone Evra knows."""
-    source = "\n".join([*points, known])
-    plain = _I.sub("I", spoken)
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[^\W\d_]+", text.casefold()))
+
+
+def holds(spoken: str, points: Sequence[str]) -> bool:
+    """Whether every name, number, day and "not" that is said is in the points. What the owner
+    asked doesn't count: a question can be wrong. A sentence's first word has a capital anyway, so
+    it may be in the points in any case, or one of _STARTERS."""
+    source = _ENDING.sub("", "\n".join(points))
     inside, first = [], []
-    for sentence in _SENTENCE.split(plain):
+    for sentence in _SENTENCE.split(_ENDING.sub("", spoken)):
         head, _, rest = sentence.strip().partition(" ")
         first.append(head)
         inside.append(rest)
-    knows = names_and_numbers(source)
-    named = {word for person in people for word in names_and_numbers(person)}
-    said = names_and_numbers("\n".join(inside)) | (names_and_numbers(" . ".join(first)) & named)
-    return said <= knows and claim_numbers(spoken) <= claim_numbers(source)
+    there = _words(source)
+    return (
+        names_and_numbers("\n".join(inside)) <= names_and_numbers(source)
+        and names_and_numbers(" . ".join(first)) <= names_and_numbers(source) | there | _STARTERS
+        and claim_numbers(spoken) <= claim_numbers("\n".join(points))
+        and _words(spoken) & _RELATIVE <= there
+        and (_NOT.search(spoken) is None or _NOT.search("\n".join(points)) is not None)
+    )
 
 
 def points_said(
@@ -137,12 +185,11 @@ def points_said(
     points: Sequence[str],
     question: str,
     plainly_asked: bool,
-    people: Sequence[str],
     cancel: Cancel,
 ) -> Said:
     """The points in one or two spoken sentences; the first of them as they are when what the
-    model wrote names anything they don't. One short point that answers a plain question is said
-    as it is. LlmErrors pass through."""
+    model wrote names anything they don't, or it could not write. One short point that answers a
+    plain question is said as it is. LlmCancelled passes through."""
     if plainly_asked and len(points) == 1 and len(points[0]) <= SHORT:
         return Said(f"{points[0].rstrip(' .')}.")
     found = "\n".join(f"- {as_data(point)}" for point in points)
@@ -153,26 +200,32 @@ def points_said(
     written: list[str] = []
     tokens_in = tokens_out = 0
     cut, started = False, time.perf_counter()
-    stream = provider.chat_stream(
-        model,
-        [ChatMessage("system", system), ChatMessage("user", asked)],
-        sampling=GENERAL_SAMPLING,
-        think=False,
-        max_output_tokens=SAY_TOKENS,
-        cancel=cancel,
-    )
+    stream: Iterator[ChatChunk] | None = None
     try:
+        stream = provider.chat_stream(
+            model,
+            [ChatMessage("system", system), ChatMessage("user", asked)],
+            sampling=GENERAL_SAMPLING,
+            think=False,
+            max_output_tokens=SAY_TOKENS,
+            cancel=cancel,
+        )
         for chunk in stream:
             written.append(chunk.text)
             cut = cut or chunk.truncated
             if chunk.done:
                 tokens_in, tokens_out = chunk.tokens_in, chunk.tokens_out
+    except LlmCancelled:
+        raise
+    except LlmError as e:  # what was found is checked already
+        log.warning("talk_points_failed", kind=type(e).__name__)
+        written = []
     finally:
         close = getattr(stream, "close", None)  # a reader that quits early must free Ollama
         if close is not None:
             close()
     text = " ".join("".join(written).split())
-    held = bool(text) and not cut and holds(text, points, question, people)
+    held = bool(text) and not cut and holds(text, points)
     log.info("talk_points_said", points=len(points), held=held)
     if not held:
         text = " ".join(f"{point.rstrip(' .')}." for point in points[:POINTS])

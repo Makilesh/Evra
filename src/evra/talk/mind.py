@@ -14,7 +14,7 @@ from typing import Protocol
 import structlog
 
 from evra.assistant.compose import NOT_HEARD, Turn, compose, due_fold, fold, newest_turns
-from evra.assistant.general import GENERAL_SAMPLING, general_user, sounds_like_meetings
+from evra.assistant.general import GENERAL_SAMPLING, general_user
 from evra.assistant.lookup import Lookup
 from evra.assistant.reply import Deps, Outcome, Request, run_reply
 from evra.assistant.title import propose_title
@@ -29,7 +29,15 @@ from evra.services.assistant_reply import assistant_settings
 from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message, SummaryKind
 from evra.store.people import PersonStore
 from evra.talk.look import LOOKING as LOOKING_HERE
-from evra.talk.look import OWNS_UP_IN, Said, by_code, not_found, owns_up, points_said
+from evra.talk.look import (
+    OWNS_UP_IN,
+    Said,
+    asks_about_meetings,
+    by_code,
+    not_found,
+    owns_up,
+    points_said,
+)
 from evra.talk.messages import Background
 from evra.talk.partner import (
     LOOKING,
@@ -193,14 +201,12 @@ class PartnerMind:
         on_look: Callable[[], None],
         cancel: Cancel,
     ) -> PartnerResult:
-        """As the partner, but what only the owner's meetings can tell is looked up there. A plain
-        question that sounds like them always is, whatever the model makes of it."""
+        """As the partner, but what only the owner's meetings can tell is looked up there. A
+        question about what happened there always is, whatever the model makes of it."""
         provider, now = self._provider_factory(settings), self._now()
         plainly = asks_for_an_answer(said)
-        must = plainly and sounds_like_meetings(said, people)
-        held: list[
-            str
-        ] = []  # the start of a reply to a plain question, until it is no "I don't know"
+        must = asks_about_meetings(said, people)
+        held: list[str] = []  # the start of a reply, until it is no "I don't know"
         open_ = not plainly
 
         def begin(text: str) -> None:
@@ -230,7 +236,7 @@ class PartnerMind:
         first = ask()
         calls: list[PartnerResult | Outcome | Said] = [first]
         if not (must or first.asked):
-            if not plainly or not owns_up(first.text):
+            if not plainly or (first.text.strip() and not owns_up(first.text)):
                 if not open_:
                     on_text("".join(held))
                 return first
@@ -247,7 +253,11 @@ class PartnerMind:
         calls.append(outcome)
         looked: Outcome | None = outcome
         text = by_code(outcome)
-        if outcome.kind == "general" and outcome.state == "answered":  # not for the meetings
+        elsewhere = outcome.kind in ("general", "answer") and outcome.state == "answered"
+        if elsewhere and must and outcome.kind == "general":  # nothing there, and not to be guessed
+            looked, text = None, not_found(outcome)
+            on_text(text)
+        elif elsewhere:  # not for the meetings
             last = ask("not_there")
             calls.append(last)
             looked, text = None, last.text.strip()
@@ -262,8 +272,7 @@ class PartnerMind:
                     model=settings.model,
                     points=points,
                     question=question,
-                    plainly_asked=asks_for_an_answer(said),
-                    people=people,
+                    plainly_asked=plainly or must,
                     cancel=cancel,
                 )
                 calls.append(told)

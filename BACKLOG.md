@@ -322,7 +322,8 @@ The full list (100 features, with links) is in `private/research/reports/`.
 - Two unlikely orders in `useTalk.ts` when a call goes unanswered for 18 s: a "couldn't start" line that is wrong, and a late `busy` that ends a running talk.
 - `talk_end` names no talk, so a late one could end the talk after it.
 - Refuse a database newer than the code, saying so, instead of opening it. A version from before Talk shows a chat holding a cut or skipped answer as if it were still being written.
-- Talk pressed in a new chat leaves the switch on General, also when it stood on My meetings.
+- When meetings can be deleted: an answer stored by a talk just after its meeting went must be stored as removed (`talk/keeper.py`).
+- A topic with several points takes a talk in My meetings 11 to 13 s: try saying the first point while the rest is written.
 
 ## Tasks and reminders, later (2027-01-02)
 
@@ -334,7 +335,7 @@ The full list (100 features, with links) is in `private/research/reports/`.
 - The installer must write its own start command (`ui/startup.py` uses this Python).
 
 ## Web searches, later (2027-01-02)
-- The guard that keeps meeting words off the web compares words as written: "40k" for 40,000, or a name written in small letters in a My meetings answer, gets past it. So does a name in a General answer that repeated a My meetings answer deleted since.
+- The guard that keeps meeting words off the web compares words as written: a name written in small letters in a My meetings answer gets past it. So does a name in a General answer that repeated a My meetings answer deleted since.
 - The web guard misses a name spelled another way (Søren and Soren, Müller and Mueller), and what was only in the summary of a chat continued, or in a choice clicked, before the guard existed.
 - A capital at the start of a sentence makes a name of an ordinary word ("Budget is fixed."), so a harmless search for it is held back.
 - A reply cut off while it is still being written keeps its words, but not its sources and searches.

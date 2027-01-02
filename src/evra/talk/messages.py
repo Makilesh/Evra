@@ -113,6 +113,11 @@ class Skip:
 
 
 @dataclass(frozen=True)
+class Switched:
+    """The owner moved the switch between General and My meetings."""
+
+
+@dataclass(frozen=True)
 class End:
     reason: EndReason
 
@@ -125,7 +130,7 @@ class Tick:
 Event = (
     ListenEvent | SpeechEvent | Opened | ModelLoaded | EarsReady | Heard | Stored | Began
     | ReplyText | Searching | ReplyDone | ReplyFailed | Quiet | MicClosed | BackgroundDone | Say
-    | Skip | End | Tick
+    | Skip | Switched | End | Tick
 )  # fmt: skip
 
 
