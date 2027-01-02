@@ -115,8 +115,15 @@ def conversation(messages: Sequence[Message]) -> list[Turn]:
 
 
 def _from_meetings(messages: Sequence[Message], chat: Chat) -> set[str]:
-    """Names and numbers My meetings gave in this chat, or in the one it was continued from."""
-    answers = [answer_text(m) for m in messages if m.role != "user" and m.mode == "meetings"]
+    """Names and numbers My meetings gave in this chat, or in the one it was continued from. An
+    answer after one that went with its meeting counts as its own: it may repeat it."""
+    answers, gone = [], False
+    for message in messages:
+        if message.role != "user" and (message.mode == "meetings" or gone):
+            answers.append(answer_text(message))
+        gone = gone or message.state == "removed"
+    if gone:
+        answers.append(chat.summaries["whole"].text)
     answers += _chosen(messages)
     told = names_and_numbers("\n".join([*answers, chat.summaries["meetings"].text]))
     return told | set(chat.summaries.get("private", Summary()).text.split())

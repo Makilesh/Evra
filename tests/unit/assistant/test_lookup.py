@@ -281,3 +281,11 @@ def test_answers_after_a_removed_one_are_kept_from_the_writer_of_a_search() -> N
     told[1] = dataclasses.replace(told[1], state="removed", answer=None)
     _, provider, _ = look([web_plan(wikipedia=["Okapi"])], told, "Who are they?")
     assert "Zorblatt" not in str(provider.calls)
+
+
+def test_a_chat_continued_after_its_meeting_was_deleted_keeps_its_words_private() -> None:
+    first = chat(MEETING, ("general", "Say it again.", "Zorblatt pays."))
+    first[1] = dataclasses.replace(first[1], state="removed", answer=None)
+    private = carried_private(first, MemoryChats().create(mode="general", title="t"))
+    _, _, web = look([web_plan(wikipedia=["Zorblatt"])], [], "Who are they?", private=private)
+    assert web.plans == []
