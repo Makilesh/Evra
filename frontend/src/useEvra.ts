@@ -442,6 +442,18 @@ export function useEvra() {
     [saveSetting],
   );
 
+  /** The Reminders row: each of its three settings is saved on its own. */
+  const setReminders = useCallback(
+    (change: Partial<Pick<SettingsInfo, "remind_at" | "in_tray" | "with_windows">>) =>
+      saveSetting(change, async () => {
+        const api = await getApi();
+        if (change.remind_at !== undefined) return api.set_reminder_time(change.remind_at);
+        if (change.in_tray !== undefined) return api.set_in_tray(change.in_tray);
+        return api.set_with_windows(change.with_windows === true);
+      }),
+    [saveSetting],
+  );
+
   const setNoteModel = useCallback(
     (model: string) => saveSetting({ note_model: model }, async () => (await getApi()).set_note_model(model)),
     [saveSetting],
@@ -496,6 +508,7 @@ export function useEvra() {
     setTheme,
     setOwnerName,
     setWebAnswers,
+    setReminders,
     setNoteModel,
     loadNoteModels,
     reloadSettings,

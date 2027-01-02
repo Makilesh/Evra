@@ -22,7 +22,7 @@ import structlog
 
 from evra.bridge.events import EventBus
 from evra.capture.devices import MicList, list_mics
-from evra.config import LlmSettings, Settings, Theme, clean_owner_name
+from evra.config import LlmSettings, Settings, Theme, clean_owner_name, clock_time
 from evra.llm.ollama import is_cloud_model_name
 from evra.services.people import people_list
 from evra.services.views import clean_title, meeting_detail, meeting_list
@@ -35,6 +35,7 @@ from evra.store.speakers import SpeakerStore
 from evra.store.tasks import TaskStore, as_promise
 from evra.tasks.save import retimed
 from evra.tasks.turn import task_view
+from evra.ui.startup import start_with_windows, starts_with_windows
 from evra.ui.titlebar import TitleBar
 
 log = structlog.get_logger(__name__)
@@ -171,6 +172,8 @@ class Control(Protocol):
     def set_owner_name(self, name: str) -> bool: ...
 
     def set_web_answers(self, on: bool) -> bool: ...
+
+    def change_settings(self, change: Callable[[Settings], Settings]) -> bool: ...
 
     def choose_mic(self, mic_name: str) -> bool: ...
 
@@ -477,7 +480,9 @@ class BridgeApi:
                 task = store.get(task_id)
             except KeyError:
                 return {"ok": False, "reason": "unknown"}
-            timing = retimed(task, "", words.strip(), now_ms())
+            timing = retimed(
+                task, "", words.strip(), now_ms(), morning=self._control.settings.reminders.morning
+            )
             if timing.ask or timing.remind_at is None or not words.strip():
                 return {"ok": False, "reason": "unreadable"}
             task = store.change(task.id, text=task.text, timing=timing)
@@ -645,6 +650,9 @@ class BridgeApi:
             "setup_profile": settings.setup.profile,
             "owner_name": settings.owner_name,
             "web_answers": settings.web_answers,
+            "remind_at": f"{settings.reminders.morning:%H:%M}",
+            "in_tray": settings.reminders.in_tray,
+            "with_windows": starts_with_windows(),
             "data_dir": str(self._db_path.parent),
             "version": self._version,
             # the owner's own Ollama is installed, so Evra can start it when it isn't running
@@ -673,6 +681,30 @@ class BridgeApi:
         saved = self._control.set_web_answers(on)
         log.info("web_answers_set", on=on, saved=saved)
         return {"ok": saved}
+
+    def set_reminder_time(self, clock: str) -> dict[str, Any]:
+        """When a reminder comes on a day said with no time: "HH:MM". Those already set stay."""
+        morning = clock_time(clock)
+        if morning is None:
+            return {"ok": False}
+        return {"ok": self._change_reminders(morning=morning)}
+
+    def set_in_tray(self, on: bool) -> dict[str, Any]:
+        """Closing the window keeps Evra by the clock while a reminder waits, or not."""
+        if not isinstance(on, bool):
+            return {"ok": False}
+        return {"ok": self._change_reminders(in_tray=on)}
+
+    def set_with_windows(self, on: bool) -> dict[str, Any]:
+        """Start Evra by the clock when the owner signs in to Windows, or not."""
+        if not isinstance(on, bool):
+            return {"ok": False}
+        return {"ok": start_with_windows(on)}
+
+    def _change_reminders(self, **changes: object) -> bool:
+        return self._control.change_settings(
+            lambda s: s.model_copy(update={"reminders": s.reminders.model_copy(update=changes)})
+        )
 
     def set_title_bar(self, dark: bool) -> dict[str, Any]:
         """The page turned dark (or light): the window's title bar takes its colours."""

@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
+from datetime import time as time_of_day
 from typing import Any, Literal
 
 import structlog
@@ -49,6 +50,7 @@ from evra.services.meetings import Emit
 from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message, MessageState
 from evra.tasks.find import asks_to_be_reminded
 from evra.tasks.turn import TurnTasks, asks_more, reminder_words, tasks_of_turn
+from evra.tasks.when import MORNING
 from evra.web.gather import WebSources
 
 log = structlog.get_logger(__name__)
@@ -100,6 +102,7 @@ class Env:
     # answers whose question was not read for tasks, since another question came: by chat.
     # shortcut: kept while Evra runs, as a closed app reads none of them; store it if that is missed
     unread: dict[str, list[str]] = dataclasses.field(default_factory=dict)
+    morning: Callable[[], time_of_day] = lambda: MORNING  # a reminder's time on a day with none
 
 
 @dataclass(frozen=True)
@@ -399,6 +402,7 @@ class Reply:
             messages=chats.messages(self.chat_id),
             answer_id=answer_id,
             cancel=cancel,
+            morning=self._env.morning(),
         )
         if turn.found:
             self._env.emit("promises.changed", {})

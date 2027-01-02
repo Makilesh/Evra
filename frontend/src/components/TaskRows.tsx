@@ -82,7 +82,7 @@ function TaskRow({ task, now }: { task: ChatTask; now: () => number }) {
             placeholder={strings.whenExample}
             onChange={(event) => setWords(event.target.value)}
             onKeyDown={(event) => event.key === "Escape" && setChanging(false)}
-            className="rounded-lg bg-band px-2 py-1"
+            className="w-36 rounded-lg bg-band px-2 py-1"
           />
           <button type="submit" className={cn(LINK, "px-0.5")}>
             {strings.setReminder}

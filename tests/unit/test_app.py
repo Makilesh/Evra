@@ -47,6 +47,7 @@ def test_run_app_opens_window_with_file_url(tmp_path: Path) -> None:
         storage_dir: Path,
         theme: str,
         title_bar: object = None,
+        tray: object = None,
     ) -> None:
         calls.append((url, storage_dir))
         assert isinstance(title_bar, TitleBar)  # the page colours the window's title bar
@@ -73,6 +74,7 @@ def test_the_window_opens_in_the_saved_theme(tmp_path: Path) -> None:
         storage_dir: Path,
         theme: str,
         title_bar: object = None,
+        tray: object = None,
     ) -> None:
         themes.append(theme)
 
@@ -103,6 +105,7 @@ def test_window_failure_is_logged_and_exits_1(
         storage_dir: Path,
         theme: str,
         title_bar: object = None,
+        tray: object = None,
     ) -> None:
         raise RuntimeError("webview2 missing")
 
@@ -167,6 +170,7 @@ def test_closing_the_window_shuts_the_meeting_service_down(
         storage_dir: Path,
         theme: str,
         title_bar: object = None,
+        tray: object = None,
     ) -> None:
         return None
 
@@ -278,6 +282,7 @@ def test_closing_the_window_shuts_the_assistant_down(
         storage_dir: Path,
         theme: str,
         title_bar: object = None,
+        tray: object = None,
     ) -> None:
         return None
 
@@ -342,6 +347,7 @@ def test_closing_the_window_stops_the_document_reader_before_the_meetings(
         storage_dir: Path,
         theme: str,
         title_bar: object = None,
+        tray: object = None,
     ) -> None:
         return None
 

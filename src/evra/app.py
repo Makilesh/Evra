@@ -22,6 +22,7 @@ from evra.services.ask import AskService
 from evra.services.assistant import AssistantService
 from evra.services.documents import DocumentService
 from evra.services.meetings import MeetingService
+from evra.services.reminders import ReminderService
 from evra.services.slot import JobSlot
 from evra.services.talk import TalkService
 from evra.services.voices import VoiceService
@@ -35,7 +36,9 @@ from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate
 from evra.transcribe.recording import RecordingKit
+from evra.ui.single import claim
 from evra.ui.titlebar import TitleBar
+from evra.ui.tray import Tray
 from evra.ui.window import WEB_DIR, UiNotBuiltError, open_main_window, resolve_ui_url
 from evra.web.gather import WebSources
 from evra.web.http import WebHttp
@@ -55,6 +58,7 @@ class WindowOpener(Protocol):
         storage_dir: Path,
         theme: Theme,
         title_bar: TitleBar | None = None,
+        tray: Tray | None = None,
     ) -> None: ...
 
 
@@ -74,9 +78,11 @@ class App:
     setup: SetupService
     engine: Engine
     title_bar: TitleBar
+    tray: Tray
+    reminders: ReminderService
 
 
-def build_app(paths: AppPaths, *, debug: bool) -> App:
+def build_app(paths: AppPaths, *, debug: bool, in_tray: bool = False) -> App:
     paths.ensure()
     configure_logging(paths.log_dir, debug=debug)
     settings = load_settings(paths.settings_file)
@@ -144,6 +150,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         documents=lambda: documents.index,  # made just below
         memory=memory,
         talk=lambda: talk,  # made below
+        morning=lambda: service.settings.reminders.morning,
     )
     assistant.recover()  # an answer a closed app left being written did not finish
     documents = DocumentService(
@@ -196,6 +203,35 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
     )
     setup.adopt_existing_install()  # an install from before first-run setup keeps its Ollama
     engine.start_in_background(service.settings.llm)  # so the first note does not wait for it
+
+    def quiet() -> None:
+        """The window was closed and Evra stays: nothing listens, records or speaks unseen. A
+        recording ends as Stop ends it, and its note is written."""
+        talk.end()
+        voices.stop_playing()
+        service.stop_mic_check()
+        service.stop()
+
+    def first_time() -> bool:
+        if service.settings.reminders.told:
+            return False
+        told = {"told": True}
+        return service.change_settings(
+            lambda s: s.model_copy(update={"reminders": s.reminders.model_copy(update=told)})
+        )
+
+    tray = Tray(
+        stays=lambda: in_tray or (service.settings.reminders.in_tray and reminders.waiting()),
+        hidden=quiet,
+        opened=lambda ids: bus.emit("reminder.opened", {"ids": ids}),
+        first_time=first_time,
+        start_hidden=in_tray,
+    )
+    reminders = ReminderService(
+        connect=lambda: connect(paths.db_path),
+        notify=tray.notify,
+        held=lambda: recording_busy() or talk.running,
+    )
     title_bar = TitleBar()  # the window's, in the page's colours
     api = BridgeApi(
         app_name=APP_NAME,
@@ -230,6 +266,8 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         setup=setup,
         engine=engine,
         title_bar=title_bar,
+        tray=tray,
+        reminders=reminders,
     )
 
 
@@ -255,15 +293,23 @@ def run_app(
     paths: AppPaths | None = None,
     web_dir: Path | None = None,
     opener: WindowOpener = open_main_window,
+    in_tray: bool = False,
 ) -> int:
+    """Open Evra and run until it is closed. `in_tray`: started by Windows, it stays by the clock,
+    with no window, until it is opened from there."""
     try:
         url = resolve_ui_url(dev=dev, web_dir=web_dir or WEB_DIR)
     except UiNotBuiltError as exc:
         print(exc, file=sys.stderr)
         return 2
     paths = paths or resolve_paths()
+    only = claim(paths.data_dir)
+    if only is None:
+        return 0  # the copy that runs shows its window
     try:
-        app = build_app(paths, debug=debug or debug_enabled())
+        app = build_app(paths, debug=debug or debug_enabled(), in_tray=in_tray)
+        only.on_second(app.tray.open)
+        app.reminders.start()
         try:
             opener(
                 url=url,
@@ -273,8 +319,11 @@ def run_app(
                 storage_dir=app.paths.data_dir / "webview",
                 theme=app.service.settings.theme,
                 title_bar=app.title_bar,
+                tray=app.tray,
             )
         finally:  # the window is closed: save a running recording, stop the workers
+            only.leaving()
+            app.reminders.shutdown()
             app.bus.detach()
             app.talk.shutdown()  # first, so nothing is heard once the window is gone,
             app.voices.shutdown()  # and before the voice it speaks with
@@ -293,4 +342,6 @@ def run_app(
             file=sys.stderr,
         )
         return 1
+    finally:
+        only.release()
     return 0

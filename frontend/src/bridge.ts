@@ -519,6 +519,12 @@ export interface SettingsInfo {
   owner_name: string;
   /** General may look things up on the allowed web sources (off until the owner turns it on). */
   web_answers: boolean;
+  /** When a reminder comes on a day said with no time: "09:00". */
+  remind_at: string;
+  /** Closing the window keeps Evra by the clock while a reminder waits. */
+  in_tray: boolean;
+  /** Evra starts by the clock when the owner signs in to Windows. */
+  with_windows: boolean;
   data_dir: string;
   version: string;
   /** The owner's own Ollama is installed, and the settings use it: Evra can start it. */
@@ -862,6 +868,9 @@ export interface EvraApi {
   /** What Evra calls the owner; "" for no name. */
   set_owner_name(name: string): Promise<OwnerNameReply>;
   set_web_answers(on: boolean): Promise<OkReply>;
+  set_reminder_time(clock: string): Promise<OkReply>;
+  set_in_tray(on: boolean): Promise<OkReply>;
+  set_with_windows(on: boolean): Promise<OkReply>;
   /** The name Windows has for the owner, for the welcome's name box to start from. */
   guess_owner_name(): Promise<OwnerNameGuess>;
   /** The microphone the next recording uses, by name ("" = Windows default), as the rail keeps it. */

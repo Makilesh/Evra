@@ -520,3 +520,16 @@ it("a task said in a chat links to its chat; one whose chat is gone links nowher
   await userEvent.click(links[0]);
   await waitFor(() => expect(api.open_chat).toHaveBeenCalledWith("c1"));
 });
+
+it("a clicked reminder opens Promises, where it can come again", async () => {
+  const said = { ...DECK, id: "t1", text: "Call the bank", meeting_id: null, meeting_title: "", chat_id: null, remind_at: null };
+  const api = promisesApi({ you: [said, DECK], them: [] });
+  setApiForTests(api);
+  render(<App />);
+  await screen.findByRole("button", { name: /^Promises/ });
+  act(() => emit("reminder.opened", { ids: ["t1"] }));
+  await screen.findByText("Call the bank");
+  expect(screen.getAllByText(/Remind me again/)).toHaveLength(1);
+  await userEvent.click(screen.getByRole("button", { name: "in an hour" }));
+  expect(api.remind_of_task).toHaveBeenCalledWith("t1", "in an hour");
+});

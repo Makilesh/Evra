@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime
+from datetime import time as time_of_day
 from typing import Any, Literal, Protocol, get_args
 
 import structlog
@@ -49,6 +50,7 @@ from evra.services.slot import JobSlot
 from evra.services.views import clean_title
 from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message, SummaryKind
 from evra.store.db import connect
+from evra.tasks.when import MORNING
 from evra.web.gather import WebSources
 
 log = structlog.get_logger(__name__)
@@ -133,7 +135,9 @@ class AssistantService:
         documents: Callable[[], DocumentSearch | None] = lambda: None,
         memory: MemoryChats | None = None,
         talk: Callable[[], Talking | None] = lambda: None,
+        morning: Callable[[], time_of_day] = lambda: MORNING,
     ) -> None:
+        self._morning = morning
         self._paths = paths
         self._llm = llm
         self._emit = emit
@@ -546,6 +550,7 @@ class AssistantService:
             web=self._web,
             documents=self._documents,
             unread=self._unread,
+            morning=self._morning,
         )
 
     def _ended(self, reply: Reply) -> None:

@@ -217,6 +217,10 @@ export const strings = {
   whenToRemind: "When should I remind you?",
   whenExample: "tomorrow at 9",
   setReminder: "Set",
+  /** On a row that a clicked notification opened. */
+  remindAgain: "Remind me again",
+  inAnHour: "in an hour",
+  tomorrowMorning: "tomorrow",
   timeUnreadable: "I couldn't read a time in that. Try “tomorrow at 9” or “Friday at 15:00”.",
   taskNotChanged: "That couldn't be changed. Try again.",
   /** The Set aside section's toggle, and its name for screen readers. */
@@ -286,8 +290,13 @@ export const strings = {
   webAnswers: "Web answers",
   webAnswersHelp:
     "General can look things up on Wikipedia, Open-Meteo (weather) and Frankfurter (exchange rates), and read links you paste. Only the search words leave this PC, never your meetings.",
-  webAnswersOn: "On",
-  webAnswersOff: "Off",
+  switchOn: "On",
+  switchOff: "Off",
+  reminders: "Reminders",
+  remindersHelp: "Of the tasks you mention in a chat. Each comes once, and waits while you record or talk.",
+  reminderTime: "With a day but no time, remind me at",
+  keepInTray: `Keep ${APP} by the clock when I close it, while a reminder waits`,
+  startWithWindows: `Start ${APP} by the clock when I sign in to Windows`,
   talk: "Talk",
   talkHelp: `${APP}'s voice, for talking with it. The voices run on this PC.`,
   voicesMissing: "The voices aren't downloaded yet.",

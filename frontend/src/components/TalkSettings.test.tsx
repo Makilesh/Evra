@@ -22,6 +22,7 @@ async function open(voices: VoiceState, overrides: Partial<EvraApi> = {}) {
       onTheme={vi.fn()}
       onOwnerName={vi.fn()}
       onWebAnswers={vi.fn()}
+      onReminders={vi.fn()}
       onNoteModel={vi.fn()}
       onLoadModels={vi.fn()}
       onOpenFolder={vi.fn(async () => true)}

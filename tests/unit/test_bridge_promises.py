@@ -172,3 +172,16 @@ def test_a_chats_task_is_listed_ticked_reminded_of_and_undone(tmp_path: Path) ->
     assert api.list_promises()["you"][0]["remind_at"] == reply["task"]["remind_at"]
     assert api.undo_task(mine.id) == {"ok": True} and api.undo_task(mine.id) == {"ok": False}
     assert api.list_promises()["you"] == []
+
+
+def test_reminder_settings_are_saved_one_at_a_time(tmp_path: Path) -> None:
+    api, _ = _api(tmp_path)
+    shown = api.get_settings()
+    assert (shown["remind_at"], shown["in_tray"]) == ("09:00", True)
+    assert api.set_reminder_time("08:30") == {"ok": True}
+    assert api.set_in_tray(False) == {"ok": True}
+    shown = api.get_settings()
+    assert (shown["remind_at"], shown["in_tray"]) == ("08:30", False)
+    for wrong in ("25:00", "", None, 9):
+        assert api.set_reminder_time(wrong) == {"ok": False}  # type: ignore[arg-type]
+    assert api.set_in_tray("no") == {"ok": False}  # type: ignore[arg-type]

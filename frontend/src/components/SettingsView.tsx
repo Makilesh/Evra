@@ -17,6 +17,7 @@ interface SettingsViewProps {
   /** What Evra calls the owner, already tidied; "" for no name. */
   onOwnerName: (name: string) => void;
   onWebAnswers: (on: boolean) => void;
+  onReminders: (change: { remind_at?: string; in_tray?: boolean; with_windows?: boolean }) => void;
   onNoteModel: (model: string) => void;
   /** Must be stable: it runs once each time the page opens. */
   onLoadModels: () => void;
@@ -40,6 +41,7 @@ export function SettingsView({
   onTheme,
   onOwnerName,
   onWebAnswers,
+  onReminders,
   onNoteModel,
   onLoadModels,
   onOpenFolder,
@@ -108,13 +110,39 @@ export function SettingsView({
             </Row>
           )}
           <Row id={`${ids}-web`} title={strings.webAnswers} help={strings.webAnswersHelp}>
-            <WebAnswersSwitch labelledBy={`${ids}-web`} on={settings.web_answers} onChange={onWebAnswers} />
+            <Switch labelledBy={`${ids}-web`} on={settings.web_answers} onChange={onWebAnswers} />
           </Row>
           {voices.state && !notesOff(settings) && (
             <Row id={`${ids}-talk`} title={strings.talk} help={strings.talkHelp}>
               <TalkSettings state={voices.state} voices={voices} />
             </Row>
           )}
+          <Row id={`${ids}-reminders`} title={strings.reminders} help={strings.remindersHelp}>
+            <div className="flex flex-col gap-3">
+              <label className="flex flex-wrap items-center gap-3">
+                {strings.reminderTime}
+                <input
+                  type="time"
+                  key={settings.remind_at}
+                  defaultValue={settings.remind_at}
+                  // as it is left: a time half typed is not saved
+                  onBlur={(event) => {
+                    const { value } = event.target;
+                    if (value && value !== settings.remind_at) onReminders({ remind_at: value });
+                  }}
+                  className="rounded-lg bg-band px-2 py-1 tabular-nums"
+                />
+              </label>
+              <div>
+                <p id={`${ids}-tray`}>{strings.keepInTray}</p>
+                <Switch labelledBy={`${ids}-tray`} on={settings.in_tray} onChange={(on) => onReminders({ in_tray: on })} />
+              </div>
+              <div>
+                <p id={`${ids}-windows`}>{strings.startWithWindows}</p>
+                <Switch labelledBy={`${ids}-windows`} on={settings.with_windows} onChange={(on) => onReminders({ with_windows: on })} />
+              </div>
+            </div>
+          </Row>
           <Row id={`${ids}-folder`} title={strings.meetingsFolder} help={strings.meetingsFolderHelp}>
             <Folder path={settings.data_dir} onOpenFolder={onOpenFolder} />
           </Row>
@@ -135,7 +163,7 @@ export function SettingsView({
 }
 
 // A real switch: a button with aria-checked, reachable by keyboard, filled when on.
-function WebAnswersSwitch({ labelledBy, on, onChange }: { labelledBy: string; on: boolean; onChange: (on: boolean) => void }) {
+function Switch({ labelledBy, on, onChange }: { labelledBy: string; on: boolean; onChange: (on: boolean) => void }) {
   return (
     <div className="flex items-center gap-3">
       <button
@@ -157,7 +185,7 @@ function WebAnswersSwitch({ labelledBy, on, onChange }: { labelledBy: string; on
         />
       </button>
       <span aria-hidden="true" className="font-semibold">
-        {on ? strings.webAnswersOn : strings.webAnswersOff}
+        {on ? strings.switchOn : strings.switchOff}
       </span>
     </div>
   );

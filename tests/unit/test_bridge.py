@@ -11,7 +11,7 @@ import structlog
 from evra.bridge.api import BridgeApi
 from evra.bridge.events import EventBus, build_emit_script
 from evra.capture.devices import MicList
-from evra.config import LlmSettings, Settings
+from evra.config import LlmSettings, ReminderSettings, Settings
 from evra.notes.extract import CheckedItem
 from evra.notes.validate import CheckedNote
 from evra.store.db import connect
@@ -37,6 +37,7 @@ class StubControl:
     def __init__(self) -> None:
         self.calls: list[tuple[str, object]] = []
         self.web_answers = False
+        self.reminders = ReminderSettings()
 
     def start(self, mic_name: str) -> dict[str, Any]:
         self.calls.append(("start", mic_name))
@@ -55,7 +56,11 @@ class StubControl:
 
     @property
     def settings(self) -> Settings:
-        return Settings(web_answers=self.web_answers)
+        return Settings(web_answers=self.web_answers, reminders=self.reminders)
+
+    def change_settings(self, change: Callable[[Settings], Settings]) -> bool:
+        self.reminders = change(self.settings).reminders
+        return True
 
     def set_web_answers(self, on: bool) -> bool:
         self.calls.append(("set_web_answers", on))
@@ -167,15 +172,18 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "rename_person",
         "request_hello",
         "save_notes",
+        "set_in_tray",
         "set_item_status",
         "set_meeting_person",
         "set_note_model",
         "set_owner_name",
+        "set_reminder_time",
         "set_talk_starts_in",
         "set_theme",
         "set_title_bar",
         "set_voice",
         "set_web_answers",
+        "set_with_windows",
         "setup_state",
         "skip_setup",
         "start_ollama",
@@ -409,6 +417,9 @@ def test_settings_show_the_theme_note_model_folder_and_version(tmp_path: Path) -
         "setup_profile": "",
         "owner_name": "",
         "web_answers": False,
+        "remind_at": "09:00",
+        "in_tray": True,
+        "with_windows": False,
         "data_dir": str(db.parent),
         "version": "0.1.0",
         "ollama_app": False,

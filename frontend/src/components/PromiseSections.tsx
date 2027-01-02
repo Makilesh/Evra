@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useRef, type FocusEvent, type ReactNode, type RefObject } from "react";
-import type { ItemStatus, OpenPromise } from "@/bridge";
+import { useId, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from "react";
+import { getApi, type ItemStatus, type OpenPromise } from "@/bridge";
 import { DoneBox } from "@/components/PointRow";
 import { chatTime, dayLabel, dueOf, formatClock } from "@/format";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,8 @@ interface PromiseSectionsProps {
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
   /** Open the chat a task was said in. */
   onOpenChat?: (chatId: string) => void;
+  /** The tasks of the reminder just clicked: each offers to be reminded of again. */
+  reminded?: string[];
   /** Where the focus goes when a row leaves with it and no row is left to take it. */
   fallback: RefObject<HTMLElement | null>;
   /** 2: the Promises page's sections; 3: groups in an Assistant list answer, under its question. */
@@ -41,6 +43,7 @@ export function PromiseSections({
   onStatus,
   onOpenMeeting,
   onOpenChat,
+  reminded,
   fallback,
   level = 2,
   className,
@@ -112,6 +115,7 @@ export function PromiseSections({
                 onStatus={onStatus}
                 onOpenMeeting={onOpenMeeting}
                 onOpenChat={onOpenChat}
+                reminded={reminded?.includes(row.promise.id)}
                 now={now}
               />
             ))}
@@ -157,13 +161,14 @@ interface PromiseRowProps {
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
   /** Open the chat a task was said in. */
   onOpenChat?: (chatId: string) => void;
+  reminded?: boolean;
   now?: () => number;
 }
 
 /** One promise on the sheet: its Done box, the task and when it is due | the time tab of the line
  *  it came from, on the rule | who, which meeting and when, opening that meeting. Ticked, it says
  *  Done with Undo; "Not a promise" sets it aside, with Undo too. */
-export function PromiseRow({ promise, status, onStatus, onOpenMeeting, onOpenChat, now = Date.now }: PromiseRowProps) {
+export function PromiseRow({ promise, status, onStatus, onOpenMeeting, onOpenChat, reminded = false, now = Date.now }: PromiseRowProps) {
   const box = useRef<HTMLInputElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
   const toUndo = useRef(false); // "Not a promise" was pressed: its Undo takes the focus
@@ -226,10 +231,31 @@ export function PromiseRow({ promise, status, onStatus, onOpenMeeting, onOpenCha
               </>
             )}
           </p>
+          {reminded && status === "open" && remindAt === null && <RemindAgain id={promise.id} />}
         </div>
       </div>
       <PromisePlace promise={promise} onOpenMeeting={onOpenMeeting} onOpenChat={onOpenChat} now={now} />
     </li>
+  );
+}
+
+/** "Remind me again in an hour · tomorrow", in words that Python reads as the owner's own. */
+function RemindAgain({ id }: { id: string }) {
+  const [failed, setFailed] = useState(false);
+  const again = (words: string) => () =>
+    void getApi()
+      .then((api) => api.remind_of_task(id, words))
+      .then((reply) => setFailed(!reply.ok), () => setFailed(true));
+  const button = (words: string) => (
+    <button type="button" onClick={again(words)} className="rounded-sm font-semibold text-ink underline decoration-rule underline-offset-[3px] hover:decoration-2">
+      {words}
+    </button>
+  );
+  return (
+    <p className="text-[13px] leading-5 text-muted">
+      {strings.remindAgain} {button(strings.inAnHour)} · {button(strings.tomorrowMorning)}
+      {failed && <span role="status"> · {strings.taskNotChanged}</span>}
+    </p>
   );
 }
 

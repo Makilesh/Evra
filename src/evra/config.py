@@ -6,12 +6,20 @@ import os
 import tomllib
 import unicodedata
 from collections.abc import Mapping
+from datetime import datetime, time
 from pathlib import Path
 from typing import Literal
 
 import structlog
 import tomli_w
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -100,6 +108,36 @@ class TalkSettings(BaseModel):
         return value if value in ("general", "meetings") else "general"
 
 
+class ReminderSettings(BaseModel):
+    """Reminders of tasks said in a chat."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    morning: time = time(9)  # a reminder with a day and no time comes then
+    in_tray: bool = True  # closing the window keeps Evra by the clock while one waits
+    told: bool = False  # that Evra stays there has been said once
+
+    @field_validator("morning", mode="before")
+    @classmethod
+    def _known_time(cls, value: object) -> object:
+        return clock_time(value) or time(9)
+
+    @field_validator("in_tray", "told", mode="before")
+    @classmethod
+    def _real_bool(cls, value: object, info: ValidationInfo) -> object:
+        return value if isinstance(value, bool) else info.field_name == "in_tray"
+
+
+def clock_time(value: object) -> time | None:
+    """A time of day, or its "HH:MM"; None for anything else."""
+    if isinstance(value, time):
+        return value.replace(second=0, microsecond=0, tzinfo=None)
+    try:
+        return datetime.strptime(value, "%H:%M").time() if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -116,6 +154,7 @@ class Settings(BaseModel):
     llm: LlmSettings = Field(default_factory=LlmSettings)
     setup: SetupSettings = Field(default_factory=SetupSettings)
     talk: TalkSettings = Field(default_factory=TalkSettings)
+    reminders: ReminderSettings = Field(default_factory=ReminderSettings)
 
     @field_validator("theme", mode="before")
     @classmethod
@@ -134,6 +173,11 @@ class Settings(BaseModel):
     def _talk_table(cls, value: object) -> object:
         """Something else under that name means the defaults, and the rest of the file stays."""
         return value if isinstance(value, dict | TalkSettings) else {}
+
+    @field_validator("reminders", mode="before")
+    @classmethod
+    def _reminders_table(cls, value: object) -> object:
+        return value if isinstance(value, dict | ReminderSettings) else {}
 
     @field_validator("owner_name", mode="before")
     @classmethod

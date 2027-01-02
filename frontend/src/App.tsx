@@ -1,6 +1,6 @@
 import { type CSSProperties, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AssistantView } from "@/components/AssistantView";
-import { notesOff } from "@/bridge";
+import { notesOff, onEvent } from "@/bridge";
 import { Banner } from "@/components/Banner";
 import { DocumentsView } from "@/components/DocumentsView";
 import { MeetingList } from "@/components/MeetingList";
@@ -54,6 +54,7 @@ export default function App() {
     setTheme,
     setOwnerName,
     setWebAnswers,
+    setReminders,
     setNoteModel,
     loadNoteModels,
     reloadSettings,
@@ -146,6 +147,17 @@ export default function App() {
       select(meetingId);
     },
     [openPage, select],
+  );
+
+  // A reminder's notification was clicked: its tasks, on Promises.
+  const [reminded, setReminded] = useState<string[]>([]);
+  useEffect(
+    () =>
+      onEvent("reminder.opened", (payload) => {
+        setReminded((payload as { ids: string[] }).ids);
+        openPage("promises");
+      }),
+    [openPage],
   );
 
   const { openChat } = assistant;
@@ -272,6 +284,7 @@ export default function App() {
                 onStatus={(itemId, status) => void setItemStatus(itemId, status)}
                 onOpenMeeting={openMeeting}
                 onOpenChat={openTaskChat}
+                reminded={reminded}
                 onSetUp={noModel ? openSetup : undefined}
               />
             ) : page === "settings" && setupOpen ? (
@@ -293,6 +306,7 @@ export default function App() {
                 onTheme={(theme) => void setTheme(theme)}
                 onOwnerName={(name) => void setOwnerName(name)}
                 onWebAnswers={(on) => void setWebAnswers(on)}
+                onReminders={(change) => void setReminders(change)}
                 onNoteModel={(model) => void setNoteModel(model)}
                 onLoadModels={loadNoteModels}
                 onOpenFolder={openDataFolder}
