@@ -290,8 +290,10 @@ export interface ChatTask {
   /** Null when the chat is not saved: the task is kept all the same. */
   chat_id: string | null;
   text: string;
-  /** When it is due, in the owner's words. */
+  /** When it is due, in the owner's words, and the day and moment read from them. */
   due: string | null;
+  due_on: string | null;
+  due_at: number | null;
   /** A time was given, or a reminder asked for, that Evra could not read a time from. */
   ask: boolean;
   status: ItemStatus;

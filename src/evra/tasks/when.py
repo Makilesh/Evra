@@ -16,6 +16,7 @@ MORNING: Final = time(9)  # a reminder's time of day when none was said (a setti
 LATER_TODAY: Final = time(16)  # for today, once MORNING has passed
 HOUR: Final = timedelta(hours=1)
 _PARTS = {"morning": None, "afternoon": time(14), "evening": time(18)}  # morning: the setting
+_PART_ENDS = {"morning": MORNING, "afternoon": time(17), "evening": time(22)}
 _WAKING = (time(7), time(22))  # "at 3" is an hour between these, "at 8" the next of the two
 
 Part = Literal["morning", "afternoon", "evening"]
@@ -35,17 +36,23 @@ _SPAN = re.compile(
 )
 _MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
 _NOT_A_DATE = rf"(?![\d/.-])(?! ?(?:st|nd|rd|th)\b)(?! (?:of )?(?:{_MONTHS}))"
-_TO_PAST = re.compile(r"\b(half|quarter|\d{1,2})(?: minutes)? (past|to) (\d{1,2})(?: ?(am|pm))?\b")
+_TO_PAST = re.compile(  # "3 to 4" is a stretch of time, "20 to 4" a clock time
+    r"\b(half|quarter|5|10|20|25|\d{1,2}(?= minutes))(?: minutes)? (past|to) (\d{1,2})"
+    r"(?: ?(am|pm))?\b"
+)
+_AT = "(?:at|around|about|roughly|by|before|until|till)"
 _CLOCKS = (
     re.compile(r"\b(\d{1,2})(?:[:. ](\d{2}))? ?(am|pm)\b"),
     re.compile(r"\b(\d{1,2}):(\d{2})\b()"),
     re.compile(r"\b(\d{1,2})() oclock\b()"),
-    re.compile(rf"(?:^|\b(?:at|by|before|until|till) )(\d{{1,2}})(?: (\d{{2}}))?\b{_NOT_A_DATE}()"),
+    re.compile(r"\bat (\d{1,2})\.(\d{2})\b(?![\d/.-])()"),
+    re.compile(rf"(?:^|\b{_AT} )(\d{{1,2}})(?: (\d{{2}}))?\b{_NOT_A_DATE}()"),
 )
 _LOOSE = re.compile(r"\b(?:at|around|about|roughly|exactly|sharp|please|again|sometime|later)\b")
 _LATEST = re.compile(r"\b(?:by|before|on|until|till|due|the|no than|in|for)\b")
 _PART = re.compile(r"\b(?:in the |this )?(morning|afternoon|evening|night)\b")
 _DAY_END = re.compile(r"\b(?:end of (?:day|play|business)|close of business|eod|cob)\b")
+_LEFT_OPEN = re.compile(r"\b(?:before|after)$")  # "the night before": before what?
 _DAY_OF_MONTH = re.compile(r"^(\d{1,2})(?:st|nd|rd|th)$")
 
 
@@ -55,6 +62,7 @@ class When:
     at_ms: int | None = None  # the moment, when a clock time or "in two hours" was said
     part: Part | None = None
     repeats: bool = False  # "every Monday": only the next one is read
+    any_day: bool = False  # no day was named: the next one that fits
 
 
 def local(ms: int, tz: tzinfo | None = None) -> datetime:
@@ -75,6 +83,7 @@ def _plain(phrase: str) -> str:
     text = re.sub(r"\bfirst thing\b(?: in the morning)?", "morning", text)
     text = _WORDS.sub(lambda m: str(_NUMBERS[m.group()]), text)
     text = _TENS.sub(lambda m: str(int(m.group(1)) + int(m.group(2))), text)
+    text = re.sub(r"\b(?:the )?day after tomorrow\b", "in 2 days", text)
     return " ".join(text.replace(",", " ").split())
 
 
@@ -147,6 +156,8 @@ def read_when(
     time already gone. `remind`: it says when to be reminded, not when it is due."""
     said = local(said_ms, tz)
     text = _plain(phrase)
+    if _LEFT_OPEN.search(text):
+        return None
     repeats = bool(re.search(r"\b(?:every|each)\b", text))
     text = re.sub(r"\b(?:every|each)\b ?", "", text)
     span = _span(text)
@@ -174,13 +185,15 @@ def read_when(
         if named is None and part is None:
             return None
         day = named or said.date()
-        return When(day, None, part, repeats)
+        if named is None and part and said.time() >= _PART_ENDS[part]:
+            day += timedelta(days=1)  # "in the morning", said in the evening
+        return When(day, None, part, repeats, named is None)
     times = _hours(*found[:3], part)
     days = [named] if named else [said.date(), said.date() + timedelta(days=1)]
     for day in days:
         for clock in times:
             if (at := moment(datetime.combine(day, clock), tz)) > said_ms:
-                return When(day, at, part, repeats)
+                return When(day, at, part, repeats, named is None)
     return None
 
 

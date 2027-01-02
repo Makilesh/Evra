@@ -8,12 +8,15 @@ import contextlib
 import sqlite3
 import threading
 from collections.abc import Callable, Sequence
+from datetime import date
 
 import structlog
 
 from evra.constants import APP_NAME
 from evra.store.meetings import now_ms
 from evra.store.tasks import Task, TaskStore
+from evra.tasks.turn import day_words
+from evra.tasks.when import local
 
 log = structlog.get_logger(__name__)
 
@@ -21,7 +24,15 @@ EVERY_S = 5.0
 Notify = Callable[[str, str, Sequence[str]], bool]
 
 
-def notice(tasks: Sequence[Task], *, closed: bool) -> tuple[str, str]:
+def _due(task: Task, now: int) -> str:
+    """By the day code read, as seen from now: "tomorrow" was said some days ago."""
+    if task.due_on is None:
+        return f"Due {task.due}" if task.due else ""
+    clock = "" if task.due_at is None else f" at {local(task.due_at):%H:%M}"
+    return f"Due {day_words(date.fromisoformat(task.due_on), local(now).date())}{clock}"
+
+
+def notice(tasks: Sequence[Task], *, closed: bool, now: int) -> tuple[str, str]:
     """A notification's title and text. `closed`: they came due before Evra was started."""
     if len(tasks) > 1:
         title = f"{len(tasks)} reminders" + (f" while {APP_NAME} was closed" if closed else "")
@@ -30,7 +41,7 @@ def notice(tasks: Sequence[Task], *, closed: bool) -> tuple[str, str]:
     facts = [
         f"From {task.who}" if task.who else "",
         f"For {task.for_whom}" if task.for_whom else "",
-        f"Due {task.due}" if task.due else "",
+        _due(task, now),
     ]
     return task.text, " · ".join(f for f in facts if f) or f"A reminder from {APP_NAME}"
 
@@ -68,7 +79,7 @@ class ReminderService:
             if not due:
                 return
             closed = all((t.remind_at or 0) < self._started for t in due)
-            title, text = notice(due, closed=closed)
+            title, text = notice(due, closed=closed, now=now)
             ids = [t.id for t in due]
             if self._notify(title, text, ids):
                 store.mark_sent(ids, now)

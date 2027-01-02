@@ -122,3 +122,26 @@ def test_words_nobody_said_make_no_task_and_change_no_words() -> None:
     raw = form(said="Make that Friday", action="change", number=1, task="Rob it", due="Friday")
     [found] = checked(raw, "Make that Friday.", None, SAVED)
     assert found.task == ""
+
+
+def test_remind_me_of_a_saved_task_is_about_that_one() -> None:
+    saved = ["Call the bank"]
+    form_ = form(said="Remind me at 3 to call the bank", task="Call the bank", remind="at 3")
+    [found] = checked(form_, "Remind me at 3 to call the bank.", None, saved)
+    assert (found.action, found.of, found.remind, found.asked) == ("change", 0, "at 3", True)
+    later = form(said="Make that 4", action="change", number=4, task="Call the bank")
+    assert checked(later, "Make that 4.", None, saved)[0].of == 0  # 4 is the time
+    again = form(said="I have to call the bank", task="Call the bank")
+    assert checked(again, "I have to call the bank.", None, saved) == ()
+
+
+def test_only_the_task_to_be_reminded_of_asks_for_a_time() -> None:
+    draft = form(said="I'll send the draft to Zoe", task="Send the draft")
+    cat = form(said="Remind me to feed the cat", task="Feed the cat", remind="at 3")
+    message = "I'll send the draft to Zoe. Remind me to feed the cat at 3."
+    assert [
+        f.asked for f in checked({"tasks": draft["tasks"] + cat["tasks"]}, message, None, [])
+    ] == [False, True]
+    [alone] = checked(draft, "I'll send the draft to Zoe. Remind me.", None, [])
+    assert alone.asked
+    assert not asks_to_be_reminded("Don't remind me of that.")

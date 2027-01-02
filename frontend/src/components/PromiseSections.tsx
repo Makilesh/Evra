@@ -239,6 +239,8 @@ export function PromiseRow({ promise, status, onStatus, onOpenMeeting, onOpenCha
   );
 }
 
+const intoView = (line: HTMLElement | null) => line?.scrollIntoView({ block: "nearest" });
+
 /** "Remind me again in an hour · tomorrow", in words that Python reads as the owner's own. */
 function RemindAgain({ id }: { id: string }) {
   const [failed, setFailed] = useState(false);
@@ -252,7 +254,7 @@ function RemindAgain({ id }: { id: string }) {
     </button>
   );
   return (
-    <p className="text-[13px] leading-5 text-muted">
+    <p ref={intoView} className="text-[13px] leading-5 text-muted">
       {strings.remindAgain} {button(strings.inAnHour)} · {button(strings.tomorrowMorning)}
       {failed && <span role="status"> · {strings.taskNotChanged}</span>}
     </p>

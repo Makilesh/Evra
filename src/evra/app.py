@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -45,6 +46,8 @@ from evra.web.http import WebHttp
 from evra.workers.tts import TtsClient
 
 log = structlog.get_logger(__name__)
+
+SETTLES_S = 2.0  # what was pressed just before the window closed has reached Python by then
 
 
 class WindowOpener(Protocol):
@@ -206,11 +209,21 @@ def build_app(paths: AppPaths, *, debug: bool, in_tray: bool = False) -> App:
 
     def quiet() -> None:
         """The window was closed and Evra stays: nothing listens, records or speaks unseen. A
-        recording ends as Stop ends it, and its note is written."""
-        talk.end()
-        voices.stop_playing()
-        service.stop_mic_check()
-        service.stop()
+        recording ends as Stop ends it, and its note is written. One just asked for can't be
+        stopped before it has begun, so this looks until that is settled."""
+        until = time.monotonic() + SETTLES_S
+
+        def going_on() -> bool:
+            return talk.running or service.state()["state"] in ("loading", "recording")
+
+        while tray.is_hidden and (time.monotonic() < until or going_on()):
+            if talk.running:
+                talk.end()
+            voices.stop_playing()
+            service.stop_mic_check()
+            if service.state()["state"] == "recording":
+                service.stop()
+            time.sleep(0.1)
 
     def first_time() -> bool:
         if service.settings.reminders.told:
@@ -308,7 +321,7 @@ def run_app(
         return 0  # the copy that runs shows its window
     try:
         app = build_app(paths, debug=debug or debug_enabled(), in_tray=in_tray)
-        only.on_second(app.tray.open)
+        only.on_second(app.tray.open_for_second)
         app.reminders.start()
         try:
             opener(

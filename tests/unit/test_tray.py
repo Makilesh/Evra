@@ -3,6 +3,7 @@ registry. The real ones were tried in `spikes/tray`."""
 
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,17 +61,20 @@ def made(stays: bool, *, first: bool = False, works: bool = True) -> Any:
 
     icon, window, hidden = Icon(), Window(), threading.Event()
     opened: list[list[str]] = []
+    threads: list[threading.Thread] = []
     tray = Tray(
         stays=lambda: stays,
         hidden=hidden.set,
-        opened=opened.append,
+        opened=lambda ids: (opened.append(ids), threads.append(threading.current_thread())),
         first_time=lambda: first,
         make=make,
         on_gui=lambda _, call: call(),
     )
     tray.attach(window, Path("x.ico"))
     window.events.loaded[0]()
-    return SimpleNamespace(tray=tray, icon=icon, window=window, hidden=hidden, opened=opened)
+    return SimpleNamespace(
+        tray=tray, icon=icon, window=window, hidden=hidden, opened=opened, threads=threads
+    )
 
 
 def test_closing_hides_the_window_while_a_reminder_waits() -> None:
@@ -93,6 +97,10 @@ def test_a_clicked_notification_opens_evra_at_its_tasks() -> None:
     title, text = t.icon.shown[0]
     assert (len(title), len(text)) == (63, 250)
     t.tray.clicked()
+    until = time.monotonic() + 5
+    while not t.threads and time.monotonic() < until:
+        time.sleep(0.01)
+    assert t.threads[0] is not threading.current_thread()  # the page is told by the GUI thread
     assert t.window.calls == ["show"] and t.opened == [["t1"]]
     t.window.native.WindowState = "Minimized"
     t.tray.open()
@@ -114,7 +122,18 @@ def test_a_second_copy_shows_the_first_and_one_started_while_it_leaves_takes_ove
 
     first, shown = claim(tmp_path), threading.Event()
     assert first is not None
-    first.on_second(shown.set)
+    fails = [True]
+
+    def show() -> None:
+        if fails and fails.pop():
+            raise AttributeError("no window yet")
+        shown.set()
+
+    first.on_second(show)
+    elsewhere(lambda: claim(tmp_path)).join(5)
+    while fails:
+        time.sleep(0.01)
+    got.clear()
     elsewhere(lambda: claim(tmp_path)).join(5)
     assert got == [None] and shown.wait(5)
     other = claim(tmp_path / "other")
@@ -157,3 +176,21 @@ def test_starting_with_windows_is_one_value(monkeypatch: pytest.MonkeyPatch) -> 
     assert values["Evra"].endswith(" -m evra run --in-tray")
     assert startup.start_with_windows(False) and values == {}
     assert startup.start_with_windows(False)  # off already
+
+
+def test_a_second_copy_started_before_the_window_is_there_shows_it_then() -> None:
+    window, icon = Window(), Icon()
+    tray = Tray(
+        stays=lambda: True,
+        hidden=lambda: None,
+        opened=lambda ids: None,
+        make=lambda *_: icon,
+        on_gui=lambda _, call: call(),
+    )
+    asked = threading.Thread(target=tray.open_for_second)
+    asked.start()
+    tray.attach(window, Path("x.ico"))
+    assert window.calls == []
+    window.events.loaded[0]()
+    asked.join(5)
+    assert window.calls == ["show"]

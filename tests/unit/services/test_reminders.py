@@ -2,12 +2,14 @@
 
 import sqlite3
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 
 from evra.services.reminders import ReminderService, notice
 from evra.store.db import connect
 from evra.store.migrate import migrate
 from evra.store.tasks import Task, TaskStore, Timing
+from evra.tasks.when import moment
 
 START = 1_000_000
 
@@ -101,7 +103,15 @@ def test_one_that_could_not_be_shown_is_tried_again(tmp_path: Path) -> None:
 def test_what_a_notification_says(tmp_path: Path) -> None:
     clock = Clock(tmp_path)
     mine = clock.task("Send the quote", 1, for_whom="Priya")
-    assert notice([mine], closed=True) == ("Send the quote", "For Priya")
+    assert notice([mine], closed=True, now=1) == ("Send the quote", "For Priya")
     theirs = clock.task("Send the numbers", 1, who="Arjun")
-    assert notice([theirs], closed=False)[1] == "From Arjun"
-    assert notice([clock.task("Rest", 1)], closed=False)[1] == "A reminder from Evra"
+    assert notice([theirs], closed=False, now=1)[1] == "From Arjun"
+    assert notice([clock.task("Rest", 1)], closed=False, now=1)[1] == "A reminder from Evra"
+
+
+def test_a_notification_names_the_day_as_it_is_seen_then(tmp_path: Path) -> None:
+    day = datetime(2026, 11, 19, 15)
+    timing = Timing(due="tomorrow at 3", due_on="2026-11-19", due_at=moment(day), remind_at=1)
+    task = Clock(tmp_path).store.add(text="Send the quote", timing=timing)
+    said = notice([task], closed=False, now=moment(day.replace(hour=14)))
+    assert said == ("Send the quote", "Due today at 15:00")

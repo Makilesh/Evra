@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
 import { getApi, type ChatTask } from "@/bridge";
 import { Line, META } from "@/components/ListRows";
-import { chatTime } from "@/format";
+import { chatTime, dueWhen } from "@/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/strings";
 
@@ -23,8 +23,9 @@ function TaskRow({ task, now }: { task: ChatTask; now: () => number }) {
   const undoes = open || (task.status === "dismissed" && task.changed);
   const asking = open && (task.ask || changing);
   const said = task.status === "done" ? strings.done : !open ? strings.setAside : task.changed ? strings.taskChanged : strings.taskAdded;
+  const due = dueWhen(task, now());
   const facts = [
-    task.due && strings.taskDue(task.due),
+    due && strings.taskDue(due),
     open && task.remind_at !== null && strings.reminderAt(chatTime(task.remind_at, now())),
     task.chat_id === null && strings.taskOutsideChat,
   ].filter(Boolean);

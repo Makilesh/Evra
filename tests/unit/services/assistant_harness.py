@@ -84,6 +84,7 @@ class Fake(FakeProvider):
         super().__init__(list(replies), streams=list(streams), gpu=gpu)
         self.titles = list(titles)
         self.tasks: list[dict[str, Any]] = []  # A30's forms, in turn
+        self.hold_tasks = False
         self.task_calls: list[list[ChatMessage]] = []
         self.read_ahead: list[list[ChatMessage]] = []
         self.title_calls: list[list[ChatMessage]] = []
@@ -132,6 +133,9 @@ class Fake(FakeProvider):
             return ChatResult("{}", 1, 1, 0.1, False)
         if "tasks" in schema["properties"]:  # A30: no task, unless told
             self.task_calls.append(list(messages))
+            if self.hold_tasks:
+                self.hold_tasks = False
+                self._hold(cancel)
             form = self.tasks.pop(0) if self.tasks else {"tasks": []}
             return ChatResult(json.dumps(form), 1, 1, 0.1, False)
         if self.hold_json:

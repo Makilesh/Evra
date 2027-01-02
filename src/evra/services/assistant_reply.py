@@ -41,7 +41,15 @@ from evra.assistant.views import message_view
 from evra.config import LlmSettings
 from evra.documents.search import DocumentSearch
 from evra.llm.cancel import Cancel
-from evra.llm.provider import ChatChunk, ChatMessage, ChatResult, LlmError, LlmProvider, Sampling
+from evra.llm.provider import (
+    ChatChunk,
+    ChatMessage,
+    ChatResult,
+    LlmCancelled,
+    LlmError,
+    LlmProvider,
+    Sampling,
+)
 from evra.notes.ask import ask_settings
 from evra.notes.errors import NoteError
 from evra.notes.job import failure_reason
@@ -423,7 +431,14 @@ class Reply:
         if not self._read_for_tasks() or not asks_to_be_reminded(text):
             return None
         started = time.monotonic()
-        turn = self._tasks_of(conn, chats, provider, settings, self.answer_id, self._cancel)
+        try:
+            turn = self._tasks_of(conn, chats, provider, settings, self.answer_id, self._cancel)
+        except LlmCancelled as exc:
+            stopped = self._failed(exc.reason, settings)
+            return dataclasses.replace(stopped, state="stopped", kind="reminded")
+        except LlmError as exc:  # the model answers, and it is read again after that
+            log.info("tasks_not_read", reason=failure_reason(exc), waiting=1)
+            return None
         self._tasks_read = True
         said = reminder_words(turn.shown, self.job.answer.created_at)
         if not said or asks_more(text, turn.found):

@@ -17,6 +17,7 @@ from evra.constants import APP_NAME
 log = structlog.get_logger(__name__)
 
 TITLE_MAX, TEXT_MAX = 63, 250  # Windows' limits are 63 and 255
+OPENS_S = 60.0
 STAYING = (
     f"{APP_NAME} is still here",
     "It stays by the clock to send your reminders. To close it, right-click its icon and choose"
@@ -89,9 +90,11 @@ class Tray:
         self._stays, self._hidden, self._opened = stays, hidden, opened
         self._first_time = first_time
         self.start_hidden = start_hidden
+        self.is_hidden = False  # by the X; not as Evra starts by the clock
         self._make, self._on_gui = make, on_gui
         self._window: Any = None
         self._icon: Any = None
+        self._ready = threading.Event()  # the window can be shown
         self._shown: list[str] = []  # the last notification's tasks
 
     def attach(self, window: Any, icon: Path) -> None:
@@ -110,6 +113,7 @@ class Tray:
                 log.warning("no_tray_icon", error=type(exc).__name__)
                 if self.start_hidden:
                     window.show()
+            self._ready.set()
 
         window.events.loaded += loaded
         window.events.closing += self.closing
@@ -125,17 +129,24 @@ class Tray:
             self.gone()
             return True
         self._window.hide()
+        self.is_hidden = True
         threading.Thread(target=self._after_hiding, name="hidden", daemon=True).start()
         return False
 
     def _after_hiding(self) -> None:
-        self._hidden()
         if self._first_time():
             self.notify(*STAYING, [])
+        self._hidden()
+
+    def open_for_second(self) -> None:
+        """Another copy was started, maybe before this one's window is there to show."""
+        self._ready.wait(OPENS_S)
+        self.open()
 
     def open(self) -> None:
         if self._window is None:
             return
+        self.is_hidden = False
         if str(self._window.native.WindowState) == "Minimized":
             self._window.restore()  # only then: it would shrink a maximised window
         self._window.show()
@@ -155,7 +166,9 @@ class Tray:
     def clicked(self) -> None:
         self.open()
         if self._shown:
-            self._opened(self._shown)
+            # on a thread: telling the page waits for the GUI thread, which runs this click
+            shown = list(self._shown)
+            threading.Thread(target=self._opened, args=(shown,), name="opened", daemon=True).start()
 
     def notify(self, title: str, text: str, ids: Sequence[str]) -> bool:
         """Show a notification. False when it could not be: no icon yet, or Evra is closing."""

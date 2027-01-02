@@ -5,6 +5,7 @@ raises, and keeps a task only when it rests on the owner's own words. Times stay
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -54,7 +55,8 @@ SCHEMA: dict[str, Any] = {
 }
 
 _REMIND = re.compile(
-    r"\b(?:remind me|(?:set|give|send) me (?:a|the) reminder|(?:set|add) a reminder"
+    r"(?<!don't )(?<!do not )(?<!need to )\b(?:remind me|(?:set|give|send) me (?:a|the) reminder"
+    r"|(?:set|add) a reminder"
     r"|(?:don't|do not) let me forget)\b",
     re.IGNORECASE,
 )
@@ -64,6 +66,7 @@ _YES = re.compile(
     r"|do (?:that|it)|good idea|great idea|sounds good|perfect)\b",
     re.IGNORECASE,
 )
+_REMINDER = re.compile(r"\b(?:reminders?|remind(?:ing)? me)\b", re.IGNORECASE)
 _UNSURE = re.compile(
     r"\b(?:maybe|perhaps|might|possibly|not sure|unsure|i wonder|think about it|one day|some ?day"
     r"|i wish|if i|what if|should i|shall i)\b",
@@ -88,6 +91,11 @@ class Found:
 
 def asks_to_be_reminded(message: str) -> bool:
     return _REMIND.search(message.replace("\u2019", "'")) is not None
+
+
+def names_reminder(said: str) -> bool:
+    """Whether the words are about a reminder, not the task itself: "forget that reminder"."""
+    return _REMINDER.search(said) is not None
 
 
 def says_yes(message: str) -> bool:
@@ -125,6 +133,8 @@ def _one(
         return None
     number = raw.get("number")
     of = number - 1 if type(number) is int and 1 <= number <= len(saved) else None
+    if action == "change" and len(saved) == 1:
+        of = 0  # "make that 4" gave the number 4
     who = _text(raw.get("who"))
     if who.casefold() not in _OWNER and not _heard(who, heard):
         return None  # a person nobody named
@@ -135,7 +145,7 @@ def _one(
         words = _text(raw.get(key))
         return words if words and _within(words, times) else ""
 
-    due, remind = copied("due"), copied("remind") if asked else ""
+    due, remind = copied("due"), copied("remind") if asked or action == "change" else ""
     if action in ("change", "remove"):
         question = _asks(said, message) and not _TO_EVRA.search(message)
         if of is None or (not asked and (question or _UNSURE.search(said))):
@@ -149,16 +159,33 @@ def _one(
         return None
     if not shared_words(task, times):
         return None  # made up, or Evra's own idea without a yes
-    if any(SequenceMatcher(None, task.casefold(), s.casefold()).ratio() >= _SAME for s in saved):
-        return None
+    for n, text in enumerate(saved):
+        if SequenceMatcher(None, task.casefold(), text.casefold()).ratio() >= _SAME:
+            # said before: nothing new, unless it is now to be reminded of
+            return Found("change", n, None, None, "", said, due, remind, True) if asked else None
     for_whom = _named(_text(raw.get("for_whom")), heard)
     return Found("add", None, _named(who, heard), for_whom, task, said, due, remind, asked)
 
 
+def _only_those_asked_for(kept: Sequence[Found], message: str) -> list[Found]:
+    """ "I'll send the draft. Remind me to feed the cat.": only the cat's reminder was asked for.
+    With a request that belongs to none of them ("Call the bank. Remind me at 3."), all."""
+    sentences = [s for s in _sentences(message) if asks_to_be_reminded(s)]
+    own = [f for f in kept if asks_to_be_reminded(f.said)] or [
+        f for f in kept if any(_within(f.said, s) for s in sentences)
+    ]
+    return [
+        f if not own or f in own or f.remind else dataclasses.replace(f, asked=False) for f in kept
+    ]
+
+
+def _sentences(message: str) -> list[str]:
+    return re.split(r"(?<=[.?!])\s+", message)
+
+
 def _asks(said: str, message: str) -> bool:
     """Whether the sentence it rests on is a question."""
-    sentences = re.split(r"(?<=[.?!])\s+", message)
-    return any(s.rstrip().endswith("?") and _within(said, s) for s in sentences)
+    return any(s.rstrip().endswith("?") and _within(said, s) for s in _sentences(message))
 
 
 def checked(
@@ -177,7 +204,7 @@ def checked(
     except Exception:  # a hostile form must still give no task
         log.warning("tasks_unreadable")
         return ()
-    return tuple(found for found in kept if found is not None)
+    return tuple(_only_those_asked_for([f for f in kept if f is not None], message))
 
 
 def _asked(message: str, before: Turn | None, saved: Sequence[str]) -> str:

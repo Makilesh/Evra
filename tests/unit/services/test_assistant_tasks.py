@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from evra.llm.provider import LlmError
 from evra.store.db import connect
 from evra.store.tasks import Task, TaskStore
 from tests.unit.services.assistant_harness import Fake, Harness
@@ -119,3 +120,62 @@ def test_a_question_that_came_too_soon_is_read_for_tasks_later(h: Harness) -> No
     ask(h, service, "And then?", first["chat"]["id"], 2)
     assert ["Hello." in c[1].content for c in provider.task_calls] == [True, True]
     assert service._unread == {}
+
+
+def test_a_reminder_from_a_chat_that_is_not_saved_can_be_called_off_there(h: Harness) -> None:
+    provider = Fake(streams=["Fine.", "Sure."])
+    service = h.service(provider)
+    said = "Remind me tomorrow to send the quote"
+    provider.tasks = [form(said=said, remind="tomorrow")]
+    first = ask(h, service, said + ".", save=False)
+    provider.tasks = [
+        {
+            "tasks": [
+                *form(said="forget that reminder", action="remove", number=1)["tasks"],
+                *form(said="I'll call Ben", task="Call Ben")["tasks"],
+            ]
+        }
+    ]
+    ask(h, service, "No, forget that reminder. I'll call Ben.", first["chat"]["id"], 2, save=False)
+    assert kept(h) == []  # the reminder is gone, and nothing new is kept
+
+
+@pytest.mark.parametrize("how", ["stop", "delete"])
+def test_a_reminder_ended_while_it_is_read(h: Harness, how: str) -> None:
+    provider = Fake()
+    provider.hold_tasks = True
+    service = h.service(provider)
+    reply = service.ask(None, "general", "Remind me to call the bank in two hours.")
+    assert provider.held.wait(5)
+    if how == "stop":
+        service.stop(reply["answer"]["id"])
+    else:
+        service.delete(reply["chat"]["id"])
+    h.ended(1)
+    assert kept(h) == []
+    if how == "stop":
+        shown = h.last(reply["answer"]["id"])
+        assert (shown["state"], shown["reason"]) == ("stopped", "stopped")
+
+
+def test_a_question_during_the_reading_takes_over_and_both_are_read(h: Harness) -> None:
+    provider = Fake(streams=["Fine.", "Sure."])
+    provider.hold_tasks = True
+    service = h.service(provider)
+    first = service.ask(None, "general", "I'll send the quote.")
+    assert provider.held.wait(5)
+    provider.tasks = [form(said="I'll send the quote")]
+    ask(h, service, "And then?", first["chat"]["id"], 2)
+    assert [t.text for t in kept(h)] == [form()["tasks"][0]["task"]]
+
+
+def test_a_reading_that_fails_by_itself_leaves_the_model_to_answer(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any, **__: Any) -> None:
+        raise LlmError("bad reply")
+
+    monkeypatch.setattr("evra.services.assistant_reply.tasks_of_turn", broken)
+    reply = ask(h, h.service(Fake(streams=["I can't."])), "Remind me to call the bank.")
+    shown = h.last(reply["answer"]["id"])
+    assert (shown["state"], shown["text"]) == ("answered", "I can't.")

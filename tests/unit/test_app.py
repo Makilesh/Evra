@@ -443,3 +443,32 @@ def test_a_running_talk_holds_the_reader_up_and_keeps_the_voice(
     assert (app.documents.reader._busy(), app.voices._talking()) == (False, False)
     monkeypatch.setattr(TalkService, "running", True)
     assert (app.documents.reader._busy(), app.voices._talking()) == (True, True)
+
+
+def test_a_recording_still_starting_as_the_window_closes_is_stopped_once_it_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its microphone must never stay open unseen: a stop while it loads does nothing."""
+    import threading
+
+    app = build_app(AppPaths.under(tmp_path), debug=False)
+    monkeypatch.setattr("evra.app.SETTLES_S", 0.0)
+    state, looks, stopped = ["loading"], [0], threading.Event()
+
+    def stop() -> dict[str, object]:
+        if state[0] == "recording":  # as the real one
+            state[0] = "processing"
+            stopped.set()
+        return {"ok": True}
+
+    def look() -> dict[str, str]:
+        looks[0] += 1
+        if looks[0] == 5:
+            state[0] = "recording"
+        return {"state": state[0]}
+
+    monkeypatch.setattr(app.service, "state", look)
+    monkeypatch.setattr(app.service, "stop", stop)
+    app.tray.is_hidden = True
+    app.tray._hidden()
+    assert stopped.is_set() and state == ["processing"]

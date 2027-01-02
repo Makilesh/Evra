@@ -3,6 +3,7 @@
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -104,3 +105,66 @@ def test_deleting_the_chat_keeps_its_tasks(conn: sqlite3.Connection) -> None:
     chats.delete(chat.id)
     [kept] = store.open()
     assert (kept.chat_id, kept.chat_title, kept.remind_at) == (None, None, 5)
+
+
+@pytest.mark.parametrize(
+    ("first", "then", "due_on", "remind"),
+    [  # "make that 4", wherever the model put the 4, moves the reminder that was asked for
+        ({"remind": "at 3"}, {"due": "4"}, None, "2026-11-18 16:00"),
+        ({"remind": "at 3"}, {"remind": "4"}, None, "2026-11-18 16:00"),
+        ({"remind": "at 3"}, {"due": "by Friday"}, "2026-11-20", "2026-11-20 09:00"),
+        ({"remind": "at 3"}, {"said": "No, make that 4."}, None, "2026-11-18 16:00"),
+        ({"remind": "at 3"}, {"said": "Actually 5 is better."}, None, "2026-11-18 17:00"),
+        ({"remind": "at 3"}, {"said": "Make it a short call"}, None, "2026-11-18 15:00"),
+        # with no day named, it stays on the day it had
+        ({"remind": "tomorrow at 9"}, {"remind": "8"}, None, "2026-11-19 08:00"),
+        ({"remind": "tomorrow at 9"}, {"remind": "in two hours"}, None, "2026-11-18 12:00"),
+        ({"due": "by 5 pm on Friday"}, {"due": "4 pm"}, "2026-11-20", "2026-11-20 15:00"),
+        ({"due": "by Friday"}, {"remind": "Thursday"}, "2026-11-19", "2026-11-19 09:00"),
+        ({"due": "by Friday"}, {"due": "4", "said": "Move the reminder to 4"}, "2026-11-20",
+         "2026-11-20 16:00"),
+        ({"due": "by Friday"}, {"remind": "at 3", "asked": True}, "2026-11-20", "2026-11-18 15:00"),
+    ],
+)  # fmt: skip
+def test_which_time_a_change_moves(
+    conn: sqlite3.Connection,
+    first: dict[str, Any],
+    then: dict[str, Any],
+    due_on: str | None,
+    remind: str,
+) -> None:
+    [task] = save(conn, found(**first))
+    [moved] = save(conn, found("", **{"action": "change", "of": 0, **then}), saved=(task,))
+    assert (moved.due_on, moved.remind_at, moved.ask) == (due_on, ms(remind), False)
+
+
+def test_each_undo_takes_back_one_change(conn: sqlite3.Connection) -> None:
+    store = TaskStore(conn)
+    [task] = save(conn, found(due="by Friday"))
+    [second] = save(conn, found("", action="change", of=0, due="Thursday"), saved=(task,))
+    [third] = save(conn, found("", action="change", of=0, due="Monday"), saved=(second,))
+    assert store.undo(task.id) and store.get(task.id) == second and third != second
+    assert store.undo(task.id) and store.get(task.id) == task
+    assert store.undo(task.id) and store.open() == []
+
+
+def test_a_reminder_that_was_sent_is_not_sent_again(conn: sqlite3.Connection) -> None:
+    store = TaskStore(conn)
+    [task] = save(conn, found(due="by Friday"))
+    store.mark_sent([task.id], 5)
+    save(conn, found("Post the quote", action="change", of=0), saved=(task,))
+    assert store.next_reminder() is None  # new words only
+    save(conn, found("", action="change", of=0, due="Monday"), saved=(store.get(task.id),))
+    assert store.next_reminder() is not None  # a new time
+    store.undo(task.id)
+    assert store.next_reminder() is None
+
+
+def test_forgetting_the_reminder_keeps_a_promise_with_a_day(conn: sqlite3.Connection) -> None:
+    [promise] = save(conn, found(due="by Friday"))
+    [alarm] = save(conn, found("Call the bank", remind="at 3"))
+    gone = {"action": "remove", "said": "Forget that reminder"}
+    [kept] = save(conn, found("", of=0, **gone), saved=(promise,))
+    assert (kept.status, kept.due_on, kept.remind_at) == ("open", "2026-11-20", None)
+    [dropped] = save(conn, found("", of=0, **gone), saved=(alarm,))
+    assert dropped.status == "dismissed"

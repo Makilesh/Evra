@@ -16,6 +16,8 @@ const TASK: ChatTask = {
   chat_id: "c1",
   text: "Send Priya the quote",
   due: "by Friday",
+  due_on: "2026-12-11",
+  due_at: null,
   ask: false,
   status: "open",
   remind_at: new Date(TODAY).setHours(33, 0, 0, 0), // tomorrow at 09:00
@@ -31,7 +33,7 @@ it("a saved task shows under its turn with its reminder, and Undo takes it back"
   const api = await openChat(chat({}));
   const row = exchange(QUESTION.text);
   expect(row).toHaveTextContent("Added to Promises Send Priya the quote");
-  expect(row).toHaveTextContent("Due by Friday · Reminder Tomorrow 09:00 · Change · Undo");
+  expect(row).toHaveTextContent("Due Fri 11 Dec · Reminder Tomorrow 09:00 · Change · Undo");
   await userEvent.click(within(row).getByRole("button", { name: "Undo: Send Priya the quote" }));
   expect(api.undo_task).toHaveBeenCalledWith("t1");
   vi.mocked(api.open_chat).mockResolvedValue({ ...chat({}), messages: [QUESTION, chatMessage({ id: "a1", kind: "answer", state: "answered", text: "Good." })] });

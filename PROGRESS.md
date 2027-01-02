@@ -6,6 +6,7 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
 
 - **Built** (plan `docs/superpowers/plans/2027-01-02-talk-4-tasks.md`): a task or promise said in a typed chat goes to Promises, shown under the turn with Change and Undo. "Remind me" is answered with the time Evra set. Each reminder is one Windows notification, held while recording or talking. Closing the window keeps Evra by the clock while one waits, and only one copy runs. Settings has a Reminders row. Migration 0009.
 - **Measured** (gemma4:12b): 29 of 30 tasks caught, 0 of 30 other messages saved; the next answer starts no later (0.45 s either way).
+- **Reviewed** by a fresh reader: 15 findings, 13 fixed, one fixed in part (times that were guessed) and one left in BACKLOG (a shutdown that is cancelled). The worst: a click on a notification would have frozen Evra, and the microphone could have opened just after the window was closed.
 - **Run once for real** on made-up data, from the X to the notification (DECISIONS "Reminders come from the tray").
 
 ## 2027-01-02 - Better web search, typed and spoken, part 3 of Talk (branch `solo-mode`, not merged)

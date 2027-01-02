@@ -171,17 +171,25 @@ class TaskStore:
                 return True
             old = json.loads(row["before_json"])
             self._conn.execute(
-                "UPDATE task SET text = ?, message_id = ?, status = 'open', before_json = NULL"
+                "UPDATE task SET text = ?, message_id = ?, status = 'open', before_json = ?"
                 " WHERE id = ?",
-                (old["text"], old["message_id"], task_id),
+                (old["text"], old["message_id"], old.get("before"), task_id),
             )
-            self._time(task_id, Timing(**old["timing"]))
+            self._time(task_id, Timing(**old["timing"]), old.get("sent_at"))
         return True
 
     def _keep_before(self, task_id: str) -> None:
+        """For `undo`, with what an earlier turn changed inside: each Undo takes back one turn."""
         old = self.get(task_id)
         timing = Timing(old.due, old.due_on, old.due_at, old.remind_at, old.ask)
-        kept = {"text": old.text, "message_id": old.message_id, "timing": asdict(timing)}
+        row = self._conn.execute("SELECT before_json FROM task WHERE id = ?", (task_id,)).fetchone()
+        kept = {
+            "text": old.text,
+            "message_id": old.message_id,
+            "timing": asdict(timing),
+            "sent_at": old.sent_at,
+            "before": row["before_json"],
+        }
         self._conn.execute(
             "UPDATE task SET before_json = ? WHERE id = ?", (json.dumps(kept), task_id)
         )
@@ -244,7 +252,13 @@ class TaskStore:
     def _read(self, where: str, *values: object) -> list[Task]:
         return [_task(r) for r in self._conn.execute(f"{_READ} {where}", values).fetchall()]
 
-    def _time(self, task_id: str, timing: Timing) -> None:
+    def _time(self, task_id: str, timing: Timing, sent_at: int | None = None) -> None:
+        """A reminder that was sent and keeps its time stays sent."""
+        row = self._conn.execute(
+            "SELECT at, sent_at FROM reminder WHERE task_id = ?", (task_id,)
+        ).fetchone()
+        if row is not None and row["at"] == timing.remind_at:
+            sent_at = row["sent_at"]
         self._conn.execute(
             "UPDATE task SET due = ?, due_on = ?, due_at = ?, ask = ? WHERE id = ?",
             (timing.due, timing.due_on, timing.due_at, timing.ask, task_id),
@@ -252,5 +266,6 @@ class TaskStore:
         self._conn.execute("DELETE FROM reminder WHERE task_id = ?", (task_id,))
         if timing.remind_at is not None:
             self._conn.execute(
-                "INSERT INTO reminder (task_id, at) VALUES (?, ?)", (task_id, timing.remind_at)
+                "INSERT INTO reminder (task_id, at, sent_at) VALUES (?, ?, ?)",
+                (task_id, timing.remind_at, sent_at),
             )

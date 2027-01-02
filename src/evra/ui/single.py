@@ -11,7 +11,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import structlog
+
 from evra.constants import APP_NAME
+
+log = structlog.get_logger(__name__)
 
 LEAVING_S = 30.0  # a first copy that is closing: how long the second waits for it
 _WAIT_OBJECT_0, _WAIT_ABANDONED = 0, 0x80
@@ -35,7 +39,10 @@ class OnlyCopy:
         def watch() -> None:
             while not self._over:
                 if self._kernel.WaitForSingleObject(self._show, 500) == _WAIT_OBJECT_0:
-                    show()
+                    try:
+                        show()
+                    except Exception as exc:  # the next start must still be heard
+                        log.warning("window_not_shown", error=type(exc).__name__)
 
         self._watching = threading.Thread(target=watch, name="second-copy", daemon=True)
         self._watching.start()

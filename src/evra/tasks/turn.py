@@ -23,7 +23,7 @@ from evra.tasks.when import MORNING, local
 
 LAST: Final = 5  # of the chat's saved tasks, as A30 reads them
 NO_TIME: Final = (
-    "I've added it to Promises, but I couldn't tell when to remind you."
+    "It's on Promises, but I couldn't tell when to remind you."
     " Tell me a day or a time, such as “tomorrow at 9”."
 )
 
@@ -52,21 +52,22 @@ def tasks_of_turn(
     morning: time = MORNING,
 ) -> TurnTasks:
     """Find and save the tasks in the question that `answer_id` answers. A chat that is not saved
-    keeps a task only when the owner asked to be reminded. May raise an LlmError; nothing is
-    saved then."""
+    keeps a task only when the owner asked to be reminded, and can then change
+    it. May raise an LlmError; nothing is saved then."""
     pairs = answered_questions(messages, -1)
     at = next((i for i, (_, final) in enumerate(pairs) if final.id == answer_id), None)
     if at is None or pairs[at][0].kind == CHOSEN:
         return TurnTasks()
     question = pairs[at][0]
-    if not chat.saved and not asks_to_be_reminded(question.text):
+    store = TaskStore(conn)
+    saved = store.of_messages([m.id for m in messages], LAST)
+    keeps = chat.saved or asks_to_be_reminded(question.text)
+    if not keeps and not saved:
         return TurnTasks()
     before = None
     if at > 0:
         asked, answered = pairs[at - 1]
         before = Turn(asked.text, answer_text(answered))
-    store = TaskStore(conn)
-    saved = store.of_messages([m.id for m in messages], LAST)
     found, _ = find_tasks(
         provider,
         model=model,
@@ -75,6 +76,7 @@ def tasks_of_turn(
         saved=[t.text for t in saved],
         cancel=cancel,
     )
+    found = tuple(f for f in found if keeps or f.of is not None)
     shown = save_found(
         conn,
         found,
