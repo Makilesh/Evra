@@ -1,9 +1,9 @@
 """Talk: a hands-free conversation with Evra in an Assistant chat (Talk design §5), one at a time.
 
-A talk answers as General, without the web, whatever the switches say. It holds the slot that
-questions and replies share from its start until it is over, so nothing else asks the model
-meanwhile. Its speech recognition, its speaking queue and its player are its own; its voice comes
-from the worker that Settings' samples use, and those are refused while it runs.
+A talk answers as General whatever the switch says, and may search the web with Web answers on. It
+holds the slot that questions and replies share from its start until it is over, so nothing else
+asks the model meanwhile. Its speech recognition, its speaking queue and its player are its own;
+its voice comes from the worker that Settings' samples use, and those are refused while it runs.
 
 Starting one takes the devices as a mic check does: Evra's voice is hushed, the meeting service's
 `_mic_opening` is held, and the devices are listed again before the microphone opens. A recording
@@ -47,6 +47,7 @@ from evra.talk.session import Microphone, Parts, Recogniser, TalkSession, Voice
 from evra.talk.speak import SpeakingQueue, SpeechEvent
 from evra.talk.teller import Teller
 from evra.transcribe.cli import SPEECH_MODELS
+from evra.web.gather import WebSources
 from evra.workers.asr import AsrClient
 from evra.workers.tts import Synthesizer
 
@@ -89,6 +90,7 @@ class TalkService:
         voice_id: Callable[[], str],
         voice: TalkVoice,
         provider_factory: Callable[[LlmSettings], LlmProvider],
+        web: Callable[[], WebSources | None] = lambda: None,  # None while Web answers is off
         microphone: Callable[[Callable[[ListenEvent], None]], Microphone] | None = None,
         recogniser: Callable[[], Recogniser] | None = None,
         player: Callable[[], Player] = Player,
@@ -109,6 +111,7 @@ class TalkService:
         self._voice_id = voice_id
         self._synthesizer = voice
         self._provider_factory = provider_factory
+        self._web = web
         self._microphone = microphone or self._listener
         self._recogniser = recogniser or (lambda: AsrClient.for_models(paths.models_dir))
         self._player = player
@@ -162,7 +165,8 @@ class TalkService:
         if session is not None:
             return session.state()
         return {
-            "state": "ended", "chat_id": "", "mic": "", "ended": "", "problem": "", "seconds": 0,
+            "state": "ended", "chat_id": "", "mic": "", "ended": "", "problem": "",
+            "searching": False, "seconds": 0,
         }  # fmt: skip
 
     # --- what the rest of the app asks -----------------------------------------------------------
@@ -272,6 +276,7 @@ class TalkService:
             provider_factory=self._provider_factory,
             now=self._now,
             renamed=renamed,
+            web=self._web,
         )
         parts = Parts(
             microphone=self._microphone,

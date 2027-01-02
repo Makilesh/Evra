@@ -66,6 +66,13 @@ class ReplyText:
 
 
 @dataclass(frozen=True)
+class Searching:
+    """The web is searched for `reply`, until more of its text comes."""
+
+    reply: int
+
+
+@dataclass(frozen=True)
 class ReplyDone:
     reply: int
     result: PartnerResult
@@ -117,8 +124,8 @@ class Tick:
 
 Event = (
     ListenEvent | SpeechEvent | Opened | ModelLoaded | EarsReady | Heard | Stored | Began
-    | ReplyText | ReplyDone | ReplyFailed | Quiet | MicClosed | BackgroundDone | Say | Skip
-    | End | Tick
+    | ReplyText | Searching | ReplyDone | ReplyFailed | Quiet | MicClosed | BackgroundDone | Say
+    | Skip | End | Tick
 )  # fmt: skip
 
 
@@ -242,6 +249,7 @@ class StopBackground:
 class Tell:
     state: State
     problem: Problem
+    searching: bool = False  # the web, for the reply under way
 
 
 @dataclass(frozen=True)

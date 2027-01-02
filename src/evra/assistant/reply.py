@@ -48,6 +48,7 @@ from evra.assistant.grounded import (
     passage_cost,
     with_passages,
 )
+from evra.assistant.lookup import Lookup
 from evra.assistant.lookups import Scope, list_answer, list_promises, meetings_in, scope_of
 from evra.assistant.plan import CheckedPlan, make_plan, meetings_system, plan_lists
 from evra.config import LlmSettings
@@ -62,8 +63,7 @@ from evra.notes.semantic import Embedder
 from evra.store.chats import Chat, ChatMode, Message, MessageState, Summary, SummaryKind
 from evra.store.people import Person, PersonStore
 from evra.store.speakers import SpeakerStore
-from evra.web.gather import Source, WebSources
-from evra.web.plan import plan_web
+from evra.web.gather import WebSources
 
 log = structlog.get_logger(__name__)
 
@@ -77,6 +77,7 @@ _KINDS: dict[PlanKind, AnswerKind] = {  # research and draft are answered as top
     "list": "list", "topic": "topic", "research": "topic", "draft": "topic", "detail": "detail",
     "catchup": "catchup", "general": "general", "ask_back": "ask_back", "decline": "decline",
 }  # fmt: skip
+NOT_FOUND_ONLINE = "I searched the web, but couldn't find that."
 _ASKS: dict[str, Ask] = {"who": "who", "when": "when", "which_meeting": "which_meeting"}
 
 
@@ -203,7 +204,8 @@ class _Reply:
                 kept = self._fold(chat, history, "general", on_fold)
                 turns = newest_turns(history_turns(history, mode="general", after=kept.upto))
                 names = self._names()
-                return self._general(self.request.text, kept.text, turns, names, on_delta)
+                looking = self._lookup(chat, history)
+                return self._general(self.request.text, kept.text, turns, names, on_delta, looking)
             with closing(self.deps.connect()) as conn:
                 return self._meetings(conn, chat, history, on_delta, on_fold)
         except (LlmError, NoteError) as exc:
@@ -243,6 +245,22 @@ class _Reply:
         with closing(self.deps.connect()) as conn:
             return [p.name for p in PersonStore(conn).list_people()]
 
+    def _lookup(self, chat: Chat, history: Sequence[Message]) -> Lookup | None:
+        """What looks the question up, with Web answers on."""
+        if self.deps.web is None:
+            return None
+        return Lookup(
+            self.deps.provider,
+            self.deps.web,
+            model=self.deps.llm.model,
+            chat=chat,
+            messages=history,
+            question=self.request.text,
+            now=self.now,
+            cancel=self.cancel,
+            on_stage=self.on_stage,
+        )
+
     def _general(
         self,
         question: str,
@@ -250,35 +268,14 @@ class _Reply:
         turns: Sequence[Turn],
         names: Sequence[str],
         on_delta: Callable[[str, str], None],
+        looking: Lookup | None = None,
     ) -> Outcome:
         """General (A16), streamed, with "writing" at the first piece; "Ask My meetings instead"
-        when the question sounds like the meetings (RULING 16). With Web answers on (General mode
-        only, never My meetings), the question is planned (A22) and looked up first, and the
-        answer is written from the sources (A23)."""
+        when the question sounds like the meetings (RULING 16). `looking` (General mode
+        only, never My meetings) looks the question up first, and the answer is written from the
+        sources (A23), after another search if it asks for one."""
         self.kind = self.planned = "answer"
         writing = False
-        sources: tuple[Source, ...] = ()
-        tried = False  # a lookup ran: with no source, A24 says it read nothing (not "none made")
-        web_failed = False
-        skipped: list[dict[str, str]] = []
-        web = self.deps.web
-        looking = web is not None and self.request.mode == "general"
-        if web is not None and looking:
-            self.on_stage("planning", None)
-            plan, planned = plan_web(
-                self.deps.provider,
-                model=self.deps.llm.model,
-                question=question,
-                now=self.now,
-                cancel=self.cancel,
-            )  # a stop or a provider error ends the reply in `run`, as the answer call's does
-            self.calls.append(_plan_call(planned))
-            if plan.count:
-                tried = True
-                self.on_stage("searching", plan.count)
-                gathered = web.gather(plan, self.cancel)
-                sources, web_failed = gathered.sources, gathered.web_down
-                skipped = gathered.skipped_links
 
         def delta(text: str, thinking: str) -> None:
             nonlocal writing
@@ -287,36 +284,62 @@ class _Reply:
                 self.on_stage("writing", None)
             on_delta(text, thinking)
 
-        day = self.now.date()
-        if sources:
-            system = general_web_system(today=day, summary=summary)
-        elif looking:
-            system = general_no_lookup_system(today=day, summary=summary, tried=tried)
-        else:
-            system = general_system(today=day, summary=summary)
-        result = answer_general(
-            self.deps.provider,
-            model=self.deps.llm.model,
-            system=system,
-            turns=turns,
-            question=question,
-            now=self.now,
-            on_delta=delta,
-            cancel=self.cancel,
-            steer=self.request.steer,
-            sources=sources,
-            web_on=looking,
-        )
-        self.calls.append(result)
+        def write() -> GeneralResult:
+            day = self.now.date()
+            if looking is None:
+                system = general_system(today=day, summary=summary)
+            elif looking.sources:
+                system = general_web_system(today=day, summary=summary)
+            else:
+                system = general_no_lookup_system(
+                    today=day, summary=summary, tried=looking.tried, held_back=looking.held_back
+                )
+            result = answer_general(
+                self.deps.provider,
+                model=self.deps.llm.model,
+                system=system,
+                turns=turns,
+                question=question,
+                now=self.now,
+                on_delta=delta,
+                cancel=self.cancel,
+                steer=self.request.steer,
+                sources=looking.sources if looking else (),
+                web_on=looking is not None,
+                may_search=looking is not None and looking.may_search,
+                in_full=looking.in_full if looking else "",
+            )
+            self.calls.append(result)
+            return result
+
+        if looking is not None:
+            self._search(looking)
+        result = write()
+        if result.asked and looking is not None and looking.may_search:
+            self._search(looking)
+            result = write()
+        silent = result.state == "answered" and not result.text.strip()
+        if looking is not None and looking.tried and silent:  # or it asked for a third search
+            result = dataclasses.replace(result, text=NOT_FOUND_ONLINE)
+            delta(NOT_FOUND_ONLINE, "")
         offer = {"offer": "meetings"} if sounds_like_meetings(question, names) else None
         reason = (self.cancel.reason or "stopped") if result.state == "stopped" else None
         reason = "cut_off" if result.cut else reason  # kept, with a line saying it was cut
-        if reason is None and web_failed:  # every lookup failed: answered from the model alone
+        if (
+            reason is None and looking is not None and looking.web_failed
+        ):  # every lookup failed: answered from the model alone
             reason = "web_failed"
-        shown = {"sources": [s.view() for s in sources]} if sources else {}
-        shown = {**shown, "skipped": skipped} if skipped else shown
+        shown = looking.shown() if looking is not None else {}
         answer = {**(offer or {}), **shown} or None
         return self._outcome(result.state, "answer", answer, text=result.text, reason=reason)
+
+    def _search(self, looking: Lookup) -> None:
+        """A stop or a provider error ends the reply in `run`, as the answer call's does."""
+        made = len(looking.calls)
+        try:
+            looking.search()
+        finally:
+            self.calls += [_plan_call(call) for call in looking.calls[made:]]
 
     def _meetings(
         self,

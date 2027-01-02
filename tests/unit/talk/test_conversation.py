@@ -834,3 +834,34 @@ def test_no_order_of_events_breaks_the_rules() -> None:
                 hearing = False
         w.store_result = "ok"
         w.closed()
+
+
+def test_searching_is_told_until_the_answer_goes_on() -> None:
+    world = World()
+    world.ask("What is an okapi?")
+    world.model("Let me look that up. ")
+    assert world.thinking is not None
+    world.send(m.Searching(world.thinking))
+    assert world.all(m.Tell)[-1] == m.Tell("thinking", "", True)
+    world.sound()
+    assert world.all(m.Tell)[-1] == m.Tell("speaking", "", True)
+    world.model("A forest giraffe. Yes.", done=True)
+    assert world.all(m.Tell)[-1] == m.Tell("speaking", "")
+    while world.sound():
+        pass
+    assert world.table()[-1][-1] == "Let me look that up. A forest giraffe. Yes."
+
+
+def test_esc_while_it_searches_listens_again() -> None:
+    world = World()
+    world.ask("What is an okapi?")
+    world.model("Let me look that up. ")
+    assert world.thinking is not None
+    number = world.thinking
+    world.send(m.Searching(number))
+    world.sound()
+    world.send(m.Skip())
+    world.wait(1.0)
+    assert world.all(m.Tell)[-1] == m.Tell("listening", "")
+    world.send(m.Searching(number))  # late
+    assert world.all(m.Tell)[-1] == m.Tell("listening", "")

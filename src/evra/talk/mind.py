@@ -15,25 +15,34 @@ import structlog
 
 from evra.assistant.compose import NOT_HEARD, Turn, compose, due_fold, fold, newest_turns
 from evra.assistant.general import GENERAL_SAMPLING, general_user
+from evra.assistant.lookup import Lookup
 from evra.assistant.title import propose_title
 from evra.config import LlmSettings
 from evra.llm.cancel import Cancel
-from evra.llm.provider import LlmError, LlmProvider
+from evra.llm.provider import ChatResult, LlmError, LlmProvider
 from evra.notes.context import as_data
 from evra.notes.job import failure_reason
 from evra.services.assistant_reply import assistant_settings
 from evra.store.chats import Chats, ChatStore, MemoryChats, Message
 from evra.talk.messages import Background
-from evra.talk.partner import PartnerResult, partner_system, partner_turns, reply
+from evra.talk.partner import LOOKING, Found, PartnerResult, partner_system, partner_turns, reply
+from evra.web.gather import WebSources
 
 log = structlog.get_logger(__name__)
+
+NOT_FOUND = "I couldn't find that on the web."
 
 
 class Mind(Protocol):
     def load(self, cancel: Cancel) -> None: ...
 
     def answer(
-        self, chat_id: str, said: str, on_text: Callable[[str], None], cancel: Cancel
+        self,
+        chat_id: str,
+        said: str,
+        on_text: Callable[[str], None],
+        on_search: Callable[[], None],
+        cancel: Cancel,
     ) -> PartnerResult: ...
 
     def help(self, chat_id: str, call: Background, cancel: Cancel) -> bool: ...
@@ -49,6 +58,7 @@ class PartnerMind:
         provider_factory: Callable[[LlmSettings], LlmProvider],
         now: Callable[[], datetime],
         renamed: Callable[[], None],
+        web: Callable[[], WebSources | None] = lambda: None,  # None while Web answers is off
     ) -> None:
         self._connect = connect
         self._memory = memory
@@ -56,6 +66,7 @@ class PartnerMind:
         self._provider_factory = provider_factory
         self._now = now
         self._renamed = renamed
+        self._web = web
 
     def load(self, cancel: Cancel) -> None:
         """Have the model in memory, with the instructions a new chat's replies begin with. By a
@@ -64,21 +75,81 @@ class PartnerMind:
         self._read_in(self._provider_factory(settings), settings.model, "", [], cancel)
 
     def answer(
-        self, chat_id: str, said: str, on_text: Callable[[str], None], cancel: Cancel
+        self,
+        chat_id: str,
+        said: str,
+        on_text: Callable[[str], None],
+        on_search: Callable[[], None],
+        cancel: Cancel,
     ) -> PartnerResult:
-        """The partner's reply to `said`, the chat's question whose answer is still to come."""
+        """The partner's reply to `said`, the chat's question whose answer is still to come. When
+        it wants the web, that is said and `on_search` told, and the reply goes on from what was
+        found, after another search if it asks for one."""
         settings = assistant_settings(self._llm())
         with closing(self._connect()) as conn:
-            summary, turns = self._read(self._chats(conn), chat_id)
-        return reply(
-            self._provider_factory(settings),
+            chats = self._chats(conn)
+            summary, turns = self._read(chats, chat_id)
+            before = _before_the_latest(chats.messages(chat_id))
+            chat = chats.get(chat_id)
+        provider, web, now = self._provider_factory(settings), self._web(), self._now()
+        results: list[PartnerResult] = []
+
+        def ask(looked: Lookup | None = None) -> PartnerResult:
+            result = reply(
+                provider,
+                model=settings.model,
+                summary=summary,
+                turns=turns,
+                said=said,
+                now=now,
+                on_delta=on_text,
+                cancel=cancel,
+                web=web is not None,
+                sources=looked.sources if looked else (),
+                found=_how_it_went(looked) if looked else None,
+                in_full=looked.in_full if looked else "",
+            )
+            results.append(result)
+            return result
+
+        result = ask()
+        if web is None or not result.asked:
+            return result
+        begun = LOOKING
+        if result.text.strip():  # it has begun in its own words
+            begun = result.text.rstrip() + " "
+            on_text(begun[len(result.text) :])
+        else:
+            on_text(LOOKING)
+        on_search()
+        looked = Lookup(
+            provider,
+            web,
             model=settings.model,
-            summary=summary,
-            turns=turns,
-            said=said,
-            now=self._now(),
-            on_delta=on_text,
+            chat=chat,
+            messages=before,
+            question=said,
+            now=now,
             cancel=cancel,
+            on_stage=lambda stage, count: None,
+        )
+        looked.search()
+        result = ask(looked)
+        if result.asked and looked.may_search:
+            looked.search()
+            result = ask(looked)
+        text = result.text
+        if not text.strip():  # it asked again, though told that there are no more searches
+            text = NOT_FOUND
+            on_text(text)
+        calls: list[PartnerResult | ChatResult] = [*results, *looked.calls]
+        return PartnerResult(
+            text=begun + text,
+            tokens_in=sum(call.tokens_in for call in calls),
+            tokens_out=sum(call.tokens_out for call in calls),
+            seconds=sum(call.seconds for call in calls),
+            cut=result.cut,
+            web=looked.shown() or None,
         )
 
     def help(self, chat_id: str, call: Background, cancel: Cancel) -> bool:
@@ -103,6 +174,10 @@ class PartnerMind:
             return True
         return False
 
+    def _system(self, summary: str) -> str:
+        """As the replies have it, so that Ollama reuses what it has read."""
+        return partner_system(summary, web=self._web() is not None)
+
     def _chats(self, conn: sqlite3.Connection) -> Chats:
         return ChatStore(conn) if self._memory is None else self._memory
 
@@ -126,7 +201,7 @@ class PartnerMind:
         title = propose_title(
             provider,
             model=model,
-            system=partner_system(summary),
+            system=self._system(summary),
             turns=newest_turns([*heard, Turn(call.question, call.answer)]),
             cancel=cancel,
         )
@@ -144,7 +219,7 @@ class PartnerMind:
         text = fold(
             provider,
             model=model,
-            system=partner_system(""),
+            system=self._system(""),
             summary=kept.text,
             turns=due.turns,
             cancel=cancel,
@@ -172,7 +247,7 @@ class PartnerMind:
         last = general_user(as_data(""), self._now())
         stream = provider.chat_stream(
             model,
-            compose(partner_system(summary), newest_turns(turns), last).messages,
+            compose(self._system(summary), newest_turns(turns), last).messages,
             sampling=GENERAL_SAMPLING,
             think=False,
             max_output_tokens=1,
@@ -185,6 +260,14 @@ class PartnerMind:
             close = getattr(stream, "close", None)  # a reader that quits early must free Ollama
             if close is not None:
                 close()
+
+
+def _how_it_went(looked: Lookup) -> Found:
+    if looked.sources:
+        return "found" if looked.may_search else "last"
+    if looked.tried:
+        return "nothing"
+    return "held_back" if looked.held_back else "no_search"
 
 
 def _before_the_latest(messages: Sequence[Message]) -> list[Message]:

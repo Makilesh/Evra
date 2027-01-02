@@ -344,8 +344,8 @@ class TalkSession:
                 self._ask(self._mouth, lambda: self._cut(reply), c.Quiet(reply))
             case c.WarmVoice():
                 self._warm_voice()
-            case c.Tell(state, problem):
-                self._tell(state, problem)
+            case c.Tell(state, problem, searching):
+                self._tell(state, problem, searching)
             case c.TellLevel(level):
                 self._parts.emit("talk.level", {"level": round(level, 3)})
             case c.Over():
@@ -448,8 +448,11 @@ class TalkSession:
         def on_text(text: str) -> None:
             self._post(c.ReplyText(reply, text))
 
+        def on_search() -> None:
+            self._post(c.Searching(reply))
+
         try:
-            result = self._parts.mind.answer(self.chat_id, said, on_text, cancel)
+            result = self._parts.mind.answer(self.chat_id, said, on_text, on_search, cancel)
         except Exception as exc:  # one that was cancelled is no longer the current reply
             return c.ReplyFailed(reply, failure_reason(exc))
         return c.ReplyDone(reply, result)
@@ -519,17 +522,20 @@ class TalkSession:
 
     # --- what the window hears -----------------------------------------------------------------
 
-    def _tell(self, state: c.State, problem: c.Problem) -> None:
-        payload = self._payload(state, "", problem)
+    def _tell(self, state: c.State, problem: c.Problem, searching: bool = False) -> None:
+        payload = self._payload(state, "", problem, searching)
         self._pen.do(lambda: self._parts.emit("talk.state", payload))
 
-    def _payload(self, state: c.State, ended: str, problem: c.Problem) -> dict[str, Any]:
+    def _payload(
+        self, state: c.State, ended: str, problem: c.Problem, searching: bool = False
+    ) -> dict[str, Any]:
         self._state = {
             "state": state,
             "chat_id": self.chat_id,
             "mic": self._mic_name,
             "ended": ended,
             "problem": problem,
+            "searching": searching,
             "seconds": self._seconds(),
         }
         return self._state

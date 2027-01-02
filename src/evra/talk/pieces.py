@@ -96,6 +96,13 @@ class Pieces:
             self._take(self._start + len(self._held), out)
         return out
 
+    def flush(self) -> list[Piece]:
+        """What is held, as the reply pauses after a whole sentence. What follows begins anew,
+        with a clause, so that its sound starts early too."""
+        out = self.end()
+        self._mark, self._first = "", True
+        return out
+
     def _read(self, char: str, out: list[Piece]) -> None:
         at = self._start + len(self._held)
         self._held.append(char)

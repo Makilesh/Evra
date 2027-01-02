@@ -442,7 +442,8 @@ def test_calls_with_no_talk_or_nothing_to_say_are_refused(app: App) -> None:
     unknown = {"ok": False, "reason": "unknown"}
     assert app.talk.say("Hi") == app.talk.skip() == app.talk.end() == unknown
     assert app.talk.state() == {
-        "state": "ended", "chat_id": "", "mic": "", "ended": "", "problem": "", "seconds": 0,
+        "state": "ended", "chat_id": "", "mic": "", "ended": "", "problem": "",
+        "searching": False, "seconds": 0,
     }  # fmt: skip
     app.ok()
     for text in ("", "  ", 3, None, "x" * 2001):

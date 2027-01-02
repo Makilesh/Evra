@@ -392,6 +392,7 @@ export const strings = {
   /** Under a General answer, one line per pasted link that could not be read. */
   skippedLink: (site: string, why: string) => `Couldn't read ${site || "a link"}: ${skipReason(why)}.`,
   sources: "Sources",
+  searchedFor: (searches: { tool: string; text: string }[]) => `Searched for: ${searches.map(searchText).join(" · ")}`,
   /** Open-Meteo's licence (CC BY 4.0) asks for this beside weather. */
   weatherCredit: "Weather data by Open-Meteo.com",
   webAnswersOffHint: "Web answers are off. Turn them on in Settings.",
@@ -435,6 +436,7 @@ export const strings = {
     thinking: "Thinking",
     speaking: "Speaking",
   } as Record<Exclude<TalkState["state"], "ended">, string>,
+  talkSearching: "Searching the web",
   talkEndingWord: "Ending",
   talkMicOpening: "Turning the microphone on",
   talkMicOn: (mic: string) => (mic ? `Microphone on: ${mic}` : "Microphone on"),
@@ -795,13 +797,21 @@ export function assistantRefusalText(reason: AssistantRefusal, busyChat?: { titl
   }
 }
 
+/** One web search, in words: news and weather searches are only a topic or a place. */
+function searchText({ tool, text }: { tool: string; text: string }): string {
+  if (tool === "weather") return `weather in ${text}`;
+  if (tool === "news") return text === "headlines" ? "news headlines" : `news on ${text}`;
+  return text;
+}
+
 /** The word for how a talk goes. */
-export function talkWord({ state }: Pick<TalkState, "state">, ending: boolean): string {
+export function talkWord({ state, searching }: Pick<TalkState, "state" | "searching">, ending: boolean): string {
+  if (searching && !ending) return strings.talkSearching;
   return ending || state === "ended" ? strings.talkEndingWord : strings.talkWords[state];
 }
 
 /** What a screen reader hears of a talk: the word, and what went wrong; never its levels. */
-export function talkStateText(talk: Pick<TalkState, "state" | "problem">, ending: boolean): string {
+export function talkStateText(talk: Pick<TalkState, "state" | "problem" | "searching">, ending: boolean): string {
   const word = talkWord(talk, ending);
   return talk.problem && !ending ? `${word}. ${strings.talkProblems[talk.problem]}` : word;
 }

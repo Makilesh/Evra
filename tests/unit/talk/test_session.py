@@ -65,7 +65,7 @@ def test_the_window_hears_a_turn_in_order(rig: Rig) -> None:
     states = [p["state"] for p in rig.told("talk.state")]
     assert states == ["opening", "listening", "thinking", "speaking", "listening"]
     assert set(rig.told("talk.state")[-1]) == {
-        "state", "chat_id", "mic", "ended", "problem", "seconds",
+        "state", "chat_id", "mic", "ended", "problem", "searching", "seconds",
     }  # fmt: skip
 
 
@@ -460,3 +460,15 @@ def test_a_recogniser_that_does_not_load_ends_the_talk_and_says_why(
     assert rig.session.done.wait(WAIT_S)
     assert rig.ears.load_limits == [60.0]
     assert rig.ears.tries == 0  # what can't load is not asked again and again
+
+
+def test_a_looked_up_answer_is_kept_with_its_sources(rig: Rig) -> None:
+    rig.mind.web = {"searches": [{"tool": "wikipedia", "text": "Okapi"}]}
+    rig.open()
+    rig.ask("What is an okapi?")
+    rig.player.wait_playing(FIRST)
+    rig.player.end(FIRST)
+    rig.player.end(" Then we look again.")
+    rig.until(lambda: rig.rows()[-1].state == "answered")
+    assert rig.rows()[-1].answer == rig.mind.web
+    assert any(told["searching"] for told in rig.told("talk.state"))

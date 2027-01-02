@@ -166,7 +166,7 @@ def test_no_summary_says_none() -> None:
 
 
 def test_a27_is_versioned() -> None:
-    assert load_part("a27_talk").version == "a27-v1"
+    assert load_part("a27_talk").version == "a27-v2"
 
 
 # --- the call ----------------------------------------------------------------------------------

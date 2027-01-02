@@ -116,6 +116,17 @@ it("says what went wrong in a turn, and that is read out", async () => {
   expect(strip()).toHaveTextContent("Evra couldn't speak, so its answer is only shown. Check your speaker in Windows.");
 });
 
+it("says that it searches the web, while it thinks and while it speaks", async () => {
+  await talking();
+  await tell({ state: "thinking", searching: true });
+  expect(strip()).toHaveTextContent("Searching the web");
+  expect(region()).toHaveTextContent("Searching the web");
+  await tell({ state: "speaking", searching: true });
+  expect(strip()).toHaveTextContent("Searching the web");
+  await tell({ state: "speaking", searching: false });
+  expect(strip()).not.toHaveTextContent("Searching the web");
+});
+
 it("the mark follows the level while listening, and it is never read out", async () => {
   await talking();
   const bars = () => [...strip().querySelectorAll<HTMLElement>(".talk-mark i")].map((bar) => bar.style.getPropertyValue("--h"));

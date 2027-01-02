@@ -7,21 +7,24 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 import structlog
 
-from evra.assistant.compose import long_date
+from evra.assistant.compose import Turn, long_date, newest_turns
+from evra.constants import APP_NAME
 from evra.llm.cancel import Cancel
 from evra.llm.prompt_files import load_part
 from evra.llm.provider import ChatMessage, ChatResult, LlmProvider
+from evra.notes.context import as_data
 
 log = structlog.get_logger(__name__)
 
-PLAN_OUTPUT_TOKENS = 300
+PLAN_OUTPUT_TOKENS = 400
+TURNS_TOKENS = 1500  # of the conversation, the newest
 MAX_WIKIPEDIA = 2
 MAX_PAGES = 3
 MAX_DAYS = 7
@@ -31,6 +34,7 @@ _STRINGS = {"type": "array", "items": {"type": "string"}}
 PLAN_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
+        "question": {"type": "string"},  # first, since the searches are made from it
         "wikipedia": {**_STRINGS, "maxItems": MAX_WIKIPEDIA},
         "news": {"type": "string"},
         "weather": {
@@ -45,7 +49,7 @@ PLAN_SCHEMA: dict[str, Any] = {
         },
         "pages": {**_STRINGS, "maxItems": MAX_PAGES},
     },
-    "required": ["wikipedia", "news", "weather", "rates", "pages"],
+    "required": ["question", "wikipedia", "news", "weather", "rates", "pages"],
 }
 
 
@@ -57,6 +61,7 @@ class WebPlan:
     weather_days: int = 0
     rates: tuple[str, str] | None = None
     pages: tuple[str, ...] = ()
+    question: str = ""  # the owner's, written out in full; never looked up itself
 
     @property
     def count(self) -> int:
@@ -130,21 +135,55 @@ def checked(raw: Mapping[str, Any], question: str) -> WebPlan:
             weather_days=days,
             rates=(source, target) if source and target else None,
             pages=tuple(links[:MAX_PAGES]),
+            question=_text(raw.get("question")),
         )
     except Exception:  # a hostile Mapping must still give an empty plan
         log.warning("web_plan_unreadable")
         return WebPlan()
 
 
+def _asked(
+    question: str, turns: Sequence[Turn], searched: Sequence[str], found: Sequence[str]
+) -> str:
+    """A22's last message: the newest of the conversation, the question, and the search before."""
+    parts: list[str] = []
+    if turns:
+        told = (
+            f"Owner: {as_data(turn.question)}\n{APP_NAME}: {as_data(turn.answer)}"
+            for turn in newest_turns(turns, TURNS_TOKENS, step=1)
+        )
+        parts.append("<conversation>\n" + "\n".join(told) + "\n</conversation>\n\nThe question:")
+    parts.append(question)
+    if searched:
+        before = [f"Searched for: {as_data('; '.join(searched))}"]
+        before.append(f"Found: {as_data('; '.join(found)) or 'nothing'}")
+        parts.append("<searched>\n" + "\n".join(before) + "\n</searched>")
+    return "\n".join(parts)
+
+
 def plan_web(
-    provider: LlmProvider, *, model: str, question: str, now: datetime, cancel: Cancel
+    provider: LlmProvider,
+    *,
+    model: str,
+    question: str,
+    now: datetime,
+    cancel: Cancel,
+    turns: Sequence[Turn] = (),
+    links: Sequence[str] = (),
+    searched: Sequence[str] = (),
+    found: Sequence[str] = (),
 ) -> tuple[WebPlan, ChatResult]:
     """A22 → a checked plan, and the call's result (for its token counts). A reply that is not a
-    JSON object gives an empty plan."""
+    JSON object gives an empty plan. `turns` is the conversation before the question, `links` the
+    owner's own earlier messages, whose links count as typed, and `searched` and `found` what an
+    earlier search asked for and the titles it gave, when they did not hold the answer."""
     system = load_part("a22_web_plan").render(today=long_date(now.date()))
     result = provider.chat_json(
         model,
-        [ChatMessage("system", system), ChatMessage("user", question)],
+        [
+            ChatMessage("system", system),
+            ChatMessage("user", _asked(question, turns, searched, found)),
+        ],
         PLAN_SCHEMA,
         max_output_tokens=PLAN_OUTPUT_TOKENS,
         cancel=cancel,
@@ -153,6 +192,6 @@ def plan_web(
         data = json.loads(result.content)
     except (ValueError, RecursionError):  # not JSON, or nested too deep
         data = None
-    plan = checked(data, question) if isinstance(data, Mapping) else WebPlan()
+    plan = checked(data, "\n".join([*links, question])) if isinstance(data, Mapping) else WebPlan()
     log.info("web_planned", lookups=plan.count, seconds=round(result.seconds, 2))
     return plan, result

@@ -141,6 +141,7 @@ function typedMessage(id: string, text: string): ChatMessage {
     created_at: Date.now(),
     reason: null,
     sources: [],
+    searches: [],
     skipped: [],
     stage: null,
     stages: [],

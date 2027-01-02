@@ -374,6 +374,8 @@ export interface ChatMessage {
   reason: string | null;
   /** The web sources of a General answer, [] when it used none. */
   sources: WebSource[];
+  /** The web searches made for it, as Evra wrote them: the tool, and what it was asked. */
+  searches: { tool: string; text: string }[];
   /** Pasted links that could not be read: the site and why (an error code), [] for none. */
   skipped: { site: string; why: string }[];
   stage: Stage | null;
@@ -723,6 +725,8 @@ export interface TalkState {
   /** What went wrong in the latest turn: nothing to play the voice on, the voice itself, or words
    *  that were not made out. */
   problem: "" | "no_speaker" | "voice" | "not_caught";
+  /** Evra searches the web for the answer under way. */
+  searching: boolean;
   /** Since the microphone opened. */
   seconds: number;
 }

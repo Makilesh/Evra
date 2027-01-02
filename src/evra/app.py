@@ -127,6 +127,10 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
     asker.recover()
     http = WebHttp()  # Web answers: one guarded client and its five sources, used while it is on
     web = WebSources(http, today=date.today)
+
+    def web_answers() -> WebSources | None:
+        return web if service.settings.web_answers else None
+
     memory = MemoryChats()  # the chats that are not saved: the Assistant's, a talk's too
     assistant = AssistantService(
         paths=paths,
@@ -136,7 +140,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         note_busy=note_busy,
         slot=slot,
         provider_factory=engine.provider,
-        web=lambda: web if service.settings.web_answers else None,
+        web=web_answers,
         documents=lambda: documents.index,  # made just below
         memory=memory,
         talk=lambda: talk,  # made below
@@ -178,6 +182,7 @@ def build_app(paths: AppPaths, *, debug: bool) -> App:
         voice_id=lambda: voices.chosen,
         voice=voice_worker,
         provider_factory=engine.provider,
+        web=web_answers,
     )
     documents.start()  # the reader asks whether a talk runs, so only now
     setup = SetupService(

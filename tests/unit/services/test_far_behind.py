@@ -213,7 +213,7 @@ def test_the_continued_chat_carries_the_newest_that_fits(h: Harness) -> None:
     new = service.continue_chat(chat_id)["chat"]["id"]
     assert provider.count == 0  # at once: no model call
     carried = kept(h, new)[0].summaries
-    for summary in carried.values():
+    for summary in (carried["meetings"], carried["whole"]):
         assert estimate_tokens(summary.text) <= CARRIED_TOKENS and summary.upto == -1
         assert "Question: Q119?\n" in summary.text and "Question: Q0?" not in summary.text
     reply = service.ask(new, "general", "And in general?")

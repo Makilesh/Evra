@@ -402,7 +402,7 @@ function following(draw: (view: View) => void) {
     if (now === run && reply && !reply.ok && now.older && now.talk) makeWay(now);
     if (now === run && reply?.ok && !read && !now.talk) {
       const id = reply.chat?.id ?? chatId ?? "";
-      settle({ state: "listening", chat_id: id, mic: "", ended: "", problem: "", seconds: 0 });
+      settle({ state: "listening", chat_id: id, mic: "", ended: "", problem: "", searching: false, seconds: 0 });
     }
     const held = now.madeWay ? (press?.answered ?? Promise.resolve(null)) : null;
     if (reply) now.unanswered = false;

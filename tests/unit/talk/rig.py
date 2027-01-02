@@ -118,6 +118,7 @@ class FakeMind:
         self.say = "First things first. Then we look again."
         self.replies: list[str | None] = []
         self.down = False
+        self.web: dict[str, Any] | None = None  # what each was looked up with
         self.asked: list[str] = []
         self.helped: list[m.Background] = []
         self.cancelled = 0
@@ -133,7 +134,12 @@ class FakeMind:
         stop_if_set(cancel)
 
     def answer(
-        self, chat_id: str, said: str, on_text: Callable[[str], None], cancel: Cancel
+        self,
+        chat_id: str,
+        said: str,
+        on_text: Callable[[str], None],
+        on_search: Callable[[], None],
+        cancel: Cancel,
     ) -> PartnerResult:
         self.asked.append(said)
         text = self.replies.pop(0) if self.replies else self.say
@@ -147,9 +153,11 @@ class FakeMind:
             self.cancelled += 1
         stop_if_set(cancel)
         assert text is not None
+        if self.web is not None:
+            on_search()
         for at in range(0, len(text), 9):
             on_text(text[at : at + 9])
-        return PartnerResult(text, 100, 20, 1.0, False)
+        return PartnerResult(text, 100, 20, 1.0, False, web=self.web)
 
     def help(self, chat_id: str, call: m.Background, cancel: Cancel) -> bool:
         self.helped.append(call)

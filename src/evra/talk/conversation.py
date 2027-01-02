@@ -51,6 +51,7 @@ from evra.talk.messages import (
     ReplyFailed,
     ReplyText,
     Say,
+    Searching,
     Show,
     Skip,
     Speak,
@@ -104,6 +105,7 @@ class _Reply:
     noise_ms: int = 0  # of the stretches without words since the last quiet moment
     bursts: int = 0  # how many
     asked: bool = False
+    searching: bool = False
     text: str = ""
     pieces: Pieces = field(default_factory=Pieces)
     said: int = 0  # characters begun to sound
@@ -211,8 +213,16 @@ class Conversation:
             case ReplyText(number, text):
                 if reply := self._current(number):
                     reply.text += text
+                    if reply.searching:
+                        reply.searching = False
+                        self._tell()
                     self._speak(reply, reply.pieces.feed(text))
                     self._show_due = True
+            case Searching(number):
+                if reply := self._current(number):
+                    reply.searching = True
+                    self._speak(reply, reply.pieces.flush())
+                    self._tell()
             case ReplyDone(number, result):
                 self._reply_done(number, result)
             case ReplyFailed(number, reason):
@@ -632,7 +642,8 @@ class Conversation:
 
     def _tell(self) -> None:
         if self.state != "ended":  # Over tells that
-            self._do(Tell(self.state, self.problem))
+            searching = self._reply is not None and self._reply.searching
+            self._do(Tell(self.state, self.problem, searching))
 
     def _do(self, action: Action) -> None:
         self._out.append(action)

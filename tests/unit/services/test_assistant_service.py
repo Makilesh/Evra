@@ -12,6 +12,7 @@ from evra.assistant.answer_json import ask_answer, coverage, date_choices, point
 from evra.assistant.commands import code_plan, starters
 from evra.assistant.compose import general_system
 from evra.assistant.grounded import Point
+from evra.assistant.lookup import CHOSEN
 from evra.assistant.plan import meetings_system
 from evra.llm.provider import ChatMessage
 from evra.services.ask import PREFILL_SCHEMA, PREFILL_USER, AskService
@@ -271,7 +272,7 @@ def test_continue_chat_stores_no_answer_for_a_skipped_one(h: Harness) -> None:
     summaries = ChatStore(conn).get(new["id"]).summaries
     conn.close()
     whole = "Question: Rent.\nAnswer: How much?\n\nThe owner said: A lot."
-    assert summaries == {"meetings": Summary(), "whole": Summary(whole)}
+    assert summaries == {"meetings": Summary(), "whole": Summary(whole), "private": Summary()}
 
 
 def test_continue_chat_carries_each_answer_to_who_may_read_it(h: Harness) -> None:
@@ -289,6 +290,7 @@ def test_continue_chat_carries_each_answer_to_who_may_read_it(h: Harness) -> Non
     assert kept == {
         "meetings": Summary(f"Old meetings.\n\n{promised}"),
         "whole": Summary(f"Old talk.\n\n{promised}"),
+        "private": Summary("old"),
     }
 
 
@@ -335,6 +337,10 @@ def test_choose_runs_without_a_plan_call(h: Harness) -> None:
     # a chip runs the plan its answer keeps, the same way
     assert listed["chips"][0] == {"chip": "only_overdue"}
     overdue = service.choose(chosen["answer"]["id"], "chip", 0, "Only overdue")
+    conn = connect(h.paths.db_path)
+    kinds = [ChatStore(conn).message(m["question"]["id"]).kind for m in (asked, chosen, overdue)]
+    conn.close()
+    assert kinds == [None, CHOSEN, CHOSEN]  # not the owner's words: see `lookup`
     h.ended(3)
     [only] = h.last(overdue["answer"]["id"])["lists"]
     assert only["overdue"] is True

@@ -29,6 +29,7 @@ from evra.assistant.compose import (
     summary_turns,
 )
 from evra.assistant.general import Steer
+from evra.assistant.lookup import CHOSEN, carried_private
 from evra.assistant.plan import CheckedPlan, meetings_system, plan_from_json
 from evra.assistant.reply import Request
 from evra.assistant.title import first_title
@@ -46,7 +47,7 @@ from evra.services.assistant_reply import WATCH_S as WATCH_S
 from evra.services.meetings import Emit
 from evra.services.slot import JobSlot
 from evra.services.views import clean_title
-from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message
+from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message, SummaryKind
 from evra.store.db import connect
 from evra.web.gather import WebSources
 
@@ -291,7 +292,10 @@ class AssistantService:
             chats, chat = found
             messages = chats.messages(chat.id)
             new = chats.create(mode=chat.mode, title=f"{chat.title} (continued)")
-            for kind, kept in chat.summaries.items():
+            chats.fold(new.id, "private", carried_private(messages, chat), -1)
+            kinds: tuple[SummaryKind, ...] = ("meetings", "whole")
+            for kind in kinds:
+                kept = chat.summaries[kind]
                 turns = [turn for turn, _ in summary_turns(messages, kind, kept.upto)]
                 chats.fold(new.id, kind, carried_summary(kept.text, turns), -1)
             return {"ok": True, "chat": chat_summary(chats.get(new.id), replying=False)}
@@ -479,7 +483,12 @@ class AssistantService:
         """Store the question `sent` and its answer `asking`, then start the reply."""
         history, mode = chats.messages(chat_id), self._answer_mode(conn, request)
         question = chats.add(
-            chat_id, role="user", mode=request.mode, state="sent", text=request.text
+            chat_id,
+            role="user",
+            mode=request.mode,
+            state="sent",
+            text=request.text,
+            kind=CHOSEN if request.plan or request.preset else None,
         )
         answer = chats.add(chat_id, role="assistant", mode=mode, state="asking")
         # the first answer kept: one that failed (Ollama not running) left nothing to name by

@@ -390,6 +390,22 @@ it("lists an answer's sources and opens one", async () => {
   expect(api.open_link).toHaveBeenCalledWith("https://en.wikipedia.org/wiki/Okapi");
 });
 
+it("shows the searches made for an answer", async () => {
+  const searches = [
+    { tool: "wikipedia", text: "Arthur Mensch" },
+    { tool: "weather", text: "Oslo" },
+    { tool: "news", text: "headlines" },
+  ];
+  const looked = chatMessage({ id: "a1", kind: "answer", state: "answered", text: "He is 34.", searches });
+  await openChat({ chat: CHAT, messages: [QUESTION, looked], meter: null });
+  expect(exchange(QUESTION.text)).toHaveTextContent("Searched for: Arthur Mensch · weather in Oslo · news headlines");
+});
+
+it("has no searches line for an answer made without one", async () => {
+  await openChat({ chat: CHAT, messages: [QUESTION, chatMessage({ id: "a1", kind: "answer", state: "answered", text: "Hi." })], meter: null });
+  expect(exchange(QUESTION.text)).not.toHaveTextContent("Searched for");
+});
+
 it("a General answer with sources is labelled as from the web, one without as not", async () => {
   const web = chatMessage({
     id: "a1",

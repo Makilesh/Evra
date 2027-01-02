@@ -122,6 +122,8 @@ class Keeper:
                 "tokens_out": result.tokens_out,
                 "seconds": result.seconds,
             }
+            if result.web is not None:
+                fields["answer"] = result.web
 
         def write(conn: sqlite3.Connection, chats: Chats) -> StoreResult:
             self._catch_up(kept, chats)

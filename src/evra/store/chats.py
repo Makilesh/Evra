@@ -20,7 +20,9 @@ from evra.store.meetings import new_id, now_ms
 ChatMode = Literal["meetings", "general"]
 # a chat's two summaries: `meetings`, My meetings' own answers, read only by My meetings;
 # `whole`, the whole conversation, read by typed General and by the talk
-SummaryKind = Literal["meetings", "whole"]
+# `private`, in a chat continued from another, is no summary but the words of its My meetings
+# answers that must stay off the web (`lookup.carried_private`)
+SummaryKind = Literal["meetings", "whole", "private"]  # private: see `carried_private`
 MessageState = Literal[
     "sent",
     "asking",
@@ -53,7 +55,7 @@ class Chat:
     title_set: bool
     mode: ChatMode
     saved: bool
-    summaries: Mapping[SummaryKind, Summary]  # always both
+    summaries: Mapping[SummaryKind, Summary]  # `meetings` and `whole` always
 
 
 @dataclass(frozen=True)
@@ -467,7 +469,7 @@ class MemoryChats:
     def fold(self, chat_id: str, kind: SummaryKind, text: str, upto: int) -> bool:
         with self._lock:
             chat = self._chat(chat_id)
-            if upto < chat.summaries[kind].upto:
+            if upto < chat.summaries.get(kind, Summary()).upto:
                 return False
             self._chats[chat_id] = dataclasses.replace(
                 chat, summaries={**chat.summaries, kind: Summary(text, upto)}

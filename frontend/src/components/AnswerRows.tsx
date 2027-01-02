@@ -285,6 +285,7 @@ function General({ message, question, last, actions }: AnswerRowsProps) {
         <Markdown text={message.text} />
       </Line>
       {message.sources.length > 0 && <SourceList sources={message.sources} />}
+      {message.searches.length > 0 && <Line className={cn(META, "pt-1")}>{strings.searchedFor(message.searches)}</Line>}
       {message.state === "answered" && message.reason === "cut_off" && <Line className={cn(META, "pt-1")}>{strings.cutOff}</Line>}
       {message.state === "answered" && message.reason === "web_failed" && <Line className={cn(META, "pt-1")}>{strings.webFailed}</Line>}
       {message.skipped.map((link) => (

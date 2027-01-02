@@ -78,7 +78,7 @@ export function chatMessage(fields: Partial<ChatMessage> & { id: string }): Chat
     created_at: CHAT.updated_at,
     reason: null,
     sources: [],
-    skipped: [],
+    searches: [], skipped: [],
     stage: null,
     stages: [],
     coverage: null,
@@ -164,7 +164,7 @@ export const VOICES_MISSING: VoiceState = { ...VOICES, ready: false, download_mb
 
 /** A talk in chat c1, listening, unless `fields` say otherwise. */
 export function talkState(fields: Partial<TalkState> = {}): TalkState {
-  return { state: "listening", chat_id: "c1", mic: "Headset (Jabra)", ended: "", problem: "", seconds: 0, ...fields };
+  return { state: "listening", chat_id: "c1", mic: "Headset (Jabra)", ended: "", problem: "", searching: false, seconds: 0, ...fields };
 }
 
 export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {

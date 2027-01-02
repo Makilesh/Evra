@@ -1,4 +1,5 @@
 import random
+from itertools import pairwise
 
 import pytest
 
@@ -198,3 +199,15 @@ def test_any_split_gives_the_same_pieces(reply: str) -> None:
         ends = sorted(rng.sample(range(len(reply) + 1), min(len(reply) + 1, rng.randint(1, 9))))
         parts = [reply[a:b] for a, b in zip([0, *ends], [*ends, len(reply)], strict=True)]
         assert cut(*parts) == whole, ends
+
+
+def test_a_flushed_sentence_is_a_piece_and_the_rest_goes_on_after_it() -> None:
+    pieces = Pieces()
+    said = "Let me look that up. "
+    assert pieces.feed(said) == []
+    out = [*pieces.flush(), *pieces.feed("One or two degrees, with rain. Wear a coat.")]
+    out += pieces.end()
+    assert [piece.text.strip() for piece in out] == [
+        "Let me look that up.", "One or two degrees,", "with rain.", "Wear a coat.",
+    ]  # fmt: skip
+    assert out[0].start == 0 and all(a.end == b.start for a, b in pairwise(out))

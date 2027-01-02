@@ -17,8 +17,10 @@ from evra.store.chats import ChatStore
 from evra.store.db import connect
 from evra.store.migrate import migrate
 from evra.talk.messages import Background
-from evra.talk.mind import PartnerMind
-from evra.talk.partner import TALK_TOKENS, partner_system
+from evra.talk.mind import NOT_FOUND, PartnerMind
+from evra.talk.partner import LOOKING, TALK_TOKENS, partner_system
+from tests.unit.assistant.test_reply_web import FakeWeb, web_plan
+from tests.unit.notes.fakes import FakeProvider
 from tests.unit.services.assistant_harness import A19, NOW
 
 LONG = "This is a long line about the garden and the house. " * 120  # some 1,500 tokens
@@ -103,7 +105,7 @@ def test_two_replies_in_a_row_begin_the_same(rig: Rig) -> None:
     rig.add("First?")
     for question in ("Second?", "Third?"):
         rig.add(question, None)
-        result = rig.mind.answer(rig.chat, question, lambda text: None, Cancel())
+        result = rig.mind.answer(rig.chat, question, lambda text: None, lambda: None, Cancel())
         assert (result.text, result.tokens_in) == ("Yes.", 5)
         with closing(connect(rig.db)) as conn:
             chats = ChatStore(conn)
@@ -117,7 +119,7 @@ def test_reading_ahead_begins_as_the_next_reply_does_and_asks_one_word(rig: Rig)
     rig.add("First?")
     assert rig.help(question="") is False
     rig.add("Second?", None)
-    rig.mind.answer(rig.chat, "Second?", lambda text: None, Cancel())
+    rig.mind.answer(rig.chat, "Second?", lambda text: None, lambda: None, Cancel())
     (kind, ahead), (_, asked) = rig.model.calls
     assert kind == "read" and ahead[:-1] == asked[:-1]
 
@@ -197,7 +199,7 @@ def test_a_chat_that_is_gone_ends_the_background_call(rig: Rig) -> None:
 def test_the_load_is_as_a_reply_is_and_begins_as_one_does(rig: Rig) -> None:
     rig.mind.load(Cancel())
     rig.add("First?", None)
-    rig.mind.answer(rig.chat, "First?", lambda text: None, Cancel())
+    rig.mind.answer(rig.chat, "First?", lambda text: None, lambda: None, Cancel())
     (kind, loaded), (_, asked) = rig.model.calls
     assert kind == "read" and loaded[:-1] == asked[:-1]
 
@@ -217,3 +219,74 @@ def test_the_log_says_which_call_ended(rig: Rig) -> None:
         rig.help(name=True)
     [ended] = [entry for entry in logs if entry["event"] == "talk_help_ended"]
     assert ended["naming"] is True and not CONTENT_KEYS & ended.keys()
+
+
+def on_the_web(rig: Rig, replies: list[Any], plans: list[str]) -> tuple[FakeProvider, FakeWeb]:
+    provider, web = FakeProvider(plans, streams=replies), FakeWeb()
+    rig.mind._web = lambda: web  # type: ignore[assignment, return-value]
+    rig.mind._provider_factory = lambda settings: provider
+    return provider, web
+
+
+def test_a_fact_is_looked_up_said_first_and_kept_with_its_sources(rig: Rig) -> None:
+    provider, web = on_the_web(
+        rig, ["[web]", "[web]", "A forest giraffe."],
+        [web_plan(wikipedia=["Okapi"]), web_plan(wikipedia=["Okapi animal"])],
+    )  # fmt: skip
+    rig.add("What is an okapi?", None)
+    told: list[str] = []
+    result = rig.mind.answer(
+        rig.chat, "What is an okapi?", told.append, lambda: told.append("(searching)"), Cancel()
+    )
+    assert told[:2] == [LOOKING, "(searching)"]
+    assert result.text == LOOKING + "A forest giraffe." and not result.asked
+    assert result.web is not None and len(result.web["searches"]) == 2
+    first, second, third = (call[0] for call in provider.stream_calls)
+    assert first[:-1] == second[:-1] == third[:-1]  # Ollama has read it already
+    assert '<source n="1" title="Okapi"' in second[-1].content
+    assert len(web.plans) == 2
+
+
+def test_with_web_answers_off_nothing_is_looked_up(rig: Rig) -> None:
+    rig.add("What is the weather?", None)
+    rig.mind.answer(rig.chat, "What is the weather?", lambda t: None, lambda: None, Cancel())
+    sent = str(rig.model.calls[0][1])
+    assert "You cannot search the web" in sent and "[web]" not in sent
+
+
+def test_a_search_asked_for_after_some_words_is_made_and_they_are_not_said_twice(rig: Rig) -> None:
+    _, web = on_the_web(
+        rig, ["Let me look that up. [web]", "A giraffe."], [web_plan(wikipedia=["Okapi"])]
+    )
+    rig.add("What is an okapi?", None)
+    told: list[str] = []
+    result = rig.mind.answer(rig.chat, "What is an okapi?", told.append, lambda: None, Cancel())
+    assert len(web.plans) == 1
+    assert "".join(told) == result.text == "Let me look that up. A giraffe."
+
+
+def test_an_empty_answer_after_a_search_says_that_nothing_was_found(rig: Rig) -> None:
+    on_the_web(rig, ["[web]", ""], [web_plan(wikipedia=["Okapi"])])
+    rig.add("What is an okapi?", None)
+    told: list[str] = []
+    result = rig.mind.answer(rig.chat, "What is an okapi?", told.append, lambda: None, Cancel())
+    assert "".join(told) == result.text == LOOKING + NOT_FOUND
+
+
+def test_the_partner_does_not_read_that_it_looked_something_up(rig: Rig) -> None:
+    provider, _ = on_the_web(rig, ["Sure."], [])
+    rig.add("What is an okapi?", LOOKING + "A giraffe.")
+    rig.add("Thanks.", None)
+    rig.mind.answer(rig.chat, "Thanks.", lambda text: None, lambda: None, Cancel())
+    assert [m.content for m in provider.stream_calls[0][0]][2] == "A giraffe."
+
+
+def test_a_blank_reply_to_a_plain_question_is_searched_for(rig: Rig) -> None:
+    _, web = on_the_web(
+        rig,
+        [[ChatChunk("<channel|>"), ChatChunk("", done=True)], "A giraffe."],
+        [web_plan(wikipedia=["Okapi"])],
+    )
+    rig.add("What is an okapi?", None)
+    result = rig.mind.answer(rig.chat, "What is an okapi?", lambda t: None, lambda: None, Cancel())
+    assert len(web.plans) == 1 and result.text == LOOKING + "A giraffe."

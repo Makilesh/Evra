@@ -117,14 +117,21 @@ _READ_NOTHING = (
     " under your answer, so do not repeat it. Start with one short sentence of your own, such as"
     ' "I couldn\'t read that.", then answer from your own knowledge if you can.'
 )
+_HELD_BACK = (
+    "No web lookup was made: the search would have held a name or a number that is only in the"
+    " owner's meetings, and those never leave this PC. Say so in one short sentence, tell the owner"
+    " to name what to search for, then answer from your own knowledge if you can."
+)
 
 
-def general_no_lookup_system(*, today: date, summary: str = "", tried: bool = False) -> str:
+def general_no_lookup_system(
+    *, today: date, summary: str = "", tried: bool = False, held_back: bool = False
+) -> str:
     """A24, filled: General's system message when Web answers is on but there is no source:
-    nothing was looked up, or (`tried`) the lookup read nothing."""
+    nothing was looked up (`held_back`: for what the search held), or (`tried`) it read nothing."""
     return load_part("a24_general_no_lookup").render(
         name=APP_NAME,
-        lookup=_READ_NOTHING if tried else _NOT_LOOKED_UP,
+        lookup=_READ_NOTHING if tried else _HELD_BACK if held_back else _NOT_LOOKED_UP,
         today=long_date(today),
         instructions="(none)",
         summary=summary_data(summary),
