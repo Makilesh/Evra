@@ -88,7 +88,9 @@ def _gives_away(text: str, private: set[str], known: set[str]) -> bool:
     for forms in _numbers(plain):
         joined = max(forms, key=len)
         groups = forms - {joined}
-        if joined in known or (groups and groups <= known):
+        # two known numbers side by side are known ("41500 2027"); "41" and "500" are not 41,500
+        side_by_side = groups and all(len(g) >= _TELLING and g in known for g in groups)
+        if joined in known or side_by_side:
             continue
         new = forms - known
         if new & secret or _in_a_row(new) & telling:
@@ -97,11 +99,13 @@ def _gives_away(text: str, private: set[str], known: set[str]) -> bool:
 
 
 def conversation(messages: Sequence[Message]) -> list[Turn]:
-    """The chat as the writer of a search reads it: no My meetings answer is in it."""
-    chosen = _chosen(messages)
+    """The chat as the writer of a search reads it: no My meetings answer is in it. Nor is an
+    answer after one that went with its meeting: it may repeat what can't be compared any more."""
+    chosen, gone = _chosen(messages), False
     turns: list[Turn] = []
     for question, final in answered_questions(messages, -1):
-        if final.mode == "meetings":
+        gone = gone or final.state == "removed"
+        if final.mode == "meetings" or gone:
             answer = FROM_MEETINGS
         else:
             answer = answer_text(final).strip() or NOT_HEARD
@@ -237,7 +241,7 @@ class Lookup:
         self.skipped += [link for link in gathered.skipped_links if link not in self.skipped]
         have = {_same(s) for s in self.sources}
         new = [s for s in gathered.sources if _same(s) not in have]
-        self._open |= _folded(text for s in new for text in (s.title, s.text))
+        self._open |= _folded(s.title for s in new)  # a page's text holds too many words
         # after the ones the model has read, so that Ollama reuses its reading of them
         self.sources += tuple(
             dataclasses.replace(s, n=n) for n, s in enumerate(new, start=len(self.sources) + 1)

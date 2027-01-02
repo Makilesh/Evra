@@ -256,3 +256,28 @@ def test_a_second_rate_is_kept_beside_the_first() -> None:
     looking, _, _ = look(plans, [], "A dollar, no, a euro in rupees?", web=web)
     looking.search()
     assert [s.title for s in looking.sources] == ["USD to INR", "EUR to INR"]
+
+
+def test_numbers_known_apart_do_not_make_a_private_one_known() -> None:
+    told = chat(
+        ("meetings", "We have 41 desks and 500 chairs. And the rent?", "It is 41,500."),
+    )
+    for query in ("rent 41,500", "rent 41500"):
+        _, _, web = look([web_plan(wikipedia=[query])], told, "What is usual?")
+        assert web.plans == [], query
+
+
+def test_the_text_of_a_web_page_frees_no_private_word() -> None:
+    page = dataclasses.replace(SOURCE, text="Many, among them Zorblatt.")
+    web = Webs(Gathered((page,), 1, 0), Gathered((), 0, 0))
+    plans = [web_plan(wikipedia=["Okapi"]), web_plan(wikipedia=["Zorblatt"])]
+    looking, _, _ = look(plans, chat(MEETING), "Okapi?", web=web)
+    looking.search()
+    assert looking.held_back and len(web.plans) == 1
+
+
+def test_answers_after_a_removed_one_are_kept_from_the_writer_of_a_search() -> None:
+    told = chat(MEETING, ("general", "Say it again.", "Zorblatt pays."))
+    told[1] = dataclasses.replace(told[1], state="removed", answer=None)
+    _, provider, _ = look([web_plan(wikipedia=["Okapi"])], told, "Who are they?")
+    assert "Zorblatt" not in str(provider.calls)
