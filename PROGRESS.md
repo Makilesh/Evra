@@ -2,6 +2,12 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2027-01-02 - Tasks and reminders in typed chats, part 4 of Talk (branch `solo-mode`, not merged)
+
+- **Built** (plan `docs/superpowers/plans/2027-01-02-talk-4-tasks.md`): a task or promise said in a typed chat goes to Promises, shown under the turn with Change and Undo. "Remind me" is answered with the time Evra set. Each reminder is one Windows notification, held while recording or talking. Closing the window keeps Evra by the clock while one waits, and only one copy runs. Settings has a Reminders row. Migration 0009.
+- **Measured** (gemma4:12b): 29 of 30 tasks caught, 0 of 30 other messages saved; the next answer starts no later (0.45 s either way).
+- **Run once for real** on made-up data, from the X to the notification (DECISIONS "Reminders come from the tray").
+
 ## 2027-01-02 - Better web search, typed and spoken, part 3 of Talk (branch `solo-mode`, not merged)
 
 - **Built** (plan `docs/superpowers/plans/2027-01-02-talk-3-web-search.md`): Evra writes the search from the conversation, tries once more when the answer isn't there, and shows the searches under the answer. A talk uses the web when Web answers is on. Names and numbers known only from My meetings are never searched for.

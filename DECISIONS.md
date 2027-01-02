@@ -1587,3 +1587,25 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - 20 spoken turns (`--talk`): in three runs of the final wording 9, 10 and 10 of the 10 that need the web were looked up, and none of the 10 others. First word of the answer after 5.0 to 5.6 s median, 9.4 to 9.9 s worst. Eight turns in one chat, twice: 16 of 16 as wanted.
   - Wording matters to Gemma: "reply with only [web]" gave blank replies (control tokens up to the limit) in 5 of 18, "your whole reply is [web]" in none of 18. With Web answers on, one note gives a plain question its two ways to reply: 32 of 32 looked up, 0 of 16 wrongly; two separate notes reached 25 of 32. A blank first reply to a plain question is now taken as a wish to search.
 - **Consequences:** writing a search takes about 0.5 s longer (1.25 against 0.74 s median). A number written in words or shortened ("40k" for 40,000), or a name in small letters in the meeting's answer, is not recognised by the guard. After a My meetings answer was removed with its meeting, later answers in that chat are kept from the writer of searches, so a follow-up there may need its subject named. Whatever the owner says can be searched for, also when they learnt it in a meeting.
+
+## Tasks said in a typed chat are saved at once, and code works out the times (2027-01-02)
+- **Context:** part 4 of Talk, design of 2026-12-29 (`2026-12-29-chat-tasks-design.md`).
+- **Decision:**
+  - A call of its own (A30) finds tasks in the owner's message, after the answer. Code checks that the words, the due day and the reminder are really in that message, and reads the time (`tasks/when.py`). A doubt, or a question that asks Evra for nothing, changes and removes nothing.
+  - "Remind me" runs A30 first, and code answers with the time it set. The model answers only when the message asks for more.
+  - What a chat does can be undone. A task that a chat changes keeps what it was, and one it drops is set aside, never deleted: a misread "drop that" must not lose a promise.
+  - General no longer says that it noted or saved anything (A16, A23, A24): it did so for "I'll send Priya the quote by Friday".
+  - After A30 the chat is read into the model again. Without that the next first word came after 0.70 s against 0.20 s on an empty chat, since A30's prompt had taken its place in Ollama.
+- **Evidence** (gemma4:12b): 29 of 30 tasks caught and 0 of 30 other messages saved (wanted 27 and at most 1); 15 of 15 and 0 of 15 on 30 more turns. 0.5 s a call. First word of the next answer 0.45 s with A30 and 0.45 s without (median of 6, one run).
+- **Consequences:** "Arjun's sending me the numbers on Monday." is missed each time. The planner's own "remind" and "add a promise" stay in A14's list, and nothing acts on them: taking them out would mean measuring the plans again. An answer whose question was not read for tasks, since another question came, is read after the next one, but not once Evra was closed between.
+
+## Reminders come from the tray, and one copy of Evra runs (2027-01-02)
+- **Context:** same design, §6. Nothing stopped a second copy before, which would have taken the first one's running recording for a crashed one.
+- **Decision:**
+  - One thread looks at the clock every 5 s, rather than waiting for a set moment: sleep, a changed clock and a changed task then need no code of their own. A reminder is marked as sent only once Windows was given it.
+  - The tray icon and the notification are WinForms', through pythonnet, which pywebview already loads: no new package (`pystray` is LGPL).
+  - Closing the window hides it only while a reminder waits. It then ends a talk, and a recording as Stop does, so nothing listens unseen. Quit, Task Manager's End task and Windows shutting down always close Evra.
+  - One copy per data folder, by a named mutex. A second start brings the first one's window up and ends; one started while the first is closing waits up to 30 s and then opens.
+  - Starting with Windows is one value under the owner's Run key, off until switched on.
+- **Evidence:** run once for real on made-up data: hidden by the X, shown by a second start, the reminder 0.6 s after its time, closed by the X with nothing waiting, started hidden, ended cleanly. That run found what the stand-ins had not: pythonnet refuses a plain 0 for the icon's kind, so no notification showed.
+- **Consequences:** the icon is there while Evra runs, also with no reminder. A notification still in Windows' own list after Evra was closed does nothing when clicked. `evra record` and the other commands are not counted as copies.

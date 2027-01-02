@@ -324,6 +324,13 @@ The full list (100 features, with links) is in `private/research/reports/`.
 - Refuse a database newer than the code, saying so, instead of opening it. A version from before Talk shows a chat holding a cut or skipped answer as if it were still being written.
 - Talk pressed in a new chat leaves the switch on General, also when it stood on My meetings.
 
+## Tasks and reminders, later (2027-01-02)
+
+- Change under a task moves its reminder only. Its words, its due day and who it is for are changed by saying so in the chat.
+- Take "remind" and "add a promise" out of the planner (A14), and measure the plans again.
+- Tasks said in a talk, and those a chat's note finds: part 6.
+- The installer must write its own start command (`ui/startup.py` uses this Python).
+
 ## Web searches, later (2027-01-02)
 - The guard that keeps meeting words off the web compares words as written: "40k" for 40,000, or a name written in small letters in a My meetings answer, gets past it. So does a name in a General answer that repeated a My meetings answer deleted since.
 - The web guard misses a name spelled another way (Søren and Soren, Müller and Mueller), and what was only in the summary of a chat continued, or in a choice clicked, before the guard existed.

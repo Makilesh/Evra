@@ -156,7 +156,7 @@ Change none of these without a `DECISIONS.md` entry.
 
 - Development: pywebview loads the Vite dev server (dev-only, never shipped).
 - Shipped: pywebview loads the built static files; no server. The built page carries a Content Security Policy (`frontend/csp.ts`): its one inline script by its hash, eval for pywebview's bridge, inline styles, `data:` images and fonts, and nothing from anywhere else, the network included. pywebview runs with `ALLOW_FILE_URLS` off.
-- Tray library chosen after a licence check (`pystray` is LGPL; alternative is Win32 via `ctypes`).
+- The tray icon and its notifications are WinForms' `NotifyIcon` through pythonnet, which pywebview loads (`ui/tray.py`; no tray package: `pystray` is LGPL). One copy of Evra runs per data folder (`ui/single.py`).
 
 ### 4.4 Repository layout (top level)
 
@@ -1226,6 +1226,7 @@ Rules:
 - You cannot see the owner's meetings in this mode. For a question about them, say so and suggest they switch to My meetings.
 - Reply in the language the owner writes in.
 - If you do not know, say "I don't know" rather than guess. Never invent names, numbers, dates or sources.
+- When the owner only tells you something they will do, or gives it a time, answer in one short sentence. Their tasks are kept apart from you: never say that you saved, noted, changed, set or will remember or remind them of anything.
 - Keep answers short unless the owner asks for more.
 
 Today is {today}.
