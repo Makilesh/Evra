@@ -55,7 +55,7 @@ class ModelFile:
 @dataclass(frozen=True)
 class ModelSpec:
     id: str
-    url: str
+    url: str  # of an archive, of the one file, or ending in "/", of the folder the files are in
     archive: str | None
     licence: str
     files: tuple[ModelFile, ...]
@@ -160,10 +160,12 @@ def http_fetch(
     part.replace(dest)
 
 
+def _is_right(f: ModelFile, target: Path) -> bool:
+    return (target / f.name).is_file() and sha256_of(target / f.name) == f.sha256
+
+
 def _verify(spec: ModelSpec, target: Path) -> bool:
-    return all(
-        (target / f.name).is_file() and sha256_of(target / f.name) == f.sha256 for f in spec.files
-    )
+    return all(_is_right(f, target) for f in spec.files)
 
 
 def _extract(archive: Path, spec: ModelSpec, target: Path) -> None:
@@ -209,14 +211,17 @@ def ensure_model(
                 archive.unlink(missing_ok=True)
         elif spec.archive is None:
             stage("downloading")
-            fetch(spec.url, target / spec.files[0].name)
+            for f in spec.files:
+                if not _is_right(f, target):
+                    fetch(
+                        spec.url + f.name if spec.url.endswith("/") else spec.url, target / f.name
+                    )
         else:
             raise ModelError(f"{spec.id}: unsupported archive type {spec.archive!r}")
         stage("checking")
         for f in spec.files:
-            path = target / f.name
-            if not path.is_file() or sha256_of(path) != f.sha256:
-                path.unlink(missing_ok=True)
+            if not _is_right(f, target):
+                (target / f.name).unlink(missing_ok=True)
                 raise ModelError(f"{spec.id}: {f.name} failed its checksum")
     (target / MARKER).write_text("ok\n", encoding="utf-8")
     return target
