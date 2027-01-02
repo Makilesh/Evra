@@ -9,7 +9,9 @@ Newest first. Each entry: date, what happened, and (once code exists) the commit
 - **Checked with made-up devices, model and recogniser:** more than 1,700 talks in random orders with coughs, database errors and a window that hung: no words lost, Record never refused, slowest start 0.19 s. The window's side: 1,200 random runs of late, lost and refused messages.
 - **Measured with gemma4:12b:** the partner on 20 fresh made-up turns: 20 ended as wanted, all 6 weak reasons challenged, longest 50 words, none opening with praise. One fact was garbled (six feet in metres).
 - **Replies in a long talk** (gemma4:12b, the model's part only): first text after 0.29-0.31 s at 44 turns; after a fold 1.46 s if the chat isn't read ahead yet, 0.18 s once it is.
-- **Still open:** the timing from end to end (end of speech to first sound, turns cut short), which needs the speech recognition model in this copy; and the owner's own check with a real microphone.
+- **Timed from end to end** (2027-01-02, `tools/bakeoff_talk.py`: a made-up owner in Voice 4, the real recogniser, gemma4:12b and Voice 1, no microphone or speaker, so what those add is not counted). Last word to Evra's first sound, 20 turns: median 2.03 s, worst 3.40 s (wanted 2 and 3). The slow ones are turns the recogniser ended with a comma or a word that wasn't said, which Evra waits 1.6 s on. Skip to silence: within one 20 ms block. Between spoken pieces: 0.30 s median, 0.38 s worst. Turns with a pause of 0.5 to 1.2 s in the middle: 2 of 20 cut short (wanted at most 2), both at 1.2 s; 2.13 s median to the first sound.
+- **Found by it:** the pinned speech model could no longer be downloaded, and gave no text for some clear sentences. Both fixed (DECISIONS 2027-01-02).
+- **Still open:** the owner's own check with a real microphone and speakers.
 
 ## 2026-12-29 - Evra's voice, part 1 of Talk (branch `solo-mode`, not merged)
 
