@@ -9,6 +9,7 @@ then `settle_items`. Nothing here logs or raises with item or transcript text.""
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -20,6 +21,7 @@ import structlog
 from pydantic import BaseModel
 
 from evra.config import LlmSettings
+from evra.constants import APP_NAME
 from evra.llm.prompt_files import load_part
 from evra.llm.provider import ChatMessage, LlmProvider
 from evra.llm.schemas import (
@@ -51,6 +53,10 @@ _PROMPTS: dict[ItemKind, tuple[str, type[BaseModel]]] = {
     "decision": ("a5_decisions", Decisions),
     "open_question": ("a6_questions", OpenQuestions),
 }
+_TALK_PROMPTS: dict[ItemKind, str] = {
+    "action_item": "a4_talk_steps",
+    "decision": "a5_talk_decisions",
+}
 _YOU = {"you", "me", "i", "owner"}
 _THEM = {"them", "they"}
 
@@ -63,6 +69,7 @@ class CheckedItem:
     owner: str | None
     due: str | None
     confidence: float | None
+    task_id: str | None = None  # the chat's saved task that it is, in a talk's note
 
 
 @dataclass(frozen=True)
@@ -120,6 +127,18 @@ def normalise_owner(
         if word == whole or word in whole.split() or (forms and forms <= name_forms(display)):
             return label
     return None
+
+
+def talk_owner(owner: str | None, said: str) -> str | None:
+    """Who does a next step of a talk: "You", or a person the owner spoke of by that name. Evra's
+    own name stays, so that the step can be left out; any other owner becomes None."""
+    word = " ".join((owner or "").split())
+    if word.casefold() in _YOU:
+        return "You"
+    if word.casefold() == APP_NAME.casefold():
+        return APP_NAME
+    heard = re.search(rf"(?<!\w){re.escape(word)}(?!\w)", said, re.IGNORECASE) if word else None
+    return word if heard and word.casefold() not in _THEM else None
 
 
 def is_repeat(
@@ -183,11 +202,15 @@ def check_items(
     grounder: Grounder,
     names: Mapping[str, str] | None,
     reasons: Counter[str],
+    owner_said: str | None = None,
 ) -> list[CheckedItem | None]:
     """Each item's owner, then one check of every item (its one embedding batch, RB8): in
     order, the item checked, or None for one dropped, its reason counted."""
     labels = names or {}
-    owners = [normalise_owner(item.owner, names=labels) for item in raw]
+    if owner_said is None:
+        owners = [normalise_owner(item.owner, names=labels) for item in raw]
+    else:
+        owners = [talk_owner(item.owner, owner_said) for item in raw]
     verdicts = grounder.check_all(
         [NoteBullet(text=_claim(i), citations=list(i.citations)) for i in raw]
     )
@@ -243,6 +266,8 @@ def extract_items(
     seconds = 0.0
     for kind in kinds:  # the chat calls, back to back
         prompt_id, model_cls = _PROMPTS[kind]
+        if context.owner_said is not None:
+            prompt_id = _TALK_PROMPTS.get(kind, prompt_id)
         part = load_part(prompt_id)
         user = part.render(schema=json.dumps(model_cls.model_json_schema(), separators=(",", ":")))
         try:
@@ -270,7 +295,9 @@ def extract_items(
                 reasons["low_confidence"] += 1
                 continue
             raw.append(item)
-    checked = check_items(raw, grounder=grounder, names=names, reasons=reasons)
+    checked = check_items(
+        raw, grounder=grounder, names=names, reasons=reasons, owner_said=context.owner_said
+    )
     kept, tasks_as_decisions = settle_items([c for c in checked if c is not None], reasons)
     dropped = sum(reasons.values())
     log.info(

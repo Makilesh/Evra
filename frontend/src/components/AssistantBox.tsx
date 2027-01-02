@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { ChatMode, Preset, Starters } from "@/bridge";
 import { BAND_BUTTON } from "@/components/AnswerRows";
 import { CheckIcon } from "@/components/icons";
@@ -48,7 +48,7 @@ interface AssistantBoxProps {
   /** One runs in another chat, and only one can. */
   talkElsewhere: boolean;
   /** How the chat's last talk ended; null once that is old news. */
-  talkEnded: string | null;
+  talkEnded: ReactNode;
   /** True once the question is taken: the field empties. */
   onSend: (text: string) => Promise<boolean>;
   onStop: () => void;

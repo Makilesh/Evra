@@ -27,6 +27,8 @@ NO_TIME: Final = (
     " Tell me a day or a time, such as “tomorrow at 9”."
 )
 
+WHEN: Final = "Okay. When should I remind you?"
+
 
 @dataclass(frozen=True)
 class TurnTasks:
@@ -111,11 +113,40 @@ def reminder_words(tasks: Sequence[Task], now_ms: int) -> str:
     return "\n\n".join(dict.fromkeys(lines))
 
 
-def asks_more(message: str, found: Sequence[Found]) -> bool:
-    """Whether the message asks for something besides the reminder: the model answers that."""
-    rest = [
+def spoken_reminder(tasks: Sequence[Task], now_ms: int) -> str:
+    """The same said aloud, in few words: "Okay, today at 3"."""
+    open_ = [t for t in tasks if t.status == "open"]
+    times: list[str] = []
+    for moment in dict.fromkeys(t.remind_at for t in open_ if t.remind_at is not None):
+        at = local(moment)
+        minutes = f":{at:%M}" if at.minute else ""
+        part = " in the morning" if at.hour < 12 else " in the evening" if at.hour >= 18 else ""
+        today = local(now_ms).date()
+        day = day_words(at.date(), today)
+        if day.startswith("on"):  # the thread shows the full date
+            near = (at.date() - today).days < 7
+            day = f"on {at:%A}" if near else f"on {at:%B} {at.day}"
+        times.append(f"{day} at {at.hour % 12 or 12}{minutes}{part}")
+    if times:
+        return f"Okay, {' and '.join(times)}."
+    return WHEN if any(t.ask for t in open_) else ""
+
+
+def asked_when(answer: str) -> bool:
+    """Whether Evra's answer asked for a reminder's time."""
+    return WHEN in answer or NO_TIME in answer
+
+
+def besides(message: str, found: Sequence[Found]) -> str:
+    """What the message says apart from the reminder."""
+    return " ".join(
         s
         for s in re.split(r"(?<=[.?!])\s+", message.strip())
         if not asks_to_be_reminded(s) and not any(f.said in s or s in f.said for f in found)
-    ]
+    )
+
+
+def asks_more(message: str, found: Sequence[Found]) -> bool:
+    """Whether the message asks for something besides the reminder: the model answers that."""
+    rest = re.split(r"(?<=[.?!])\s+", besides(message, found))
     return any(asks_for_an_answer(s) for s in rest)

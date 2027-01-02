@@ -329,7 +329,10 @@ The full list (100 features, with links) is in `private/research/reports/`.
 
 - Change under a task moves its reminder only. Its words, its due day and who it is for are changed by saying so in the chat.
 - Take "remind" and "add a promise" out of the planner (A14), and measure the plans again.
-- Tasks said in a talk, and those a chat's note finds: part 6.
+- Once a chat is deleted, writing its note again can bring back a next step whose task was undone there (in the note only, with no reminder).
+- When meetings can be deleted: a chat's note must lose the lines copied from that meeting's answers also when the chat was deleted first, and so must the answers on that note's Ask tab.
+- A reminder asked for in a talk that a recording or closing Evra ends at once is found only with the next typed reply in that chat, and not at all once Evra has closed.
+- A task saved in a chat that the note's model misses is not added to the chat's note. A yes given more than three turns after Evra's idea is not found.
 - A Windows shutdown that another program cancels leaves Evra hidden without its icon, and so without notifications, until it is started again.
 - "At midnight", "this weekend" and "the night before" are not read: Evra asks for a time.
 - The installer must write its own start command (`ui/startup.py` uses this Python).

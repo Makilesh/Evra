@@ -193,7 +193,7 @@ def test_chats_are_listed_opened_and_renamed(h: Harness) -> None:
     assert [c["id"] for c in listed] == [newer, older]
     assert all(set(c) == CHAT_KEYS and not c["replying"] and c["saved"] for c in listed)
     opened = service.open_chat(older)
-    assert opened is not None and set(opened) == {"chat", "messages", "meter"}
+    assert opened is not None and set(opened) == {"chat", "messages", "meter", "note_id"}
     assert (opened["chat"], opened["meter"]) == (listed[1], None)
     assert [(m["role"], m["text"]) for m in opened["messages"]] == [
         ("user", "Hi?"),

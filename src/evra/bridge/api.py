@@ -158,6 +158,8 @@ class Control(Protocol):
 
     def write_note(self, meeting_id: str) -> dict[str, Any]: ...
 
+    def write_chat_note(self, chat_id: str) -> dict[str, Any]: ...
+
     def state(self) -> dict[str, Any]: ...
 
     @property
@@ -401,6 +403,13 @@ class BridgeApi:
         if not isinstance(meeting_id, str):
             return {"ok": False}
         return self._control.write_note(meeting_id)
+
+    def write_chat_note(self, chat_id: str) -> dict[str, Any]:
+        """Write the note of a saved chat with a talk in it, or write it again with what was said
+        since: {"ok", "meeting_id"}. Its progress is told as any note's."""
+        if not isinstance(chat_id, str):
+            return {"ok": False}
+        return self._control.write_chat_note(chat_id)
 
     def ask_meeting(self, meeting_id: str, question: str) -> dict[str, Any]:
         if self._asker is None or not isinstance(meeting_id, str) or not isinstance(question, str):

@@ -55,7 +55,8 @@ SCHEMA: dict[str, Any] = {
 }
 
 _REMIND = re.compile(
-    r"(?<!don't )(?<!do not )(?<!need to )\b(?:remind me|(?:set|give|send) me (?:a|the) reminder"
+    r"(?<!don't )(?<!do not )(?<!need to )\b"
+    r"(?:remind me(?! (?:how|what|who|why|where|which)\b)|(?:set|give|send) me (?:a|the) reminder"
     r"|(?:set|add) a reminder"
     r"|(?:don't|do not) let me forget)\b",
     re.IGNORECASE,
@@ -102,6 +103,10 @@ def says_yes(message: str) -> bool:
     """A clear yes, with nothing unsure in it."""
     plain = message.replace("\u2019", "'")
     return _YES.match(plain) is not None and _UNSURE.search(plain) is None
+
+
+def is_unsure(said: str) -> bool:
+    return _UNSURE.search(said.replace("\u2019", "'")) is not None
 
 
 def _flat(text: str) -> str:

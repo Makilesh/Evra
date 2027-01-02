@@ -1,23 +1,36 @@
 """What a talk asks the AI model: the partner's replies and, while the owner is not waiting, the
-chat's name (A19), a step of folding (A21), and the chat read ahead so that the next reply starts
-fast. Each call runs on the caller's thread, one at a time, and ends at once when its Cancel is
-set. Logs carry reasons and counts, never a word."""
+tasks in what they said (A30), the chat's name (A19), a step of folding (A21), and the chat read
+ahead so that the next reply starts fast. A reminder asked for is set before the reply, and code
+says for when. Each call runs on the caller's thread, one at a time, and ends at once when its
+Cancel is set. Logs carry reasons and counts, never a word."""
 
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
-from collections.abc import Callable, Sequence
+import threading
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from datetime import datetime
-from typing import Protocol
+from datetime import time as time_of_day
+from typing import Any, Final, Protocol
 
 import structlog
 
-from evra.assistant.compose import NOT_HEARD, Turn, compose, due_fold, fold, newest_turns
+from evra.assistant.compose import (
+    NOT_HEARD,
+    Turn,
+    answered_questions,
+    compose,
+    due_fold,
+    fold,
+    newest_turns,
+)
 from evra.assistant.general import GENERAL_SAMPLING, general_user
 from evra.assistant.lookup import Lookup
 from evra.assistant.reply import Deps, Outcome, Request, run_reply
 from evra.assistant.title import propose_title
+from evra.assistant.views import message_view
 from evra.config import LlmSettings
 from evra.documents.search import DocumentSearch
 from evra.llm.cancel import Cancel
@@ -27,7 +40,9 @@ from evra.notes.job import failure_reason
 from evra.notes.semantic import Embedder
 from evra.services.assistant_reply import assistant_settings
 from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message, SummaryKind
+from evra.store.meetings import now_ms
 from evra.store.people import PersonStore
+from evra.store.tasks import TaskStore
 from evra.talk.look import LOOKING as LOOKING_HERE
 from evra.talk.look import (
     OWNS_UP_IN,
@@ -48,11 +63,24 @@ from evra.talk.partner import (
     partner_turns,
     reply,
 )
+from evra.tasks.find import asks_to_be_reminded
+from evra.tasks.turn import (
+    TurnTasks,
+    asked_when,
+    asks_more,
+    besides,
+    spoken_reminder,
+    tasks_of_turn,
+)
+from evra.tasks.when import MORNING
 from evra.web.gather import WebSources
 
 log = structlog.get_logger(__name__)
 
 NOT_FOUND = "I couldn't find that on the web."
+
+
+MORE_WORDS: Final = 4  # said beside a reminder: the partner answers that too
 
 
 class Mind(Protocol):
@@ -84,6 +112,9 @@ class PartnerMind:
         mode: Callable[[], ChatMode] = lambda: "general",  # the switch, as it stands
         embedder: Callable[[LlmProvider, str], Embedder | None] = lambda provider, model: None,
         documents: Callable[[], DocumentSearch | None] = lambda: None,
+        unread: dict[str, list[str]] | None = None,
+        morning: Callable[[], time_of_day] = lambda: MORNING,
+        emit: Callable[[str, Mapping[str, Any]], object] = lambda event, payload: None,
     ) -> None:
         self._connect = connect
         self._memory = memory
@@ -93,6 +124,13 @@ class PartnerMind:
         self._renamed = renamed
         self._web_answers = web
         self._mode, self._embedder, self._documents = mode, embedder, documents
+        # the answers whose question was not read for tasks yet, by chat: shared with typed replies,
+        # so that what a talk had no time for is read after the next one
+        self._unread = {} if unread is None else unread
+        self._morning, self._emit = morning, emit
+        self._reading = threading.Lock()  # one reading for tasks at a time, also as the talk ends
+        self._since = now_ms()
+        self._begun: set[str] = set()  # the answers this talk began
         self._read_out = False  # a lookup's calls took the chat's place in Ollama
 
     def _web(self) -> WebSources | None:
@@ -112,10 +150,147 @@ class PartnerMind:
         on_search: Callable[[], None],
         cancel: Cancel,
     ) -> PartnerResult:
-        """The partner's reply to `said`, the chat's question whose answer is still to come. When
-        it wants the web, that is said and `on_search` told, and the reply goes on from what was
-        found, after another search if it asks for one."""
+        """The reply to `said`, the chat's question whose answer is still to come. A reminder that
+        was asked for is set first, and said; the partner answers what else was said."""
         settings = assistant_settings(self._llm())
+        reminded, rest = self._remind_first(chat_id, said, settings, cancel)
+        if not reminded:
+            return self._partner(settings, chat_id, said, on_text, on_search, cancel)
+        if not rest:
+            on_text(reminded)
+            return PartnerResult(text=reminded, tokens_in=0, tokens_out=0, seconds=0.0, cut=False)
+        on_text(f"{reminded} ")
+        result = self._partner(settings, chat_id, rest, on_text, on_search, cancel)
+        return dataclasses.replace(result, text=f"{reminded} {result.text}")
+
+    def _remind_first(
+        self, chat_id: str, said: str, settings: LlmSettings, cancel: Cancel
+    ) -> tuple[str, str]:
+        """What Evra says of a reminder asked for, or of the time it asked for just before, and
+        what is left to answer. "" for none; a call that fails is made again after the reply."""
+        with self._reading, closing(self._connect()) as conn:
+            chats = self._chats(conn)
+            answers = [m for m in chats.messages(chat_id) if m.role == "assistant"]
+            if not answers:
+                return "", ""
+            answer_id = answers[-1].id
+            waiting = self._unread.setdefault(chat_id, [])
+            if answer_id not in waiting:
+                waiting.append(answer_id)
+            if answer_id in self._begun:  # asked again, as the words have grown
+                TaskStore(conn).take_back(answer_id)
+            self._begun.add(answer_id)
+            asks = asks_to_be_reminded(said)
+            if not asks and not any(asked_when(a.text) for a in answers[-2:-1]):
+                return "", ""
+            try:
+                turn = self._tasks_of(
+                    conn,
+                    chats,
+                    chat_id,
+                    answer_id,
+                    self._provider_factory(settings),
+                    settings,
+                    cancel,
+                )
+            except LlmCancelled:
+                raise
+            except LlmError as exc:
+                log.info("tasks_not_read", reason=failure_reason(exc), waiting=len(waiting))
+                return "", ""
+        waiting.remove(answer_id)
+        self._read_out = True
+        if not asks and not any(f.of is not None for f in turn.found):
+            return "", ""  # no time for it, after all
+        rest = besides(said, turn.found)
+        more = asks_more(said, turn.found) or len(rest.split()) >= MORE_WORDS
+        return spoken_reminder(turn.shown, now_ms()), rest if more else ""
+
+    def catch_up(self, chat_id: str) -> None:
+        """The talk is over: the tasks in what was said last, answered or not."""
+        with self._reading, closing(self._connect()) as conn:
+            chats = self._chats(conn)
+            waiting = self._unread.pop(chat_id, [])  # a typed reply meanwhile has its own
+            waiting += [
+                final.id
+                for asked, final in answered_questions(chats.messages(chat_id), -1)
+                if asked.created_at >= self._since
+                and final.id not in self._begun
+                and final.id not in waiting
+            ]
+            settings = assistant_settings(self._llm())
+            provider = self._provider_factory(settings)
+            try:
+                while waiting:
+                    self._begun.add(waiting[0])
+                    self._tasks_of(conn, chats, chat_id, waiting[0], provider, settings, Cancel())
+                    waiting.pop(0)
+            except LlmError as exc:  # with the next typed reply, then
+                log.info("tasks_not_read", reason=failure_reason(exc), waiting=len(waiting))
+                self._unread[chat_id] = waiting + self._unread.get(chat_id, [])
+
+    def _tasks_of(
+        self,
+        conn: sqlite3.Connection,
+        chats: Chats,
+        chat_id: str,
+        answer_id: str,
+        provider: LlmProvider,
+        settings: LlmSettings,
+        cancel: Cancel,
+    ) -> TurnTasks:
+        turn = tasks_of_turn(
+            conn,
+            provider,
+            model=settings.model,
+            chat=chats.get(chat_id),
+            messages=chats.messages(chat_id),
+            answer_id=answer_id,
+            cancel=cancel,
+            morning=self._morning(),
+        )
+        if turn.found:
+            self._emit("promises.changed", {})
+        for message_id in (*turn.moved_from, *([answer_id] if turn.shown else [])):
+            message = chats.message(message_id)
+            if message.state not in ("asking", "streaming"):  # else told of as it goes on
+                view = message_view(conn, message)
+                self._emit("assistant.updated", {"chat_id": chat_id, "message": view})
+        return turn
+
+    def _find_tasks(
+        self,
+        conn: sqlite3.Connection,
+        chats: Chats,
+        chat_id: str,
+        provider: LlmProvider,
+        settings: LlmSettings,
+        cancel: Cancel,
+    ) -> None:
+        """The tasks in what the owner said, and in what an earlier reply left no time to read. The
+        next words end it, and it is tried again with the next reply."""
+        waiting = self._unread.get(chat_id, [])
+        while waiting:
+            self._read_out = True
+            try:
+                self._tasks_of(conn, chats, chat_id, waiting[0], provider, settings, cancel)
+            except LlmCancelled:
+                raise
+            except LlmError as exc:  # one that failed by itself is not tried again
+                log.info("tasks_not_read", reason=failure_reason(exc), waiting=len(waiting))
+            waiting.pop(0)
+
+    def _partner(
+        self,
+        settings: LlmSettings,
+        chat_id: str,
+        said: str,
+        on_text: Callable[[str], None],
+        on_search: Callable[[], None],
+        cancel: Cancel,
+    ) -> PartnerResult:
+        """The partner's reply to `said`. When it wants the web, that is said and `on_search` told,
+        and the reply goes on from what was found, after another search if it asks for one."""
         in_meetings = self._mode() == "meetings"
         with closing(self._connect()) as conn:
             chats = self._chats(conn)
@@ -330,6 +505,9 @@ class PartnerMind:
             provider = self._provider_factory(settings)
             with closing(self._connect()) as conn:
                 chats = self._chats(conn)
+                if call.question:
+                    with self._reading:
+                        self._find_tasks(conn, chats, chat_id, provider, settings, cancel)
                 if call.name:
                     self._name(chats, chat_id, call, provider, settings.model, cancel)
                     return True

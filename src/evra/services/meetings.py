@@ -13,7 +13,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -28,6 +28,7 @@ from evra.config import LlmSettings, Settings, Theme, load_settings, save_settin
 from evra.llm.ollama import OllamaProvider, listed_names
 from evra.llm.provider import LlmError, LlmModelMissing, LlmProvider
 from evra.modelstore import ModelError
+from evra.notes.chat_copy import NoTalk, copy_chat
 from evra.notes.job import failure_reason, write_and_save
 from evra.notes.semantic import Embedder, SemanticCheck
 from evra.notes.templates import load_template
@@ -467,6 +468,20 @@ class MeetingService:
         self._start_note_job(meeting_id)
         return {"ok": True}
 
+    def write_chat_note(self, chat_id: str) -> dict[str, Any]:
+        """Copy a chat with a talk in it into its meeting, and write the note."""
+        with self._lock:
+            idle = self._state == "idle" and not self._closing
+        if not idle or self._settings.setup.notes_off or self._talk().running:
+            return {"ok": False}
+        try:
+            with closing(connect(self._paths.db_path)) as conn:
+                meeting_id = copy_chat(conn, chat_id)
+        except (KeyError, NoTalk, sqlite3.Error) as exc:
+            log.warning("chat_not_copied", error=type(exc).__name__)
+            return {"ok": False}
+        return {**self.write_note(meeting_id), "meeting_id": meeting_id}
+
     def _start_note_job(self, meeting_id: str) -> None:
         first = self._first_stage(meeting_id)
         self._emit("note.stage", {"meeting_id": meeting_id, "stage": first})
@@ -542,6 +557,9 @@ class MeetingService:
     ) -> tuple[str, dict[str, Any]]:
         store = MeetingStore(conn)
         meeting = store.get_meeting(meeting_id)
+        if meeting["conversation_id"] is not None:  # a talk's: with what was said since
+            copy_chat(conn, str(meeting["conversation_id"]))
+            meeting = store.get_meeting(meeting_id)  # as long as it is now
         version_id = store.current_transcript_version(meeting_id)
         utterances = store.utterances(version_id) if version_id else []
         shown = [first]  # _start_note_job showed it already
@@ -568,6 +586,7 @@ class MeetingService:
                 # check's batch once every chat call is done (BUILD.md §8.3)
                 semantic=SemanticCheck(Embedder(provider, llm.embedding_model)),
                 on_stage=on_stage,
+                morning=self._settings.reminders.morning,
             )
         except (LlmError, NoteError) as exc:
             reason = failure_reason(exc)

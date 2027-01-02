@@ -188,6 +188,11 @@ export const strings = {
   assistantNoModel: "The Assistant needs an AI model, and none is set up.",
   promisesNoModel: "Promises come from notes, and with no AI model set up, meetings get no note.",
   writeNote: "Write note",
+  // --- The note of a talk, from its chat ---
+  writeTalkNote: "Write the note",
+  openTalkNote: "Open the note",
+  updateTalkNote: "Update the note",
+  talkNoteRefused: "The note can't be written right now. Try again once nothing is being recorded or written.",
   writingNoteDetail: "The note is being written on this PC. It appears here once, complete.",
   retry: "Retry",
   dismiss: "Dismiss",

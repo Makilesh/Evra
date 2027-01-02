@@ -347,6 +347,20 @@ export function useEvra() {
     [flushNotes],
   );
 
+  /** The note of a chat's talk: the meeting it is written in, or null when it can't be now. */
+  const writeChatNote = useCallback(
+    async (chatId: string): Promise<string | null> => {
+      await flushNotes();
+      const reply = await getApi()
+        .then((api) => api.write_chat_note(chatId))
+        .catch(() => null);
+      if (!reply?.ok || !reply.meeting_id) return null;
+      void refreshMeetings();
+      return reply.meeting_id;
+    },
+    [flushNotes, refreshMeetings],
+  );
+
   // One question at a time (Python refuses another while one is answered). The reply only says
   // the question was taken; its answer arrives as `question.updated`.
   const ask = useCallback(async (meetingId: string, text: string): Promise<AskRefusal | null> => {
@@ -497,6 +511,7 @@ export function useEvra() {
     startRecording,
     stopRecording,
     writeNote,
+    writeChatNote,
     ask,
     prepareAsk,
     rename,

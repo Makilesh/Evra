@@ -195,6 +195,7 @@ def build_app(paths: AppPaths, *, debug: bool, in_tray: bool = False) -> App:
         web=web_answers,
         embedder=assistant.embedder_for,
         documents=lambda: documents.index,
+        unread=assistant.unread,
     )
     documents.start()  # the reader asks whether a talk runs, so only now
     setup = SetupService(

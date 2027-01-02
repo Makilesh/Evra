@@ -159,15 +159,20 @@ class TaskStore:
 
     def undo(self, task_id: str) -> bool:
         """What the last turn did to it: a task it changed or dropped is as before, one it added
-        goes with its reminder."""
+        goes with its reminder. In a saved chat it is remembered as undone, for the chat's note."""
         with writing(self._conn):
             row = self._conn.execute(
-                "SELECT before_json FROM task WHERE id = ?", (task_id,)
+                "SELECT before_json, conversation_id FROM task WHERE id = ? AND status != 'undone'",
+                (task_id,),
             ).fetchone()
             if row is None:
                 return False
             if row["before_json"] is None:
-                self._conn.execute("DELETE FROM task WHERE id = ?", (task_id,))
+                if row["conversation_id"] is None:
+                    self._conn.execute("DELETE FROM task WHERE id = ?", (task_id,))
+                    return True
+                self._conn.execute("DELETE FROM reminder WHERE task_id = ?", (task_id,))
+                self._conn.execute("UPDATE task SET status = 'undone' WHERE id = ?", (task_id,))
                 return True
             old = json.loads(row["before_json"])
             self._conn.execute(
@@ -177,6 +182,16 @@ class TaskStore:
             )
             self._time(task_id, Timing(**old["timing"]), old.get("sent_at"))
         return True
+
+    def take_back(self, message_id: str) -> None:
+        """What a turn did, before it is read again with more words: a task it added is gone, and
+        not remembered as the owner's own undoing."""
+        with writing(self._conn):
+            for task in self.of_message(message_id):
+                if task.changed:
+                    self.undo(task.id)
+                else:
+                    self._conn.execute("DELETE FROM task WHERE id = ?", (task.id,))
 
     def _keep_before(self, task_id: str) -> None:
         """For `undo`, with what an earlier turn changed inside: each Undo takes back one turn."""
@@ -198,7 +213,7 @@ class TaskStore:
         if status not in STATUSES:
             return False
         cursor = self._conn.execute(
-            "UPDATE task SET status = ?, status_changed_at = ? WHERE id = ?",
+            "UPDATE task SET status = ?, status_changed_at = ? WHERE id = ? AND status != 'undone'",
             (status, now_ms(), task_id),
         )
         return cursor.rowcount == 1
@@ -212,7 +227,9 @@ class TaskStore:
         return self._read("WHERE t.status = 'dismissed' ORDER BY t.status_changed_at DESC")
 
     def of_message(self, message_id: str) -> list[Task]:
-        return self._read("WHERE t.message_id = ? ORDER BY t.rowid", message_id)
+        return self._read(
+            "WHERE t.message_id = ? AND t.status != 'undone' ORDER BY t.rowid", message_id
+        )
 
     def of_messages(self, message_ids: Sequence[str], newest: int) -> list[Task]:
         """The last open tasks said in these messages' chat, the oldest of them first. By its

@@ -186,6 +186,7 @@ def test_note_view_items_carry_status(conn: sqlite3.Connection) -> None:
                 "status": "done",
                 "owner": "You",
                 "due": "by Friday",
+                "remind_at": None,
             },
         },
         {
@@ -197,6 +198,7 @@ def test_note_view_items_carry_status(conn: sqlite3.Connection) -> None:
                 "status": "open",
                 "owner": None,
                 "due": None,
+                "remind_at": None,
             },
         },
     ]
@@ -210,6 +212,7 @@ def test_note_view_items_carry_status(conn: sqlite3.Connection) -> None:
                 "status": "open",
                 "owner": "Them",
                 "due": None,
+                "remind_at": None,
             },
         }
     ]
@@ -389,6 +392,7 @@ def test_summary_duration_only_once_finished() -> None:
         "state": "ready",
         "has_note": False,
         "with_name": None,
+        "talk": False,
     }
     assert meeting_summary({**base, "with_name": "Priya"})["with_name"] == "Priya"
 

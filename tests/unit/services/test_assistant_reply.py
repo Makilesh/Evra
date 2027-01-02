@@ -107,6 +107,7 @@ def test_list_answer_arrives_with_its_rows(h: Harness) -> None:
         "chat": {**chat, "replying": False},
         "messages": [question, final],
         "meter": None,
+        "note_id": None,
     }
     # the title is proposed on the chat as stored, under My meetings' own block (RULING 21)
     [named] = provider.title_calls

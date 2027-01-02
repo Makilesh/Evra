@@ -33,6 +33,8 @@ export interface MeetingSummary {
   has_note: boolean;
   /** Who the 1:1 was with, once the owner has said. */
   with_name: string | null;
+  /** A talk with Evra, copied from its chat when its note was written. */
+  talk?: boolean;
 }
 
 /** Someone the owner named as who a 1:1 was with. Never the owner, who shows as "You". */
@@ -89,6 +91,8 @@ export interface NoteItem {
   status: ItemStatus;
   owner: string | null;
   due: string | null;
+  /** When its reminder comes, for a next step that is a task too. */
+  remind_at?: number | null;
 }
 
 /** An action item that "You" or "Them" took on, in a 1:1's current note (Plan C): open, or set
@@ -440,6 +444,8 @@ export interface OpenChat {
   chat: ChatSummary;
   messages: ChatMessage[];
   meter: number | null;
+  /** The meeting that holds the note of its talk, once one is written. */
+  note_id?: string | null;
 }
 
 /** Which starter questions have something to show, and whom the two about a person name. */
@@ -797,6 +803,8 @@ export interface EvraApi {
   start_recording(micName: string): Promise<StartReply>;
   stop_recording(): Promise<OkReply>;
   write_note(meetingId: string): Promise<OkReply>;
+  /** The note of a saved chat with a talk in it, written or written again. */
+  write_chat_note(chatId: string): Promise<OkReply & { meeting_id?: string }>;
   ask_meeting(meetingId: string, question: string): Promise<AskReply>;
   /** Reads the meeting into the model ahead of a question; the reply says nothing useful. */
   prepare_ask(meetingId: string): Promise<OkReply>;

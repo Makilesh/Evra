@@ -9,7 +9,7 @@ import { ChatList } from "@/components/ChatList";
 import { ChatIcon, PencilIcon, PlusIcon } from "@/components/icons";
 import { DISPLAY_TITLE, InlineRefusal, RENAME_PENCIL, TITLE_INPUT } from "@/components/InlineEdit";
 import { TalkElsewhere, TalkNeedsVoice, TalkStrip } from "@/components/TalkStrip";
-import { chatTime } from "@/format";
+import { chatTime, formatDuration } from "@/format";
 import { cn } from "@/lib/utils";
 import { assistantRefusalText, strings, talkRefusalText, talkStateText } from "@/strings";
 import { isFinal, type Assistant, type AssistantRefused } from "@/useAssistant";
@@ -28,6 +28,8 @@ interface AssistantViewProps {
   promisesUnread: boolean;
   onStatus: (id: string, status: ItemStatus) => void;
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
+  /** Writes the note of a chat's talk and opens it; false when it can't be written now. */
+  onWriteNote: (chatId: string) => Promise<boolean>;
   /** No AI model is set up: the box gives way to the way to set one up. */
   onSetUp?: () => void;
   /** The owner's own Ollama is installed and used: the page starts it when it isn't running. */
@@ -56,6 +58,7 @@ export function AssistantView({
   promisesUnread,
   onStatus,
   onOpenMeeting,
+  onWriteNote,
   onSetUp,
   ollamaApp = false,
   webAnswers,
@@ -86,7 +89,15 @@ export function AssistantView({
   const talking = talk.state !== null && !elsewhere;
   const talkRefused = noTalk && noTalk.chatId === chatId ? noTalk.reply : null;
   const needsVoice = !talking && talkRefused?.reason === "no_voice";
-  const talkEnded = talk.over && talk.over.chat_id === chatId ? strings.talkEnded[talk.over.ended || "owner"] : null;
+  const over = talk.over && talk.over.chat_id === chatId ? talk.over : null;
+  const talkEnded = over && strings.talkEnded[over.ended || "owner"];
+  // The note of what was talked about: of a chat that is kept, once the talk is over.
+  const noteable = !onSetUp && !talk.state && !talk.closing && !held && chat?.saved === true && messages.some((m) => m.role === "user" && m.spoken);
+  const [noNote, setNoNote] = useState<string | null>(null); // the chat whose note was refused
+  const writeNote = async () => {
+    setNoNote(null);
+    if (chatId && !(await onWriteNote(chatId))) setNoNote(chatId);
+  };
 
   const [panel, setPanel] = useState(false);
   const chatsButton = useRef<HTMLButtonElement>(null);
@@ -204,6 +215,7 @@ export function AssistantView({
           held={held}
           meter={open?.meter ?? null}
           now={now}
+          note={noteable ? { id: open?.note_id ?? null, onOpen: onOpenMeeting, onWrite: () => void writeNote() } : null}
           onRename={(title) => (chatId ? assistant.rename(chatId, title) : Promise.resolve(false))}
           onRemove={() => {
             if (!chatId) return;
@@ -257,6 +269,11 @@ export function AssistantView({
             )
           }
         />
+        {noNote !== null && noNote === chatId && (
+          <p role="alert" className="shrink-0 px-[var(--gutter)] pt-2 text-[13px] leading-5 text-muted">
+            {strings.talkNoteRefused}
+          </p>
+        )}
         {ollamaStarting && (
           <p role="status" className="shrink-0 px-[var(--gutter)] pt-2 text-[13px] leading-5 text-muted">
             {strings.startingOllama}
@@ -320,7 +337,21 @@ export function AssistantView({
                 talkStarting={talk.starting}
                 talkWaiting={talk.waiting}
                 talkElsewhere={elsewhere}
-                talkEnded={talkEnded}
+                talkEnded={
+                  over && (
+                    <>
+                      <span>{talkEnded}</span> {formatDuration(over.seconds * 1000)}
+                      {noteable && (
+                        <>
+                          {" · "}
+                          <button type="button" onClick={() => void writeNote()} className={LINK}>
+                            {open?.note_id ? strings.updateTalkNote : strings.writeTalkNote}
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )
+                }
                 slow={writing?.cpu === true}
                 onSend={(text) => ask(text, { mode })}
                 onStop={() => writing && assistant.stop(writing.id)}
@@ -365,6 +396,8 @@ interface ChatHeadProps {
   held: boolean;
   /** The summary's share of its room, once that nears full. */
   meter: number | null;
+  /** The note of its talk, to write, or to open (its meeting's id) and write again. */
+  note: { id: string | null; onOpen: (meetingId: string) => void; onWrite: () => void } | null;
   now: () => number;
   onRename: (title: string) => Promise<boolean>;
   onRemove: () => void;
@@ -377,7 +410,7 @@ interface ChatHeadProps {
 // The chat's title, renamed in place as a meeting's is; under it when it was last used, Not saved
 // for a chat kept in memory only, and Delete chat, which holds it five seconds with Undo. A new
 // chat is "New chat", with no pencil and no line. When the chat is long, the meter.
-function ChatHead({ chat, held, meter, now, onRename, onRemove, onUndo, onContinue, children }: ChatHeadProps) {
+function ChatHead({ chat, held, meter, note, now, onRename, onRemove, onUndo, onContinue, children }: ChatHeadProps) {
   const remove = useRef<HTMLButtonElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
   const pressed = useRef(false); // Delete or Undo was pressed: the other takes the focus
@@ -418,6 +451,22 @@ function ChatHead({ chat, held, meter, now, onRename, onRemove, onUndo, onContin
                   {chatTime(chat.updated_at, now())}
                   {chat.saved ? null : ` · ${strings.notSaved}`}
                   {" · "}
+                  {note?.id && (
+                    <>
+                      <button type="button" onClick={() => note.id && note.onOpen(note.id)} className={QUIET_LINK}>
+                        {strings.openTalkNote}
+                      </button>
+                      {" · "}
+                    </>
+                  )}
+                  {note && (
+                    <>
+                      <button type="button" onClick={note.onWrite} className={QUIET_LINK}>
+                        {note.id ? strings.updateTalkNote : strings.writeTalkNote}
+                      </button>
+                      {" · "}
+                    </>
+                  )}
                   <button
                     ref={remove}
                     type="button"

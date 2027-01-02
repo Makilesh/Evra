@@ -12,11 +12,12 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import Any
 
+from evra.constants import APP_NAME
 from evra.llm.prompt_files import load_part
 from evra.store.meetings import Utterance
 from evra.store.speakers import THEM
 from evra.transcribe.cli import format_ms
-from evra.transcribe.labels import PARTICIPANTS_1ON1, speaker_label
+from evra.transcribe.labels import PARTICIPANTS_1ON1, PARTICIPANTS_TALK, speaker_label
 
 # Measured on gemma4:12b: transcript lines run ~2.7 characters a token (their ids and times are
 # digits), the rules' prose ~3.4. The transcript rate keeps long calls, where it matters, exact.
@@ -42,6 +43,8 @@ class MeetingContext:
     # the transcript's labels mapped to who they stand for ({"Them": "Priya"}), so every call
     # built on this context reads and checks the same names
     names: Mapping[str, str] = MappingProxyType({})
+    # of a talk's copy: all that the owner said; None for a recorded meeting
+    owner_said: str | None = None
 
 
 def as_data(text: str) -> str:
@@ -84,7 +87,8 @@ def transcript_lines(
             lines.append(ELLIPSIS)
             skipped = False
         lines.append(
-            f"[{alias}] [{format_ms(u.start_ms)}] {speaker_label(u.channel)}: {_one_line(u.text)}"
+            f"[{alias}] [{format_ms(u.start_ms)}]"
+            f" {speaker_label(u.channel, u.origin)}: {_one_line(u.text)}"
         )
     if skipped:
         lines.append(ELLIPSIS)
@@ -101,6 +105,13 @@ def participants(names: Mapping[str, str]) -> str:
         f"You (the owner of this note), {_one_line(person)}"
         f' (the other person on the call; "{THEM}" in the transcript)'
     )
+
+
+def owner_said(utterances: Sequence[Utterance]) -> str | None:
+    """In a talk's copy, the owner's lines; None for a recorded meeting."""
+    if not any(u.message_id for u in utterances):
+        return None
+    return "\n".join(u.text for u in utterances if u.origin != "evra")
 
 
 def _gap_lines(gaps: Sequence[Mapping[str, Any]]) -> str:
@@ -127,7 +138,11 @@ def build_context(
     named = MappingProxyType(dict(names or {}))
     if not utterances:
         raise ValueError("no utterances")
-    part = load_part("a0_context")
+    said = owner_said(utterances)
+    talk = said is not None
+    if talk:  # its points may name who else spoke
+        named = MappingProxyType({APP_NAME: APP_NAME})
+    part = load_part("a0_talk" if talk else "a0_context")
     transcript, aliases = transcript_lines(utterances, only)
     end_ms = max(u.end_ms for u in utterances)
     started = datetime.fromtimestamp(int(meeting["started_at"]) / 1000)
@@ -141,8 +156,11 @@ def build_context(
         title=_one_line(str(meeting["title"])),
         date_iso=started.date().isoformat(),
         duration_minutes=str(max(1, round(end_ms / 60_000))),
-        setting=_one_line(str(meeting.get("situation") or "unknown").replace("_", " ")),
-        participants=participants(named),
+        setting="a talk with an AI"
+        if talk
+        else _one_line(str(meeting.get("situation") or "unknown").replace("_", " ")),
+        participants=PARTICIPANTS_TALK if talk else participants(named),
+        **({"name": APP_NAME} if talk else {}),
     )
     return MeetingContext(
         system=system,
@@ -152,4 +170,5 @@ def build_context(
         estimated_tokens=estimate_tokens(system),
         excerpt=only is not None,
         names=named,
+        owner_said=said,
     )

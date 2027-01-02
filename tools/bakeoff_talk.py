@@ -385,7 +385,7 @@ def main() -> int:
     def run(what: Callable[[Bench], None]) -> bool:
         each = bench()
         began = time.monotonic()
-        started = each.talk.start(None, False, "")
+        started = each.talk.start(None, True, "")  # kept, so that tasks are looked for too
         if not started["ok"]:
             print(f"the talk did not start: {started['reason']}")
             return False

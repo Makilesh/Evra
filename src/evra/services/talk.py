@@ -95,6 +95,7 @@ class TalkService:
         web: Callable[[], WebSources | None] = lambda: None,  # None while Web answers is off
         embedder: Callable[[LlmProvider, str], Embedder | None] = lambda provider, model: None,
         documents: Callable[[], DocumentSearch | None] = lambda: None,
+        unread: dict[str, list[str]] | None = None,  # the Assistant's, by chat
         microphone: Callable[[Callable[[ListenEvent], None]], Microphone] | None = None,
         recogniser: Callable[[], Recogniser] | None = None,
         player: Callable[[], Player] = Player,
@@ -117,6 +118,7 @@ class TalkService:
         self._provider_factory = provider_factory
         self._web = web
         self._embedder, self._documents = embedder, documents
+        self._unread = {} if unread is None else unread
         self._mode: ChatMode = "general"  # the running talk's switch
         self._microphone = microphone or self._listener
         self._recogniser = recogniser or (lambda: AsrClient.for_models(paths.models_dir))
@@ -306,6 +308,9 @@ class TalkService:
             mode=lambda: self._mode,
             embedder=self._embedder,
             documents=self._documents,
+            unread=self._unread,
+            morning=lambda: self._settings().reminders.morning,
+            emit=self._emit,
         )
         parts = Parts(
             microphone=self._microphone,
@@ -319,7 +324,7 @@ class TalkService:
             clock=self._clock,
             mode=lambda: self._mode,
         )
-        session = TalkSession(parts, on_over=self._over)
+        session = TalkSession(parts, on_over=lambda: self._over(mind))
         with self._lock:
             closing_now = self._closing
             if not closing_now:
@@ -386,13 +391,25 @@ class TalkService:
         )
         return chat, not (chat.title_set or messages), not (chat.title_set or answered)
 
-    def _over(self) -> None:
-        """The talk ended: another job may have the slot."""
+    def _over(self, mind: PartnerMind) -> None:
+        """The talk ended: another job may have the slot. Its last tasks are still to be found,
+        unless a recording needs the model's room; a typed reply finds them then."""
         with self._lock:
             assert self._session is not None
             self._past.append(self._session)
             self._last, self._session = self._session, None
+            over = self._last
         self._slot.release()
+        if over.chat_id and over.ended in ("owner", "silence", "mic"):
+            threading.Thread(
+                target=self._catch_up, args=(mind, over.chat_id), name="talk-tasks", daemon=True
+            ).start()
+
+    def _catch_up(self, mind: PartnerMind, chat_id: str) -> None:
+        try:
+            mind.catch_up(chat_id)
+        except Exception as exc:  # the chat was deleted, or the database is busy
+            log.warning("talk_tasks_not_read", error=type(exc).__name__)
 
     # --- helpers ---------------------------------------------------------------------------------
 

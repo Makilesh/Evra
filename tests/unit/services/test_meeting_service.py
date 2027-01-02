@@ -2,7 +2,7 @@ import json
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,7 @@ from evra.paths import AppPaths
 from evra.services import meetings
 from evra.services.meetings import MeetingService
 from evra.services.slot import JobSlot
+from evra.store.chats import ChatStore
 from evra.store.db import connect
 from evra.store.meetings import MeetingStore, Utterance
 from evra.store.migrate import migrate
@@ -1107,3 +1108,28 @@ def test_a_recording_holds_the_voice_quiet_until_it_says_loading(tmp_path: Path)
     events.wait_for("transcript.utterance")
     service.stop()
     events.wait_for("note.ready")
+
+
+def test_the_note_of_a_chat_is_written_in_its_meeting(tmp_path: Path) -> None:
+    service, events, _, paths = make(tmp_path, provider=lambda s: FakeProvider(NOTE))
+    with closing(connect(paths.db_path)) as conn:
+        chats = ChatStore(conn)
+        talked, typed = (chats.create(mode="general", title=t).id for t in ("The launch", "Typed"))
+        chats.add(
+            talked,
+            role="user",
+            mode="general",
+            state="sent",
+            text="Some words were said.",
+            spoken_ms=900,
+        )
+        chats.add(typed, role="user", mode="general", state="sent", text="Some words were said.")
+    assert service.write_chat_note(typed) == {"ok": False}
+    assert service.write_chat_note("gone") == {"ok": False}
+    reply = service.write_chat_note(talked)
+    assert reply["ok"] is True
+    assert service.write_chat_note(talked) == {"ok": False}  # one note at a time
+    events.wait_for("note.ready", meeting_id=reply["meeting_id"])
+    events.wait_for("recording.state", state="idle")
+    assert service.write_chat_note(talked)["meeting_id"] == reply["meeting_id"]
+    events.wait_for("recording.state", state="idle")

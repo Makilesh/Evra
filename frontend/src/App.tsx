@@ -44,6 +44,7 @@ export default function App() {
     startRecording,
     stopRecording,
     writeNote,
+    writeChatNote,
     ask,
     prepareAsk,
     rename,
@@ -125,6 +126,8 @@ export default function App() {
   useEffect(() => {
     if (talk.endings > 0) void reread();
   }, [talk.endings, reread]);
+  // A talk's note is ready: its chat offers to open it.
+  useEffect(() => onEvent("note.ready", () => void reread()), [reread]);
   useEffect(() => {
     const comesBack = () => {
       if (document.visibilityState === "visible") void reread();
@@ -270,6 +273,11 @@ export default function App() {
                 promisesUnread={promisesUnread}
                 onStatus={(itemId, status) => void setItemStatus(itemId, status)}
                 onOpenMeeting={openMeeting}
+                onWriteNote={async (chatId) => {
+                  const meetingId = await writeChatNote(chatId);
+                  if (meetingId) openMeeting(meetingId);
+                  return meetingId !== null;
+                }}
                 onSetUp={noModel ? openSetup : undefined}
                 ollamaApp={state.settings?.ollama_app === true}
                 webAnswers={state.settings?.web_answers}

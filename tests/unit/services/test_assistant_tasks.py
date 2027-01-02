@@ -115,11 +115,11 @@ def test_a_question_that_came_too_soon_is_read_for_tasks_later(h: Harness) -> No
     provider = Fake(streams=["Fine.", "Sure."])
     service = h.service(provider)
     first = ask(h, service, "Hello.")
-    service._unread[first["chat"]["id"]] = [first["answer"]["id"]]
+    service.unread[first["chat"]["id"]] = [first["answer"]["id"]]
     provider.task_calls.clear()
     ask(h, service, "And then?", first["chat"]["id"], 2)
     assert ["Hello." in c[1].content for c in provider.task_calls] == [True, True]
-    assert service._unread == {}
+    assert service.unread == {}
 
 
 def test_a_reminder_from_a_chat_that_is_not_saved_can_be_called_off_there(h: Harness) -> None:

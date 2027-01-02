@@ -185,6 +185,7 @@ export function makeFakeApi(overrides: Partial<EvraApi> = {}): EvraApi {
     start_recording: vi.fn(async () => ({ ok: true, meeting_id: "m2" })),
     stop_recording: vi.fn(async () => ({ ok: true })),
     write_note: vi.fn(async () => ({ ok: true })),
+    write_chat_note: vi.fn(async () => ({ ok: true, meeting_id: "m1" })),
     rename_meeting: vi.fn(async () => ({ ok: true })),
     set_item_status: vi.fn(async () => ({ ok: true })),
     undo_task: vi.fn(async () => ({ ok: true })),

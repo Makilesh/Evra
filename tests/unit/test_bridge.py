@@ -203,6 +203,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "talk_state",
         "undo_task",
         "voice_state",
+        "write_chat_note",
         "write_note",
     ]
 

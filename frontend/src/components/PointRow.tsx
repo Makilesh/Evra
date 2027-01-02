@@ -1,7 +1,7 @@
 import type { Ref } from "react";
 import type { Citation, ItemStatus, NoteBlock, Utterance } from "@/bridge";
 import { CheckIcon } from "@/components/icons";
-import { formatClock } from "@/format";
+import { chatTime, formatClock } from "@/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/strings";
 
@@ -43,6 +43,7 @@ interface PointRowProps {
   onCite: (id: string) => void;
   /** Given, an action item gets a Done box in its point cell. */
   onItemStatus?: (id: string, status: ItemStatus) => void;
+  now?: () => number;
 }
 
 /** An action item names its owner first ("You: send …"), as its record says (RB41). */
@@ -54,7 +55,7 @@ function ownerOf(block: NoteBlock): { owner: string | null; rest: string } {
 
 // One point on the sheet: the point | its time tabs on the rule | the lines it came from, and
 // the owner's own line when it came from their notes. Note points and answers share it.
-export function PointRow({ block, quotes, onCite, onItemStatus }: PointRowProps) {
+export function PointRow({ block, quotes, onCite, onItemStatus, now = Date.now }: PointRowProps) {
   const { owner, rest } = ownerOf(block);
   const item = block.item?.kind === "action_item" ? block.item : undefined;
   const tick = item && onItemStatus ? (done: boolean) => onItemStatus(item.id, done ? "done" : "open") : undefined;
@@ -79,7 +80,12 @@ export function PointRow({ block, quotes, onCite, onItemStatus }: PointRowProps)
       {tick ? (
         <div className="sheet-point flex items-start gap-2.5">
           <DoneBox checked={done} label={strings.markDone(block.text)} onChange={tick} />
-          <p className={cn("min-w-0", done && "text-muted line-through")}>{point}</p>
+          <div className="min-w-0">
+            <p className={cn(done && "text-muted line-through")}>{point}</p>
+            {item?.remind_at && !done && (
+              <p className="text-[13px] leading-5 text-muted tabular-nums">{strings.reminderAt(chatTime(item.remind_at, now()))}</p>
+            )}
+          </div>
         </div>
       ) : (
         <p className="sheet-point">{point}</p>

@@ -319,14 +319,15 @@ def _lines_block(
         line_alias = f"u:{number}"
         number += 1
         numbered.append((line_alias, u))
-        label = speaker_label(u.channel)
+        label = speaker_label(u.channel, u.origin)
         rows.append(f"[{line_alias}] [{format_ms(u.start_ms)}] {label}: {_one_line(u.text)}")
     return "<lines>\n" + "\n".join(rows) + "\n</lines>", numbered
 
 
 def _utterances(store: MeetingStore, meeting_id: str) -> list[Utterance]:
     version = store.current_transcript_version(meeting_id)
-    return store.utterances(version) if version else []
+    # what Evra said in a talk is no evidence of anything
+    return [u for u in store.utterances(version) if u.origin != "evra"] if version else []
 
 
 def _pick_lines(

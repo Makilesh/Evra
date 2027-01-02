@@ -1,5 +1,6 @@
 """What a talk asks the model, with a made-up provider."""
 
+import json
 from collections.abc import Iterator, Sequence
 from contextlib import closing
 from pathlib import Path
@@ -18,6 +19,7 @@ from evra.store.chats import ChatStore
 from evra.store.db import connect
 from evra.store.migrate import migrate
 from evra.store.people import PersonStore
+from evra.store.tasks import TaskStore
 from evra.talk.messages import Background
 from evra.talk.mind import NOT_FOUND, PartnerMind
 from evra.talk.partner import LOOKING, TALK_TOKENS, PartnerResult, partner_system
@@ -461,3 +463,148 @@ def test_a_blank_reply_to_a_plain_question_is_looked_up(
     _, asked = in_meetings(rig, monkeypatch, ["", "[look: When is it?]", "Later."], answer=POINTS)
     said(rig, "When is the launch?")
     assert asked == ["When is it?"]
+
+
+# --- tasks said aloud ----------------------------------------------------------------------------
+
+
+def form(said: str, task: str, *, due: str = "", remind: str = "") -> str:
+    row = {
+        "said": said, "action": "add", "number": 0, "who": "you", "for_whom": "",
+        "task": task, "due": due, "remind": remind,
+    }  # fmt: skip
+    return json.dumps({"tasks": [row]})
+
+
+def with_tasks(rig: Rig, replies: list[Any], forms: list[str]) -> list[tuple[str, Any]]:
+    """The model's streamed replies, its forms (A30), and what the window is told."""
+    told: list[tuple[str, Any]] = []
+    fake = FakeProvider(forms, streams=[list(reply) for reply in replies])
+    rig.mind._provider_factory = lambda settings: fake
+    rig.mind._emit = lambda event, payload: told.append((event, payload))
+    return told
+
+
+def tasks(rig: Rig) -> list[Any]:
+    with closing(connect(rig.db)) as conn:
+        return TaskStore(conn).open()
+
+
+def chunks(text: str) -> list[ChatChunk]:
+    return [ChatChunk(text), ChatChunk(done=True)]
+
+
+def test_a_reminder_is_set_first_and_said_by_code(rig: Rig) -> None:
+    words = "Remind me in two hours to call the bank."
+    with_tasks(rig, [], [form(words, "Call the bank", remind="in two hours")])
+    result, told, _ = said(rig, words)
+    assert told == [result.text] and result.text.startswith("Okay, to")  # today, or tomorrow
+    assert [t.text for t in tasks(rig)] == ["Call the bank"]
+
+
+def test_the_partner_answers_what_else_was_asked(rig: Rig) -> None:
+    words = "Remind me in two hours to call the bank. What is a mortgage?"
+    asked = "Remind me in two hours to call the bank"
+    with_tasks(
+        rig, [chunks("A loan on a house.")], [form(asked, "Call the bank", remind="in two hours")]
+    )
+    result, told, _ = said(rig, words)
+    assert result.text.startswith("Okay, to") and result.text.endswith("A loan on a house.")
+    assert "".join(told) == result.text
+
+
+def test_the_time_evra_asked_for_is_read_before_it_answers(rig: Rig) -> None:
+    words = "Remind me to call the bank."
+    with_tasks(rig, [], [form(words, "Call the bank")])
+    assert said(rig, words)[0].text == "Okay. When should I remind you?"
+    with closing(connect(rig.db)) as conn:  # as the keeper stores it
+        chats = ChatStore(conn)
+        chats.update(chats.messages(rig.chat)[-1].id, text="Okay. When should I remind you?")
+    change = json.loads(form("In two hours", "", remind="in two hours"))
+    change["tasks"][0] |= {"action": "change", "number": 1}
+    with_tasks(rig, [], [json.dumps(change)])
+    assert said(rig, "In two hours.")[0].text.startswith("Okay, to")
+    [task] = tasks(rig)
+    assert task.remind_at is not None
+
+
+def test_a_task_is_found_while_evra_speaks_and_then_the_chat_is_read_again(rig: Rig) -> None:
+    words = "I'll send Priya the quote."
+    told = with_tasks(rig, [chunks("Fine."), chunks("x")], [form(words, "Send Priya the quote")])
+    assert said(rig, words)[0].text == "Fine."
+    assert tasks(rig) == []
+    rig.help(question=words)
+    assert [t.text for t in tasks(rig)] == ["Send Priya the quote"]
+    assert told == [("promises.changed", {})]  # its answer is still being said: told with that
+
+
+def test_a_call_the_owner_cut_is_made_after_the_next_reply(rig: Rig) -> None:
+    first, second = "I'll send Priya the quote.", "And I'll call Ben."
+    with_tasks(
+        rig,
+        [chunks("Fine."), chunks("Good."), chunks("x")],
+        [form(first, "Send Priya the quote"), form(second, "Call Ben")],
+    )
+    said(rig, first)
+    cut = Cancel()
+    cut.set("talk")
+    assert rig.mind.help(rig.chat, Background(1, False, first, "Fine."), cut) is False
+    said(rig, second)
+    rig.help(question=second)
+    assert [t.text for t in tasks(rig)] == ["Call Ben", "Send Priya the quote"]
+
+
+def test_remind_me_how_is_a_question(rig: Rig) -> None:
+    with_tasks(rig, [chunks("You whisk it.")], [])
+    assert said(rig, "Remind me how to make a roux.")[0].text == "You whisk it."
+
+
+def test_a_worry_said_beside_a_task_is_answered(rig: Rig) -> None:
+    first = "I'll send Priya the quote once legal is done."
+    second = "I'm worried the price is too high. I'll call Arjun on Friday."
+    with_tasks(
+        rig,
+        [chunks("Fine."), chunks("x"), chunks("Too high for whom?")],
+        [form(first, "Send Priya the quote", due="once legal is done")],
+    )
+    said(rig, first)
+    rig.help(question=first)
+    assert said(rig, second)[0].text == "Too high for whom?"  # Evra had not asked for a time
+
+
+def test_a_reminder_with_a_worry_gets_both(rig: Rig) -> None:
+    asked = "Remind me in two hours to call the bank."
+    with_tasks(
+        rig, [chunks("Why the bank?")], [form(asked, "Call the bank", remind="in two hours")]
+    )
+    text = said(rig, f"{asked} I'm really worried about the loan.")[0].text
+    assert text.startswith("Okay, to") and text.endswith("Why the bank?")
+
+
+def test_words_that_grow_leave_one_task(rig: Rig) -> None:
+    words = "Remind me to call the bank."
+    with_tasks(rig, [], [form(words, "Call the bank")])
+    said(rig, words)
+    more = f"{words} About the loan, in two hours."
+    with closing(connect(rig.db)) as conn:
+        chats = ChatStore(conn)
+        question = [m for m in chats.messages(rig.chat) if m.role == "user"][-1]
+        conn.execute("UPDATE message SET text = ? WHERE id = ?", (more, question.id))
+    grown = form(more, "Call the bank about the loan", remind="in two hours")
+    with_tasks(rig, [], [grown])
+    rig.mind.answer(rig.chat, more, lambda text: None, lambda: None, Cancel())
+    assert [t.text for t in tasks(rig)] == ["Call the bank about the loan"]
+
+
+def test_what_was_said_last_is_read_as_the_talk_ends(rig: Rig) -> None:
+    first, last = "I'll call Ben.", "Remind me in two hours to call the bank."
+    with_tasks(
+        rig,
+        [chunks("Fine.")],
+        [form(first, "Call Ben"), form(last, "Call the bank", remind="in two hours")],
+    )
+    said(rig, first)  # ended before its tasks were looked for
+    rig.add(last, None)  # and never answered
+    rig.mind.catch_up(rig.chat)
+    assert sorted(t.text for t in tasks(rig)) == ["Call Ben", "Call the bank"]
+    rig.mind.catch_up(rig.chat)  # nothing is left to read

@@ -16,6 +16,7 @@ from evra.store.items import ItemStore
 from evra.store.meetings import new_id, now_ms
 
 SUMMARY = "summary"
+SUGGESTIONS = "evra_suggestions"  # of a talk's note: Evra's ideas the owner did not agree to
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,12 @@
 
 Newest first. Each entry: date, what happened, and (once code exists) the commit hash.
 
+## 2027-01-02 - The note of a talk, and tasks said aloud, part 6 of Talk (branch `solo-mode`, not merged)
+
+- **Built** (plan `docs/superpowers/plans/2027-01-02-talk-6-note-and-spoken-tasks.md`): "Write the note" after a talk, and in the head of any saved chat with a talk in it. The note has the owner's decisions, next steps and open questions; what Evra suggested and the owner didn't agree to stands apart. Next steps and the chat's tasks are one thing, with one tick and one reminder. A task said aloud is saved like a typed one, and a reminder is confirmed aloud.
+- **Measured** (gemma4:12b): 12 of 12 suggestions agreed to are kept as the owner's, 0 of 12 others (wanted: at least 9, and none); 15 to 21 s a note. Last word to first sound over 20 spoken turns: median 1.99 s with tasks being found, 2.22 s without (worst 3.12 and 2.91 s), so they cost no time; A30 takes 0.75 to 2 s while Evra speaks.
+- **Reviewed** by a fresh reader: 10 findings, 8 fixed and 2 in BACKLOG. The worst: a next step could be taken for another task with similar words ("Send the contract" for "Send the quote"), which also skipped the check for a yes; an owner's "I don't want to raise prices" counted as having said "raise prices" first; and a reminder asked for just before the talk ended was lost.
+
 ## 2027-01-02 - Talk in My meetings, part 5 of Talk (branch `solo-mode`, not merged)
 
 - **Built** (plan `docs/superpowers/plans/2027-01-02-talk-5-my-meetings.md`): in My meetings Evra says "Let me look.", looks the question up as a typed one is, and says only what was found. The points, with their meetings, are in the chat under the words said. The strip's switch works during a talk, and Settings decides which side a talk starts in.

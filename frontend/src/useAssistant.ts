@@ -300,7 +300,7 @@ export function useAssistant() {
         setOpen((o) => {
           const same = o !== null && o.chat.id === chat.id;
           const messages = placed(placed(same ? o.messages : [], shownQuestion), shownAnswer);
-          return { chat, messages, meter: same ? o.meter : null };
+          return { chat, messages, meter: same ? o.meter : null, note_id: same ? o.note_id : null };
         });
       }
       void refreshChats(); // the chat now leads the list, writing
@@ -394,7 +394,7 @@ export function useAssistant() {
         void refreshChats();
         return;
       }
-      const { chat, meter } = snapshot;
+      const { chat, meter, note_id } = snapshot;
       snapshot.messages.forEach(taken);
       const messages = snapshot.messages.map(land);
       for (const turn of turns.current.slice(told)) {
@@ -408,7 +408,7 @@ export function useAssistant() {
       setOpen((o) => {
         const read = new Set(messages.map((m) => m.id));
         const since = o !== null && o.chat.id === chat.id ? o.messages.filter((m) => !read.has(m.id)) : [];
-        return { chat, messages: [...messages, ...since], meter };
+        return { chat, messages: [...messages, ...since], meter, note_id };
       });
     },
     [land, taken, refreshChats],

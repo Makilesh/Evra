@@ -39,6 +39,7 @@ from evra.config import LlmSettings
 from evra.documents.search import DocumentSearch
 from evra.llm.ollama import OllamaProvider
 from evra.llm.provider import ChatMessage, LlmProvider
+from evra.notes.chat_copy import note_of_chat
 from evra.notes.semantic import Embedder
 from evra.paths import AppPaths
 from evra.services.ask import PREFILL_SCHEMA, PREFILL_USER
@@ -50,6 +51,7 @@ from evra.services.slot import JobSlot
 from evra.services.views import clean_title
 from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message, SummaryKind
 from evra.store.db import connect
+from evra.store.notes import NoteStore
 from evra.tasks.when import MORNING
 from evra.web.gather import WebSources
 
@@ -156,7 +158,7 @@ class AssistantService:
         self._running: Reply | None = None
         self._preparing = False
         self._prepared: dict[ChatMode, float] = {}
-        self._unread: dict[str, list[str]] = {}  # answers still to be read for tasks, by chat
+        self.unread: dict[str, list[str]] = {}  # answers still to be read for tasks, by chat
         self._embedder: tuple[str, Embedder] | None = None  # the session's, by its model
 
     def list_chats(self) -> list[dict[str, Any]]:
@@ -169,7 +171,8 @@ class AssistantService:
         return [chat_summary(chat, replying=chat.id == replying) for chat in chats]
 
     def open_chat(self, chat_id: object) -> dict[str, Any] | None:
-        """RULING 5: {"chat", "messages", "meter"}, an answer being written as it is now."""
+        """RULING 5: {"chat", "messages", "meter", "note_id"}, an answer being written as it is
+        now. `note_id`: the meeting that holds the chat's note, once one is written."""
         if not isinstance(chat_id, str):
             return None
         with closing(self._connect()) as conn:
@@ -184,9 +187,12 @@ class AssistantService:
                 else (talk and talk.live(m.id)) or message_view(conn, m)
                 for m in chats.messages(chat.id)
             ]
+            note_id = note_of_chat(conn, chat.id)
+            if note_id is not None and NoteStore(conn).current_note(note_id) is None:
+                note_id = None
         shown = chat_summary(chat, replying=running is not None and running.replying)
         kept = chat.summaries[summary_kind(chat.mode)]
-        return {"chat": shown, "messages": messages, "meter": meter(kept.text)}
+        return {"chat": shown, "messages": messages, "meter": meter(kept.text), "note_id": note_id}
 
     def starters(self) -> dict[str, Any]:
         with closing(self._connect()) as conn:
@@ -549,7 +555,7 @@ class AssistantService:
             ended=self._ended,
             web=self._web,
             documents=self._documents,
-            unread=self._unread,
+            unread=self.unread,
             morning=self._morning,
         )
 

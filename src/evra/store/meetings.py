@@ -34,6 +34,9 @@ class Utterance:
     text: str
     words: tuple[Word, ...]
     confidence: float | None
+    origin: str = "human"  # or evra, in a chat's copy (`notes.chat_copy`)
+    message_id: str | None = None  # the chat's message a copied line is from
+    said_at: int | None = None  # and when that was said, epoch ms
 
 
 class MeetingStore:
@@ -217,6 +220,9 @@ class MeetingStore:
                 r["text"],
                 tuple(Word(*w) for w in json.loads(r["words_json"])) if r["words_json"] else (),
                 r["confidence"],
+                r["origin"],
+                r["message_id"],
+                r["said_at"],
             )
             for r in rows
         ]
