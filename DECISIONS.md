@@ -1566,3 +1566,11 @@ One entry per decision. Format: context · evidence · decision · consequences.
   - A sentence still being spoken when End talk or Record is pressed is dropped.
   - Other voices nearby, or a radio, join the question and hold the answer back until the talk is ended.
   - Evra may state a wrong fact aloud. Web answers in a talk come with part 3.
+
+## The speech model comes from a fixed commit, with the encoder that misses fewer words (2027-01-02)
+- **Context:** every fresh setup stopped at Speech models again. sherpa-onnx overwrote the Parakeet archive in its `asr-models` release a second time, on 2026-12-25, so its encoder no longer matched our SHA-256 (the first time: 2026-12-12 above). Separately, the pinned November encoder gave no text at all for some short, clear sentences, which a talk would take for silence.
+- **Decision:** the files come from the same publisher's Hugging Face repository at commit `1b9656b6` (2026-12-24), one by one, each still checked against its SHA-256. A commit can't be overwritten. The decoder, joiner and tokens are the ones pinned before; the encoder is the December one, which keeps 29 convolutions in float32 (sherpa-onnx PR 4510). Licence and base model are unchanged (CC-BY-4.0, nvidia/parakeet-tdt-0.6b-v3); the licence gate passes.
+- **Evidence:** 40 made-up sentences in Evra's four voices, two paddings each, 320 clips, through `ParakeetEngine` on this laptop: no text for 16 clips with the November encoder and 2 with the December one; words wrong by voice 7.0/22.0/5.5/1.9 % against 5.8/8.9/5.0/3.6 %; 93 against 69 ms a clip. Upstream's own test on 4 h 53 min of real calls: 2,208 dropped words against 930.
+- **Consequences:**
+  - A model whose address ends in "/" is a folder: `ensure_model` fetches only the files that are missing or wrong.
+  - Installs that already have the speech model keep the November encoder, since `is_ready` checks the marker and not the hashes (BACKLOG).
