@@ -159,6 +159,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "prepare_assistant",
         "recording_state",
         "regenerate",
+        "remind_of_task",
         "remove_document",
         "remove_person",
         "rename_chat",
@@ -191,6 +192,7 @@ def test_api_surface_is_only_the_intended_methods(tmp_path: Path) -> None:
         "talk_skip",
         "talk_start",
         "talk_state",
+        "undo_task",
         "voice_state",
         "write_note",
     ]

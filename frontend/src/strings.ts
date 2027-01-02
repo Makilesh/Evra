@@ -132,6 +132,7 @@ export const strings = {
   searchShortcut: "Ctrl K",
   today: "Today",
   yesterday: "Yesterday",
+  tomorrow: "Tomorrow",
   noMeetings: "No meetings yet.",
   noMatches: "No meetings match.",
   liveNow: "Recording",
@@ -203,6 +204,21 @@ export const strings = {
   /** A row set aside, within its Undo time; and the Promises page's section of them. */
   setAside: "Set aside",
   undo: "Undo",
+  // --- A task said in a chat, under its turn ---
+  taskAdded: "Added to Promises",
+  taskChanged: "Changed in Promises",
+  /** "by Friday" and "on Friday" read on; "Friday" too. */
+  taskDue: (due: string) => `Due ${due}`,
+  reminderAt: (when: string) => `Reminder ${when}`,
+  taskOutsideChat: "Kept though this chat is not saved",
+  change: "Change",
+  changeReminder: (task: string) => `Change the reminder: ${task}`,
+  undoTask: (task: string) => `Undo: ${task}`,
+  whenToRemind: "When should I remind you?",
+  whenExample: "tomorrow at 9",
+  setReminder: "Set",
+  timeUnreadable: "I couldn't read a time in that. Try “tomorrow at 9” or “Friday at 15:00”.",
+  taskNotChanged: "That couldn't be changed. Try again.",
   /** The Set aside section's toggle, and its name for screen readers. */
   showSetAside: (n: number) => `Show ${n}`,
   showSetAsideLabel: (n: number) => `Show ${n} set aside`,
@@ -210,7 +226,7 @@ export const strings = {
   hideSetAsideLabel: "Hide set aside",
   putBack: "Put back",
   putBackLabel: (text: string) => `Put back: ${text}`,
-  noPromises: "No open promises. Action items from your 1:1s show up here until you tick them done.",
+  noPromises: "No open promises. Action items from your 1:1s and your chats show up here until you tick them done.",
   promisesUnread: `${APP} couldn't read your promises. Open the page again to try once more.`,
   renameEverywhere: (name: string) => `Rename ${name} everywhere`,
   removeFromAll: (name: string) => `Remove ${name} from all meetings`,

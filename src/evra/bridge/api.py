@@ -28,10 +28,13 @@ from evra.services.people import people_list
 from evra.services.views import clean_title, meeting_detail, meeting_list
 from evra.store.db import connect, writing
 from evra.store.items import ItemStore
-from evra.store.meetings import MeetingStore
+from evra.store.meetings import MeetingStore, now_ms
 from evra.store.notepad import LineIn, NotepadStore
 from evra.store.people import NameRefused, Person, PersonStore
 from evra.store.speakers import SpeakerStore
+from evra.store.tasks import TaskStore, as_promise
+from evra.tasks.save import retimed
+from evra.tasks.turn import task_view
 from evra.ui.titlebar import TitleBar
 
 log = structlog.get_logger(__name__)
@@ -427,25 +430,59 @@ class BridgeApi:
         if not isinstance(item_id, str) or not isinstance(status, str):
             return {"ok": False}
         with self._db() as conn:
-            saved = ItemStore(conn).set_status(item_id, status)
+            saved = ItemStore(conn).set_status(item_id, status) or TaskStore(conn).set_status(
+                item_id, status
+            )
         if saved:
             self._bus.emit("promises.changed", {})
         return {"ok": saved}
 
     def list_promises(self) -> dict[str, list[dict[str, Any]]]:
-        """Every open promise across the 1:1s, newest meeting first: what the owner promised
-        ("you") and what the other person did ("them"); then those set aside as not promises,
-        the most recently set aside first ("set_aside"; each one's owner says the list it goes
-        back to). Each names who the 1:1 was with ({"id", "name"}, or null) and the first
-        transcript line it cites."""
+        """Every open promise across the 1:1s and the chats, the newest said first: what the
+        owner promised ("you") and what the other person did ("them"); then those set aside as
+        not promises, the most recently set aside first ("set_aside"; each one's owner says the
+        list it goes back to). Each names who the 1:1 was with ({"id", "name"}, or null) and the
+        first transcript line it cites; a chat's names its chat (`chat_id`) and no meeting."""
         with self._db() as conn:
             items = ItemStore(conn)
-            promises, aside = items.open_promises(), items.set_aside_promises()
+            tasks = TaskStore(conn)
+            promises = [*items.open_promises(), *map(as_promise, tasks.open())]
+            aside = [*map(as_promise, tasks.set_aside()), *items.set_aside_promises()]
+        promises.sort(key=lambda p: p.started_at, reverse=True)  # stable: a note keeps its order
         return {
             "you": [asdict(p) for p in promises if p.owner == "You"],
             "them": [asdict(p) for p in promises if p.owner == "Them"],
             "set_aside": [asdict(p) for p in aside],
         }
+
+    def undo_task(self, task_id: str) -> dict[str, Any]:
+        """Take back what a chat's turn did to a task: one it added goes with its reminder, one it
+        changed or dropped is as it was before."""
+        if not isinstance(task_id, str):
+            return {"ok": False}
+        with self._db() as conn:
+            undone = TaskStore(conn).undo(task_id)
+        if undone:
+            self._bus.emit("promises.changed", {})
+        return {"ok": undone}
+
+    def remind_of_task(self, task_id: str, words: str) -> dict[str, Any]:
+        """Set when to be reminded of a chat's task, in the owner's words ("tomorrow at 9").
+        "unreadable" when code can't tell a time from them: nothing is changed."""
+        if not isinstance(task_id, str) or not isinstance(words, str) or len(words) > 200:
+            return {"ok": False, "reason": "invalid"}
+        with self._db() as conn:
+            store = TaskStore(conn)
+            try:
+                task = store.get(task_id)
+            except KeyError:
+                return {"ok": False, "reason": "unknown"}
+            timing = retimed(task, "", words.strip(), now_ms())
+            if timing.ask or timing.remind_at is None or not words.strip():
+                return {"ok": False, "reason": "unreadable"}
+            task = store.change(task.id, text=task.text, timing=timing)
+        self._bus.emit("promises.changed", {})
+        return {"ok": True, "task": task_view(task)}
 
     def rename_meeting(self, meeting_id: str, title: str) -> dict[str, Any]:
         cleaned = clean_title(title) if isinstance(title, str) else None

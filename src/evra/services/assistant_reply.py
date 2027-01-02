@@ -25,6 +25,7 @@ import structlog
 
 from evra.assistant.compose import (
     NOT_HEARD,
+    compose,
     due_fold,
     fold,
     general_system,
@@ -45,13 +46,16 @@ from evra.notes.errors import NoteError
 from evra.notes.job import failure_reason
 from evra.notes.semantic import Embedder
 from evra.services.meetings import Emit
-from evra.store.chats import Chat, Chats, ChatStore, MemoryChats, Message, MessageState
+from evra.store.chats import Chat, ChatMode, Chats, ChatStore, MemoryChats, Message, MessageState
+from evra.tasks.find import asks_to_be_reminded
+from evra.tasks.turn import TurnTasks, asks_more, reminder_words, tasks_of_turn
 from evra.web.gather import WebSources
 
 log = structlog.get_logger(__name__)
 
 BATCH_S = 0.1  # the spike's Q7: an event every 100 ms costs the window about a millisecond
 WATCH_S = 0.25
+READ_AHEAD = "..."  # the last message of a call made only so that Ollama holds the chat
 GPU_ALL = 0.999  # less of the model than this in VRAM: answers will be slow (spec §5.9)
 KEPT: tuple[MessageState, ...] = ("answered", "unchecked")  # an answer that names its chat
 # "reply" while it is written, "stored" once its outcome is, "title" while A19 runs, "folding"
@@ -93,6 +97,9 @@ class Env:
     web: Callable[[], WebSources | None] = lambda: None  # asked per reply: Web answers on or off
     documents: Callable[[], DocumentSearch | None] = lambda: None  # what My meetings searches
     note_busy: Callable[[], bool] = lambda: False  # a note is being made, or waits for the slot
+    # answers whose question was not read for tasks, since another question came: by chat.
+    # shortcut: kept while Evra runs, as a closed app reads none of them; store it if that is missed
+    unread: dict[str, list[str]] = dataclasses.field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -134,6 +141,7 @@ class Reply:
         self._stages: list[dict[str, Any]] = []
         self._kind: AnswerKind | None = None
         self._cpu = False
+        self._tasks_read = False  # before the answer, since a reminder was asked for
         self._deltas = 0
         self._over = threading.Event()  # the reply's thread is done: the watcher ends
         self.finished = threading.Event()  # and the slot is free again
@@ -234,6 +242,8 @@ class Reply:
                 stored = self._store(conn, chats, outcome)
                 if provider is not None and stored is not None and self._names_the_chat(stored):
                     titled = self._title(chats, provider, settings)
+                if provider is not None and stored is not None:
+                    self._find_tasks(conn, chats, provider, settings, stored)
                 seconds = time.monotonic() - started
                 if provider is not None and stored is not None:
                     self._catch_up(chats, provider, settings, stored)
@@ -267,6 +277,9 @@ class Reply:
                 web=self._env.web(),
                 documents=self._env.documents(),
             )
+            reminded = self._remind_first(conn, chats, deps.provider, settings)
+            if reminded is not None:
+                return reminded, provider
             outcome = run_reply(
                 deps,
                 self.job.chat,
@@ -363,6 +376,125 @@ class Reply:
             return None
         self._send(self.view(conn, stored))
         return stored
+
+    def _read_for_tasks(self) -> bool:
+        """A question the owner wrote: not a starter, a choice, or an answer given again."""
+        request = self.job.request
+        return request.preset is None and request.plan is None and request.steer is None
+
+    def _tasks_of(
+        self,
+        conn: sqlite3.Connection,
+        chats: Chats,
+        provider: LlmProvider,
+        settings: LlmSettings,
+        answer_id: str,
+        cancel: Cancel,
+    ) -> TurnTasks:
+        turn = tasks_of_turn(
+            conn,
+            provider,
+            model=settings.model,
+            chat=chats.get(self.chat_id),
+            messages=chats.messages(self.chat_id),
+            answer_id=answer_id,
+            cancel=cancel,
+        )
+        if turn.found:
+            self._env.emit("promises.changed", {})
+        for message_id in turn.moved_from:  # its row stands under this turn now, or is gone
+            self._send(message_view(conn, chats.message(message_id)))
+        return turn
+
+    def _remind_first(
+        self,
+        conn: sqlite3.Connection,
+        chats: Chats,
+        provider: LlmProvider,
+        settings: LlmSettings,
+    ) -> Outcome | None:
+        """When the owner asks to be reminded, the reminder is set before any answer, and code
+        says for when. None when there is more to answer, or no task was found."""
+        text = self.job.request.text
+        if not self._read_for_tasks() or not asks_to_be_reminded(text):
+            return None
+        started = time.monotonic()
+        turn = self._tasks_of(conn, chats, provider, settings, self.answer_id, self._cancel)
+        self._tasks_read = True
+        said = reminder_words(turn.shown, self.job.answer.created_at)
+        if not said or asks_more(text, turn.found):
+            return None
+        took = time.monotonic() - started
+        outcome = self._failed("", settings)
+        return dataclasses.replace(
+            outcome, state="answered", kind="reminded", text=said, reason=None, seconds=took
+        )
+
+    def _find_tasks(
+        self,
+        conn: sqlite3.Connection,
+        chats: Chats,
+        provider: LlmProvider,
+        settings: LlmSettings,
+        stored: Message,
+    ) -> None:
+        """After the answer: the tasks in its question, and in those that an earlier reply had no
+        time to read (A30). A new question ends it, and the next reply reads what is left."""
+        waiting = self._env.unread.pop(self.chat_id, [])
+        called = self._tasks_read
+        if stored.state not in ("stopped", "failed") and self._read_for_tasks():
+            waiting += [] if self._tasks_read else [stored.id]
+        while waiting:
+            with self._lock:
+                if self._halt is not None:
+                    break
+                self._phase = "title"
+                self._cancel = cancel = Cancel()
+            called = True
+            try:
+                turn = self._tasks_of(conn, chats, provider, settings, waiting[0], cancel)
+            except LlmError as exc:
+                log.info("tasks_not_read", reason=failure_reason(exc), waiting=len(waiting))
+                if cancel.is_set():
+                    break
+                waiting.pop(0)  # a call that failed by itself is not tried again
+                continue
+            if turn.shown:
+                self._send(message_view(conn, chats.message(waiting[0])))
+            waiting.pop(0)
+        if waiting:
+            self._env.unread[self.chat_id] = waiting
+        elif called:
+            self._read_ahead(chats, provider, settings, stored.mode)
+
+    def _read_ahead(
+        self, chats: Chats, provider: LlmProvider, settings: LlmSettings, mode: ChatMode
+    ) -> None:
+        """Have the model read the chat again: A30 pushed it out of Ollama's memory, and the next
+        answer would start half a second later. Not with Web answers on, whose own first call
+        does the same."""
+        if mode == "general" and self._env.web() is not None:
+            return
+        with self._lock:
+            if self._halt is not None:
+                return
+            self._phase = "title"
+            self._cancel = cancel = Cancel()
+        kept = chats.get(self.chat_id).summaries[summary_kind(mode)]
+        messages = chats.messages(self.chat_id)
+        turns = newest_turns(history_turns(messages, mode=mode, after=kept.upto))
+        build = general_system if mode == "general" else meetings_system
+        system = build(today=self._env.now().date(), summary=kept.text)
+        try:
+            provider.chat_json(
+                settings.model,
+                compose(system, turns, READ_AHEAD).messages,
+                {"type": "object", "properties": {}},
+                max_output_tokens=1,
+                cancel=cancel,
+            )
+        except LlmError as exc:
+            log.info("chat_not_read_ahead", reason=failure_reason(exc))
 
     def _names_the_chat(self, stored: Message) -> bool:
         return self.job.first and stored.state in KEPT

@@ -37,6 +37,8 @@ EXPECTED_TABLES = {
     "chunk_fts_idx",
     "chunk_fts_docsize",
     "chunk_fts_config",
+    "task",
+    "reminder",
 }
 
 
@@ -47,8 +49,8 @@ def _tables(conn: sqlite3.Connection) -> set[str]:
 
 def test_fresh_database_gets_phase1_schema(tmp_path: Path) -> None:
     conn = connect(tmp_path / "evra.db")
-    assert migrate(conn) == 8
-    assert current_version(conn) == 8
+    assert migrate(conn) == 9
+    assert current_version(conn) == 9
     assert _tables(conn) == EXPECTED_TABLES
     indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
     assert {
@@ -64,7 +66,7 @@ def test_fresh_database_gets_phase1_schema(tmp_path: Path) -> None:
 
 def test_migrations_through_0005(tmp_path: Path) -> None:
     conn = connect(tmp_path / "evra.db")
-    assert migrate(conn) == 8
+    assert migrate(conn) == 9
     columns = {r["name"] for r in conn.execute("PRAGMA table_info(action_item)")}
     assert "due_on" in columns
     conn.execute(
@@ -102,7 +104,7 @@ def test_a_note_saved_before_0006_reads_as_complete(tmp_path: Path) -> None:
         " prompt_version, template, transcript_version_id, dropped_claims, is_current)"
         " VALUES ('g1', 'm1', 1, 'ollama', 'gemma4:12b', 'a0-v1', 'one_on_one', 'v1', 2, 1)"
     )
-    assert migrate(conn) == 8
+    assert migrate(conn) == 9
     note = NoteStore(conn).current_note("m1")
     assert note is not None and (note.dropped_claims, note.missing) == (2, Missing())
 
@@ -139,7 +141,7 @@ def test_0008_keeps_every_chat_as_typed(tmp_path: Path) -> None:
     )
     schema = [tuple(r) for r in conn.execute(others)]
 
-    assert migrate(conn) == 8
+    assert migrate(conn, bundled_migrations()[:8]) == 8
 
     after = [dict(r) for r in conn.execute("SELECT * FROM message ORDER BY position")]
     assert after == [{**row, "spoken_ms": None} for row in before]
@@ -177,7 +179,7 @@ def test_0008_failing_half_way_keeps_the_summaries(tmp_path: Path, after: str) -
     assert current_version(conn) == 7 and "conversation_summary" not in _tables(conn)
     row = conn.execute("SELECT summary, summary_upto FROM conversation").fetchone()
     assert tuple(row) == ("So far.", 1)
-    assert migrate(conn) == 8  # and the next start can still do it
+    assert migrate(conn) == 9  # and the next start can still do it
 
 
 def _with_a_folded_chat(path: Path) -> sqlite3.Connection:
@@ -188,7 +190,7 @@ def _with_a_folded_chat(path: Path) -> sqlite3.Connection:
         "INSERT INTO conversation (id, created_at, updated_at, title, mode, summary, summary_upto)"
         " VALUES ('c1', 1, 1, 'q', 'general', 'So far.', 1)"
     )
-    assert migrate(conn) == 8
+    assert migrate(conn) == 9
     return conn
 
 
@@ -199,7 +201,7 @@ def test_the_version_before_0008_still_reads_and_writes_the_chats(tmp_path: Path
     conn = _with_a_folded_chat(tmp_path / "evra.db")
     ChatStore(conn).fold("c1", "whole", "Later.", 3)
     made = ChatStore(conn).create(mode="general", title="Talk").id
-    assert migrate(conn, bundled_migrations()[:7]) == 8  # it finds nothing to do, and starts
+    assert migrate(conn, bundled_migrations()[:7]) == 9  # it finds nothing to do, and starts
     rows = conn.execute(
         "SELECT * FROM conversation ORDER BY updated_at DESC, rowid DESC"
     ).fetchall()
@@ -232,7 +234,7 @@ def test_a_database_that_lost_the_old_columns_still_starts(tmp_path: Path) -> No
         conn.execute(f"ALTER TABLE conversation DROP COLUMN {column}")
     conn.close()
     conn = connect(path)
-    assert migrate(conn) == 8
+    assert migrate(conn) == 9
     chats = ChatStore(conn)
     assert chats.list()[0].summaries["whole"] == Summary("So far.", 1)
     assert chats.fold("c1", "whole", "Later.", 3) and chats.create(mode="general", title="t")
@@ -241,7 +243,7 @@ def test_a_database_that_lost_the_old_columns_still_starts(tmp_path: Path) -> No
 def test_migrate_is_idempotent(tmp_path: Path) -> None:
     conn = connect(tmp_path / "evra.db")
     migrate(conn)
-    assert migrate(conn) == 8
+    assert migrate(conn) == 9
 
 
 def test_connection_pragmas(tmp_path: Path) -> None:

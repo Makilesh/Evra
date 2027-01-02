@@ -69,8 +69,9 @@ log = structlog.get_logger(__name__)
 
 Stage = Literal["loading", "folding", "planning", "searching", "reading", "checking", "writing"]
 AnswerKind = Literal[
-    "list", "topic", "detail", "catchup", "general", "ask_back", "decline", "answer"
-]  # "general": My meetings' "This isn't in your meetings"; "answer": a General-mode answer
+    "list", "topic", "detail", "catchup", "general", "ask_back", "decline", "answer", "reminded"
+]  # "general": My meetings' "This isn't in your meetings"; "answer": a General-mode answer;
+# "reminded": what code says of the reminder it set, in either mode
 ASK_PEOPLE = 6  # an ask-back `who` offers every label by name, at most this many
 ASK_MEETINGS = 5  # an ask-back `which_meeting` offers the newest meetings in scope
 _KINDS: dict[PlanKind, AnswerKind] = {  # research and draft are answered as topics in this step

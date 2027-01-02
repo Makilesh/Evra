@@ -36,12 +36,13 @@ function startOfDay(epochMs: number): number {
   return day.getTime();
 }
 
-/** The heading a meeting is listed under: Today, Yesterday, or its date ("Tue 3 Nov", "Mon 3 Nov
+/** The heading a meeting is listed under: Today, Yesterday (Tomorrow, for a reminder), or its date ("Tue 3 Nov", "Mon 3 Nov
  *  2025" in another year). Every day reads differently, so no two days share a heading. */
 export function dayLabel(epochMs: number, now: number): string {
   const days = Math.round((startOfDay(now) - startOfDay(epochMs)) / DAY_MS);
   if (days === 0) return strings.today;
   if (days === 1) return strings.yesterday;
+  if (days === -1) return strings.tomorrow;
   return formatDay(epochMs, now);
 }
 

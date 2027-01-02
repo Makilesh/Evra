@@ -110,7 +110,7 @@ def test_general_never_searches(db: Db, monkeypatch: pytest.MonkeyPatch) -> None
     )
     assert "".join(seen.deltas) == outcome.text
     assert seen.stages == [("writing", None)]  # at the first delta
-    assert (outcome.prompt_version, outcome.tokens_in, outcome.tokens_out) == ("a16-v1", 100, 50)
+    assert (outcome.prompt_version, outcome.tokens_in, outcome.tokens_out) == ("a16-v2", 100, 50)
     assert provider.stream_calls[0][0][-1].content.endswith("\nWhat is a monad?")
 
 

@@ -65,7 +65,7 @@ def test_web_off_answers_as_before(db: Db) -> None:
     outcome, seen = run(provider, db[0], GENERAL, web=None)
     assert provider.calls == []
     assert [s for s, _ in seen.stages] == ["writing"]
-    assert outcome.prompt_version == "a16-v1"
+    assert outcome.prompt_version == "a16-v2"
 
 
 def test_empty_plan_answers_without_lookup(db: Db) -> None:
@@ -83,7 +83,7 @@ def test_empty_plan_answers_without_lookup(db: Db) -> None:
     system = provider.stream_calls[0][0][0].content
     assert "no internet" not in system.lower() and "No web lookup was made" in system
     assert "Never say you are offline or cannot browse" in system
-    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a24-v2"
+    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a24-v3"
 
 
 def test_web_off_keeps_the_no_internet_prompt(db: Db) -> None:
@@ -118,7 +118,7 @@ def test_plan_then_lookup_then_answer(db: Db) -> None:
     messages = provider.stream_calls[0][0]
     assert "You have no internet" not in messages[0].content
     assert '<source n="1" title="Okapi"' in messages[-1].content
-    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a23-v2"
+    assert outcome.prompt_version == f"{load_part('a22_web_plan').version}+a23-v3"
     assert outcome.reason is None
 
 
@@ -240,7 +240,7 @@ def test_the_meetings_general_command_never_looks_up(db: Db) -> None:
     assert provider.calls == [] and web.plans == []  # no A22 plan call, no gather
     assert [s for s, _ in seen.stages] == ["writing"]
     assert (outcome.state, outcome.kind) == ("answered", "answer")
-    assert outcome.prompt_version == "a16-v1"
+    assert outcome.prompt_version == "a16-v2"
     assert "You have no internet" in provider.stream_calls[0][0][0].content
     assert outcome.answer is None or "sources" not in outcome.answer
     view = message_view(connect(db[0]), stored(1, outcome))

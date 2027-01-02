@@ -104,3 +104,21 @@ def test_the_call_gives_the_turn_before_as_data() -> None:
         assert found == ()
     asked = provider.calls[0][1].content
     assert "2. Send Priya the quote" in asked and asked.count("</message>") == 1
+
+
+def test_a_doubt_or_a_question_changes_and_removes_nothing() -> None:
+    for message in ("Maybe drop that one.", "Did I drop that one?", "Should I make it Friday?"):
+        for action in ("change", "remove"):
+            raw = form(said=message, action=action, number=1, due="Friday")
+            assert checked(raw, message, None, SAVED) == (), message
+    raw = form(said="Can you drop that one?", action="remove", number=1)
+    assert len(checked(raw, "Can you drop that one?", None, SAVED)) == 1
+
+
+def test_words_nobody_said_make_no_task_and_change_no_words() -> None:
+    raw = form(said="I'll do it", task="Transfer the savings")
+    assert checked(raw, "I'll do it.", WEEK, ()) == ()
+    assert checked(form(said="Yes, sure", task="Transfer the savings"), "Yes, sure", WEEK, ()) == ()
+    raw = form(said="Make that Friday", action="change", number=1, task="Rob it", due="Friday")
+    [found] = checked(raw, "Make that Friday.", None, SAVED)
+    assert found.task == ""

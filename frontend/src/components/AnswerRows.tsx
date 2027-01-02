@@ -4,6 +4,7 @@ import { copyText } from "@/clipboard";
 import { AlertIcon, CheckIcon, ChevronIcon, CopyIcon, RegenerateIcon } from "@/components/icons";
 import { Line, ListRows, META, MeetingRow, TimeTab } from "@/components/ListRows";
 import { MeetingLink } from "@/components/PromiseSections";
+import { TaskRows } from "@/components/TaskRows";
 import { dateRange, dayLabel, meetingLine, passagePlace } from "@/format";
 import { cn } from "@/lib/utils";
 import { Markdown } from "@/markdown";
@@ -23,6 +24,8 @@ export interface AnswerActions {
   promisesUnread: boolean;
   onStatus: (id: string, status: ItemStatus) => void;
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
+  /** Open the chat a task was said in. */
+  onOpenChat?: (chatId: string) => void;
   /** Asks a question again in a mode: Ask in General, Ask My meetings instead, Ask again. */
   onAsk: (text: string, mode: ChatMode) => void;
   onChoose: (messageId: string, what: "choice" | "chip", index: number, label: string) => void;
@@ -73,6 +76,7 @@ export function AnswerRows(props: AnswerRowsProps) {
       className={cn("answer-fill rounded-b-[8px]", fill === "band" && "bg-band", fill === "deep" && "bg-band-deep")}
     >
       {rows}
+      {props.message.tasks.length > 0 && <TaskRows tasks={props.message.tasks} now={props.actions.now} />}
     </div>
   );
 }
@@ -132,6 +136,7 @@ function answerRows({ message, question, last, actions }: AnswerRowsProps): { fi
       return ended({ text: stoppedText(message), ...steps });
   }
   if (message.state === "skipped") return ended({ text: strings.talkSkipped, ...steps }); // before any sound
+  if (message.kind === "reminded") return settled(<Line className="pt-3 pb-0.5 whitespace-pre-line">{message.text}</Line>);
   if (message.mode === "general") return settled(<General message={message} question={question} last={last} actions={actions} />);
   switch (message.kind) {
     case "decline":

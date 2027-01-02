@@ -69,6 +69,7 @@ _UNSURE = re.compile(
     r"|i wish|if i|what if|should i|shall i)\b",
     re.IGNORECASE,
 )
+_TO_EVRA = re.compile(r"\b(?:can|could|will|would) you\b", re.IGNORECASE)
 _OWNER = frozenset({"", "you", "me", "i", "myself", "owner", "the owner", "we", "us"})
 
 
@@ -82,6 +83,7 @@ class Found:
     said: str
     due: str
     remind: str
+    asked: bool = False  # "remind me": the owner wants a reminder, and is asked for a time
 
 
 def asks_to_be_reminded(message: str) -> bool:
@@ -135,19 +137,22 @@ def _one(
 
     due, remind = copied("due"), copied("remind") if asked else ""
     if action in ("change", "remove"):
-        if of is None:
+        question = _asks(said, message) and not _TO_EVRA.search(message)
+        if of is None or (not asked and (question or _UNSURE.search(said))):
             return None
-        return Found(action, of, None, None, task, said, due, remind)
+        if not shared_words(task, times):
+            task = ""  # it keeps its words
+        return Found(action, of, None, None, task, said, due, remind, asked)
     if action != "add" or not task:
         return None
     if not asked and (_UNSURE.search(said) or _asks(said, message)):
         return None
-    if not yes and shared_words(task, message) == 0 < shared_words(task, before):
-        return None  # Evra's own idea, without a yes
+    if not shared_words(task, times):
+        return None  # made up, or Evra's own idea without a yes
     if any(SequenceMatcher(None, task.casefold(), s.casefold()).ratio() >= _SAME for s in saved):
         return None
     for_whom = _named(_text(raw.get("for_whom")), heard)
-    return Found("add", None, _named(who, heard), for_whom, task, said, due, remind)
+    return Found("add", None, _named(who, heard), for_whom, task, said, due, remind, asked)
 
 
 def _asks(said: str, message: str) -> bool:

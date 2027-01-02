@@ -185,6 +185,7 @@ export function AssistantView({
     promisesUnread,
     onStatus,
     onOpenMeeting,
+    onOpenChat: (id) => void assistant.openChat(id),
     onAsk: (text, askMode) => {
       setPicked(askMode); // Ask in General (or My meetings) moves the switch
       void ask(text, { mode: askMode });

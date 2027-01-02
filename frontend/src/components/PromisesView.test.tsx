@@ -155,7 +155,7 @@ it("says when nothing is open", async () => {
   render(<App />);
   await userEvent.click(await screen.findByRole("button", { name: "Promises" }));
   expect(
-    await screen.findByText("No open promises. Action items from your 1:1s show up here until you tick them done."),
+    await screen.findByText("No open promises. Action items from your 1:1s and your chats show up here until you tick them done."),
   ).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "You promised" })).toBeNull();
 });
@@ -507,4 +507,16 @@ it("says when the promises couldn't be read, and reads them again when the page 
   expect(await screen.findByRole("checkbox", { name: "Done: Send the proposal" })).toBeInTheDocument();
   expect(screen.queryByText(unread)).toBeNull();
   expect(screen.getByRole("button", { name: "Promises 1 open" })).toBeInTheDocument();
+});
+
+it("a task said in a chat links to its chat; one whose chat is gone links nowhere", async () => {
+  const said = { ...DECK, meeting_id: null, meeting_title: "Quotes", who: "Arjun", remind_at: null };
+  const api = promisesApi({ you: [{ ...said, id: "t1", text: "Send it", chat_id: "c1" }, { ...said, id: "t2", text: "Call", chat_id: null }], them: [] });
+  setApiForTests(api);
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: /^Promises/ }));
+  const links = await screen.findAllByRole("button", { name: /^Arjun · Quotes/ });
+  expect(links).toHaveLength(1);
+  await userEvent.click(links[0]);
+  await waitFor(() => expect(api.open_chat).toHaveBeenCalledWith("c1"));
 });

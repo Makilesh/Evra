@@ -45,7 +45,7 @@ def test_deltas_arrive_in_order() -> None:
     assert result.text == "Hello there, friend."
     assert result.state == "answered"
     assert (result.tokens_in, result.tokens_out, result.seconds >= 0) == (100, 50, True)
-    assert result.prompt_version == "a16-v1"
+    assert result.prompt_version == "a16-v2"
     assert all(t or th for t, th in seen)  # the done chunk is not passed on
 
 

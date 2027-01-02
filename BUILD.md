@@ -643,6 +643,29 @@ INSERT INTO conversation_summary ...;   -- the old summary, copied to both kinds
 - Two more values of `message.state`: `cut` (Evra was cut off; `text` holds what had started to sound) and `skipped` (cut off before any sound; no text).
 - A talk's answer has its `spoken_ms` from the start, 0 until it sounds. That is how the next start tells one a closed app left unfinished, which becomes `skipped`, from a typed one, which becomes `failed` / `interrupted`.
 - A summary holds a chat's folded older turns (A21) up to message position `upto`; no row means nothing is folded. `meetings` holds My meetings' own answers and only My meetings reads it; `whole` holds the whole conversation, the owner's words of a skipped, failed or stopped answer too, and typed General (`/general` as well) and the talk read it. Each is folded on its own (DECISIONS "Two summaries of a chat").
+- A third kind, `private`, holds no summary: in a chat continued from another, it is the words of that chat's My meetings answers that must stay off the web (`assistant/lookup.py`).
+
+`0009_tasks.sql` adds tasks said in a chat, and their reminders:
+
+```sql
+CREATE TABLE task (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL,
+  conversation_id TEXT REFERENCES conversation(id) ON DELETE SET NULL,
+  message_id TEXT,          -- the answer it is shown under
+  text TEXT NOT NULL, who TEXT, for_whom TEXT, person_id TEXT REFERENCES person(id) ON DELETE SET NULL,
+  due TEXT, due_on TEXT, due_at INTEGER, ask INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'open',      -- open | done | dismissed
+  status_changed_at INTEGER,
+  before_json TEXT);        -- as it was before a chat changed or dropped it, for Undo
+CREATE INDEX task_message ON task(message_id);
+CREATE INDEX task_conversation ON task(conversation_id);
+CREATE TABLE reminder (task_id TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE,
+  at INTEGER NOT NULL, sent_at INTEGER);
+CREATE INDEX reminder_waiting ON reminder(sent_at, at);
+```
+
+- A task is a record of its own, since an action item must belong to a meeting's note. Deleting the chat keeps its tasks.
+- `who` and `for_whom` are names as said (`who` NULL = the owner); `person_id` links one the owner has named, by the whole name. `due` is the owner's words; `due_on` and `due_at` are what code read them as (`tasks/when.py`). `ask` = 1 while a time was given that code could not read.
+- A reminder is sent once (`sent_at`), and only while its task is open.
 
 - **Deleting a meeting** removes every dependent row, its audio files and its keyring key, in one transaction plus a file sweep. A test proves it. A brief is not one of its rows (a brief's meetings are a JSON list), so deleting a meeting must also delete or rewrite the briefs that cite it (BACKLOG).
 - One repository layer is the only code that touches the database; one connection per thread.

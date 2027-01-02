@@ -22,6 +22,8 @@ from evra.store.documents import DocumentStore
 from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore, Utterance
 from evra.store.speakers import SpeakerStore, names_for
+from evra.store.tasks import TaskStore
+from evra.tasks.turn import task_view
 
 _RECORDS: dict[str, Literal["decision", "open_question"]] = {
     "decisions": "decision",
@@ -83,6 +85,7 @@ def message_view(
         "sources": [dict(s) for s in answer.get("sources") or []],
         "searches": [dict(s) for s in answer.get("searches") or []],
         "skipped": [dict(s) for s in answer.get("skipped") or []],
+        "tasks": [task_view(t) for t in TaskStore(conn).of_message(message.id)],
         "offer": answer.get("offer"),  # RULING 16: "general" | "meetings", absent for none
         "dropped": message.dropped,
         "cpu": cpu,

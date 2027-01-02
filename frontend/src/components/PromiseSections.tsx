@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, type FocusEvent, type ReactNode, type RefObject } from "react";
 import type { ItemStatus, OpenPromise } from "@/bridge";
 import { DoneBox } from "@/components/PointRow";
-import { dayLabel, dueOf, formatClock } from "@/format";
+import { chatTime, dayLabel, dueOf, formatClock } from "@/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/strings";
 import type { Direction, ShownPromises } from "@/usePeople";
@@ -11,6 +11,8 @@ interface PromiseSectionsProps {
   onStatus: (id: string, status: ItemStatus) => void;
   /** Open a promise's meeting; at the transcript line it cites, when given. */
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
+  /** Open the chat a task was said in. */
+  onOpenChat?: (chatId: string) => void;
   /** Where the focus goes when a row leaves with it and no row is left to take it. */
   fallback: RefObject<HTMLElement | null>;
   /** 2: the Promises page's sections; 3: groups in an Assistant list answer, under its question. */
@@ -38,6 +40,7 @@ export function PromiseSections({
   promises,
   onStatus,
   onOpenMeeting,
+  onOpenChat,
   fallback,
   level = 2,
   className,
@@ -108,6 +111,7 @@ export function PromiseSections({
                 status={row.status}
                 onStatus={onStatus}
                 onOpenMeeting={onOpenMeeting}
+                onOpenChat={onOpenChat}
                 now={now}
               />
             ))}
@@ -151,13 +155,15 @@ interface PromiseRowProps {
   status: ItemStatus;
   onStatus: (id: string, status: ItemStatus) => void;
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
+  /** Open the chat a task was said in. */
+  onOpenChat?: (chatId: string) => void;
   now?: () => number;
 }
 
 /** One promise on the sheet: its Done box, the task and when it is due | the time tab of the line
  *  it came from, on the rule | who, which meeting and when, opening that meeting. Ticked, it says
  *  Done with Undo; "Not a promise" sets it aside, with Undo too. */
-export function PromiseRow({ promise, status, onStatus, onOpenMeeting, now = Date.now }: PromiseRowProps) {
+export function PromiseRow({ promise, status, onStatus, onOpenMeeting, onOpenChat, now = Date.now }: PromiseRowProps) {
   const box = useRef<HTMLInputElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
   const toUndo = useRef(false); // "Not a promise" was pressed: its Undo takes the focus
@@ -167,7 +173,8 @@ export function PromiseRow({ promise, status, onStatus, onOpenMeeting, now = Dat
   }, [status]);
   const done = status === "done";
   const aside = status === "dismissed";
-  const due = dueOf(promise);
+  const remindAt = promise.remind_at ?? null;
+  const facts = [dueOf(promise), remindAt !== null && strings.reminderAt(chatTime(remindAt, now()))].filter(Boolean);
   return (
     <li data-promise-id={promise.id} className="group/row sheet-row point-row">
       <div className="sheet-point flex items-start gap-2.5">
@@ -201,8 +208,9 @@ export function PromiseRow({ promise, status, onStatus, onOpenMeeting, now = Dat
               </>
             ) : (
               <>
-                {due && `${due} · `}
+                {facts.map((fact) => `${fact} · `).join("")}
                 <button
+                  key="aside" // never Undo's own button again: the focus would stay on it
                   type="button"
                   onClick={() => {
                     toUndo.current = true;
@@ -210,7 +218,7 @@ export function PromiseRow({ promise, status, onStatus, onOpenMeeting, now = Dat
                   }}
                   className={cn(
                     "rounded-sm underline decoration-transparent underline-offset-[3px] hover:text-ink hover:decoration-rule",
-                    due && "ml-0.5", // after "due · ", the focus ring clears the dot
+                    facts.length > 0 && "ml-0.5", // after "due · ", the focus ring clears the dot
                   )}
                 >
                   {strings.notAPromise}
@@ -220,33 +228,36 @@ export function PromiseRow({ promise, status, onStatus, onOpenMeeting, now = Dat
           </p>
         </div>
       </div>
-      <PromisePlace promise={promise} onOpenMeeting={onOpenMeeting} now={now} />
+      <PromisePlace promise={promise} onOpenMeeting={onOpenMeeting} onOpenChat={onOpenChat} now={now} />
     </li>
   );
 }
 
 /** Where a promise came from, after its point cell: the time tab of the line it cites on the rule
  *  (it opens the transcript there), and who, which meeting and when on the far side (it opens the
- *  meeting on its note). */
+ *  meeting on its note), or its chat for a task said in one. */
 export function PromisePlace({
   promise,
   onOpenMeeting,
+  onOpenChat,
   now,
 }: {
   promise: OpenPromise;
   onOpenMeeting: (meetingId: string, utteranceId?: string) => void;
+  /** Open the chat a task was said in. */
+  onOpenChat?: (chatId: string) => void;
   now: () => number;
 }) {
-  const who = promise.person?.name ?? strings.them;
-  const where = [who, promise.meeting_title, dayLabel(promise.started_at, now())].join(" · ");
-  const line = promise.utterance_id;
+  const { meeting_id: meeting, chat_id: chat, utterance_id: line } = promise;
+  const who = promise.person?.name ?? promise.who ?? (meeting !== null && strings.them);
+  const where = [who, promise.meeting_title, dayLabel(promise.started_at, now())].filter(Boolean).join(" · ");
   return (
     <>
       <span className="sheet-mid on-rule">
-        {line !== null && promise.start_ms !== null && (
+        {meeting !== null && line !== null && promise.start_ms !== null && (
           <button
             type="button"
-            onClick={() => onOpenMeeting(promise.meeting_id, line)}
+            onClick={() => onOpenMeeting(meeting, line)}
             aria-label={strings.jumpTo(formatClock(promise.start_ms))}
             className="time-tab"
           >
@@ -255,7 +266,13 @@ export function PromisePlace({
         )}
       </span>
       <div className="sheet-quotes">
-        <MeetingLink label={where} onOpen={() => onOpenMeeting(promise.meeting_id)} />
+        {meeting !== null ? (
+          <MeetingLink label={where} onOpen={() => onOpenMeeting(meeting)} />
+        ) : chat && onOpenChat ? (
+          <MeetingLink label={where} onOpen={() => onOpenChat(chat)} />
+        ) : (
+          <span className="text-[13px] leading-5 text-muted">{where}</span>
+        )}
       </div>
     </>
   );

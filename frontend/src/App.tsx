@@ -148,6 +148,15 @@ export default function App() {
     [openPage, select],
   );
 
+  const { openChat } = assistant;
+  const openTaskChat = useCallback(
+    (chatId: string) => {
+      openPage("assistant");
+      void openChat(chatId);
+    },
+    [openPage, openChat],
+  );
+
   const closeWelcome = useCallback(() => {
     welcomeLeft.current = true;
     setWelcomeOpen(false);
@@ -262,6 +271,7 @@ export default function App() {
                 unread={promisesUnread}
                 onStatus={(itemId, status) => void setItemStatus(itemId, status)}
                 onOpenMeeting={openMeeting}
+                onOpenChat={openTaskChat}
                 onSetUp={noModel ? openSetup : undefined}
               />
             ) : page === "settings" && setupOpen ? (

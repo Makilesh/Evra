@@ -108,6 +108,7 @@ function anew(answer: ChatMessage): ChatMessage {
     cpu: false,
     model: null,
     spoken: false,
+    tasks: [],
   };
 }
 
@@ -157,6 +158,7 @@ function typedMessage(id: string, text: string): ChatMessage {
     model: null,
     seq: 0,
     spoken: false,
+    tasks: [],
   };
 }
 
@@ -555,6 +557,7 @@ export function useAssistant() {
       onEvent("assistant.delta", (payload) => append(payload as AssistantDelta)),
       onEvent("assistant.updated", (payload) => hear((payload as AssistantUpdated).message)),
       onEvent("talk.turn", (payload) => hearTurn(payload as TalkTurn)),
+      onEvent("promises.changed", () => void reread()), // the tasks shown under its turns
       onEvent("chats.changed", () => {
         void refreshChats();
         if (typing.current.length > 0) void reread(); // their turn may have come untold

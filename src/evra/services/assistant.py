@@ -152,6 +152,7 @@ class AssistantService:
         self._running: Reply | None = None
         self._preparing = False
         self._prepared: dict[ChatMode, float] = {}
+        self._unread: dict[str, list[str]] = {}  # answers still to be read for tasks, by chat
         self._embedder: tuple[str, Embedder] | None = None  # the session's, by its model
 
     def list_chats(self) -> list[dict[str, Any]]:
@@ -544,6 +545,7 @@ class AssistantService:
             ended=self._ended,
             web=self._web,
             documents=self._documents,
+            unread=self._unread,
         )
 
     def _ended(self, reply: Reply) -> None:

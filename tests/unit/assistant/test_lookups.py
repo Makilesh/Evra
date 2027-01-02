@@ -24,6 +24,7 @@ from evra.store.items import ItemStore
 from evra.store.meetings import MeetingStore
 from evra.store.migrate import migrate
 from evra.store.notes import NoteStore
+from evra.store.tasks import TaskStore, Timing
 from tools.assistant_fixture import FIXTURE, NOW, load_fixture
 
 TODAY = NOW.date()
@@ -233,3 +234,22 @@ def test_a_side_or_overdue_lists_promises_only(
     assert [a.what for a in both] == list(every)
     mine = list_answer(conn, plan(lookups=("decisions",), side="you"), TODAY)
     assert [a.what for a in mine] == ["decisions"]
+
+
+def test_a_chats_tasks_are_listed_by_who_and_by_when_due(
+    loaded: tuple[sqlite3.Connection, dict[str, str]],
+) -> None:
+    conn, ids = loaded
+    priya = ids["Priya Raman"]
+    store = TaskStore(conn)
+    quote = store.add(
+        text="Send the quote", timing=Timing("Monday", "2000-01-03"), for_whom="Priya Raman",
+        person_id=priya,
+    )  # fmt: skip
+    arjun = store.add(text="Send the numbers", timing=Timing(), who="Arjun")
+    [late] = list_answer(conn, plan(lookups=("promises",), overdue=True), TODAY)
+    assert quote.id in late.ids and arjun.id not in late.ids
+    [owed] = list_answer(conn, plan(lookups=("promises",), side="you", person_ids=(priya,)), TODAY)
+    assert quote.id in owed.ids
+    [theirs] = list_answer(conn, plan(lookups=("promises",), side="them"), TODAY)
+    assert arjun.id in theirs.ids and any("Arjun" in line for line in theirs.lines)

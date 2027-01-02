@@ -54,12 +54,15 @@ class Promise:
     due: str | None
     due_on: str | None  # the date `due` names, ISO, read against its meeting's day
     owner: Literal["You", "Them"]
-    meeting_id: str
-    meeting_title: str
-    started_at: int
+    meeting_id: str | None  # None: a task said in a chat (`TaskStore.promises`)
+    meeting_title: str  # or its chat's, "" once that is gone
+    started_at: int  # when it was said, for a chat's
     person: Person | None
     utterance_id: str | None
     start_ms: int | None
+    chat_id: str | None = None
+    who: str | None = None  # the name said in the chat, when it is no person's the owner named
+    remind_at: int | None = None  # a reminder still to come
 
 
 @dataclass(frozen=True)

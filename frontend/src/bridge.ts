@@ -99,11 +99,19 @@ export interface OpenPromise {
   text: string;
   due: string | null;
   owner: "You" | "Them";
-  meeting_id: string;
+  /** Null for a task said in a chat. */
+  meeting_id: string | null;
+  /** Or its chat's title, "" once that is gone. */
   meeting_title: string;
   started_at: number;
   /** Who the 1:1 was with, once the owner has said. */
   person: Person | null;
+  /** The chat it was said in; null once that is gone, or for one that was not saved. */
+  chat_id?: string | null;
+  /** Who does it or whom it is for, as said in the chat, when that is no person the owner named. */
+  who?: string | null;
+  /** A reminder still to come. */
+  remind_at?: number | null;
   /** The first line of the meeting's transcript it cites, and when that line starts. */
   utterance_id: string | null;
   start_ms: number | null;
@@ -275,7 +283,23 @@ export type MessageState =
   | "removed"
   | "cut"
   | "skipped";
-export type AnswerKind = "list" | "topic" | "detail" | "catchup" | "general" | "ask_back" | "decline" | "answer";
+export type AnswerKind = "list" | "topic" | "detail" | "catchup" | "general" | "ask_back" | "decline" | "answer" | "reminded";
+/** A task said in a chat, as shown under the turn that added, changed or set it aside. */
+export interface ChatTask {
+  id: string;
+  /** Null when the chat is not saved: the task is kept all the same. */
+  chat_id: string | null;
+  text: string;
+  /** When it is due, in the owner's words. */
+  due: string | null;
+  /** A time was given, or a reminder asked for, that Evra could not read a time from. */
+  ask: boolean;
+  status: ItemStatus;
+  remind_at: number | null;
+  /** The turn changed or set aside a task from before: Undo puts it back. */
+  changed: boolean;
+}
+
 /** Why Python did not take a question: bad input, a recording or a note being written, another
  *  reply (`busy_chat` names its chat; none when the Ask tab's question holds the slot), no such
  *  chat or message. */
@@ -378,6 +402,7 @@ export interface ChatMessage {
   searches: { tool: string; text: string }[];
   /** Pasted links that could not be read: the site and why (an error code), [] for none. */
   skipped: { site: string; why: string }[];
+  tasks: ChatTask[];
   stage: Stage | null;
   stages: { stage: Stage; count: number | null }[];
   /** `documents`: how many documents were searched, only when any were. A "passages" answer read
@@ -768,6 +793,10 @@ export interface EvraApi {
   rename_meeting(meetingId: string, title: string): Promise<OkReply>;
   /** Saved, it is followed by `promises.changed`. */
   set_item_status(itemId: string, status: ItemStatus): Promise<OkReply>;
+  /** Take back what a turn did to a task. Followed by `promises.changed`, as the next is. */
+  undo_task(taskId: string): Promise<OkReply>;
+  /** Set a task's reminder from the owner's words; "unreadable" when they hold no time. */
+  remind_of_task(taskId: string, words: string): Promise<{ ok: boolean; reason?: string }>;
   /** Read again on `promises.changed`: a status, a new note or who a 1:1 was with changed. */
   list_promises(): Promise<PromiseLists>;
   /** The meeting's whole pad, as it is now; Python refuses all of it if any line is bad. */
